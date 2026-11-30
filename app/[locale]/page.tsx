@@ -11,7 +11,7 @@ export default function HomePage() {
   const reduceMotion = useReducedMotion();
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-white text-[#061A4D]">
+    <main className="relative min-h-screen overflow-hidden bg-card text-foreground">
       <div className="absolute inset-0 bg-[linear-gradient(rgba(6,26,77,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(6,26,77,0.045)_1px,transparent_1px)] bg-[size:80px_80px]" />
 
       <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[54%] overflow-hidden md:block" aria-hidden>
@@ -19,35 +19,34 @@ export default function HomePage() {
           initial={{ x: 90, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
           transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-          className="absolute -top-20 left-[9%] h-[120%] w-[44%] -skew-x-[10deg] bg-[#eef3fb]"
+          className="absolute -top-20 left-[9%] h-[120%] w-[44%] -skew-x-[10deg] bg-muted"
         />
         <motion.div
           initial={{ x: 120, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
           transition={{ duration: 1.05, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-          className="absolute -top-24 left-[50%] h-[125%] w-[42%] -skew-x-[10deg] bg-[#d9ecfb]"
+          className="absolute -top-24 left-[50%] h-[125%] w-[42%] -skew-x-[10deg] bg-secondary/15"
         />
         <motion.div
           initial={{ x: 150, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
           transition={{ duration: 1.15, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="absolute -top-24 left-[78%] h-[125%] w-[36%] -skew-x-[10deg] bg-[#c5e5f9]"
+          className="absolute -top-24 left-[78%] h-[125%] w-[36%] -skew-x-[10deg] bg-secondary/25"
         />
-        <div className="absolute right-[13%] top-[18%] h-20 w-20 text-[#0B43B5]/10">
+        <div className="absolute right-[13%] top-[18%] h-20 w-20 text-[var(--navigation-active-ink)]/10">
           <Cross className="h-full w-full" strokeWidth={1.4} />
         </div>
-        <div className="absolute bottom-[14%] left-[30%] h-14 w-14 text-[#0B43B5]/10">
+        <div className="absolute bottom-[14%] left-[30%] h-14 w-14 text-[var(--navigation-active-ink)]/10">
           <HeartPulse className="h-full w-full" strokeWidth={1.4} />
         </div>
       </div>
 
       <header className="relative z-20 mx-auto flex max-w-[1380px] items-center justify-between px-6 py-5 sm:px-10 lg:px-12">
         <Link href={`/${locale}`} className="flex items-center gap-3">
-          <Image src="/logo.png" alt="Doclyn" width={52} height={52} className="h-12 w-12 object-contain" priority />
-          <span className="text-2xl font-black text-[#0B43B5]">Doclyn</span>
+          <Image src="/images/doclyn-official.png" alt="Doclyn" width={866} height={288} className="h-auto w-40 rounded-md dark:bg-white" priority />
         </Link>
 
-        <button className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-bold text-[#061A4D] shadow-[0_10px_30px_rgba(6,26,77,0.08)] ring-1 ring-slate-100">
+        <button className="inline-flex h-11 items-center gap-2 rounded-full bg-card px-4 text-sm font-bold text-foreground shadow-[0_10px_30px_rgba(6,26,77,0.08)] ring-1 ring-slate-100">
           <span className="text-xl">{locale === "en" ? "🇺🇸" : "🇫🇷"}</span>
           <ChevronDown className="h-4 w-4 text-slate-400" />
         </button>
@@ -55,21 +54,11 @@ export default function HomePage() {
 
       <section className="relative z-10 mx-auto grid min-h-[calc(100vh-88px)] max-w-[1380px] items-center gap-4 px-6 pb-8 pt-2 sm:px-10 md:grid-cols-[0.92fr_1.08fr] lg:px-12">
         <div className="max-w-3xl py-6 lg:pb-16">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-            className="mb-6 inline-flex items-center gap-3 border border-[#D7E7FB] bg-white/80 px-4 py-3 text-sm font-black text-[#0B43B5] shadow-[0_14px_38px_rgba(6,26,77,0.06)]"
-          >
-            <HeartPulse className="h-5 w-5" />
-            SIH clinique et administratif
-          </motion.div>
-
           <motion.h1
             initial={{ opacity: 0, y: 30 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
-            className="text-[4rem] font-black leading-[0.98] tracking-normal text-[#061A4D] sm:text-[4.6rem] lg:text-[5.7rem] xl:text-[6.35rem]"
+            className="text-[4rem] font-black leading-[0.98] tracking-normal text-foreground sm:text-[4.6rem] lg:text-[5.7rem] xl:text-[6.35rem]"
           >
             Doclyn
             <br />
@@ -96,7 +85,7 @@ export default function HomePage() {
             <Link
               href={`/${locale}/login`}
               prefetch={false}
-              className="inline-flex h-16 items-center justify-center gap-10 bg-[#0B43B5] px-8 text-base font-black text-white shadow-[0_24px_60px_rgba(11,67,181,0.18)] transition hover:-translate-y-0.5 hover:bg-[#08358f]"
+              className="inline-flex h-16 items-center justify-center gap-10 rounded-lg bg-primary px-8 text-base font-black text-primary-foreground shadow-[0_24px_60px_rgba(11,67,181,0.18)] transition hover:-translate-y-0.5 hover:bg-primary/90"
             >
               Entrer dans mon espace
               <ArrowRight className="h-5 w-5" />
@@ -147,18 +136,16 @@ export default function HomePage() {
             <motion.div
               animate={reduceMotion ? undefined : { y: [0, -10, 0] }}
               transition={{ duration: 4.8, repeat: Infinity, ease: "easeInOut" }}
-              className="relative z-10 flex h-52 w-52 items-center justify-center rounded-[36px] bg-white shadow-[0_30px_90px_rgba(6,26,77,0.13)] lg:h-64 lg:w-64 lg:rounded-[44px]"
+              className="relative z-10 flex h-52 w-52 items-center justify-center rounded-[36px] bg-card shadow-[0_30px_90px_rgba(6,26,77,0.13)] lg:h-64 lg:w-64 lg:rounded-[44px]"
             >
               <div className="flex flex-col items-center text-center">
-                <Image src="/logo.png" alt="Doclyn" width={76} height={76} className="h-14 w-14 object-contain lg:h-16 lg:w-16" priority />
-                <span className="mt-3 text-xl font-black text-[#0B43B5] lg:mt-4 lg:text-2xl">Doclyn</span>
-                <span className="mt-2 text-[10px] font-black uppercase tracking-[0.22em] text-slate-400">Hospital OS</span>
+                <Image src="/images/doclyn-official.png" alt="Doclyn" width={866} height={288} className="h-auto w-36 rounded-md dark:bg-white" priority />
               </div>
             </motion.div>
 
-            <div className="absolute bottom-8 left-8 z-20 bg-white px-4 py-3 shadow-[0_18px_40px_rgba(6,26,77,0.1)]">
+            <div className="absolute bottom-8 left-8 z-20 bg-card px-4 py-3 shadow-[0_18px_40px_rgba(6,26,77,0.1)]">
               <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-400">Modules</p>
-              <p className="mt-1 text-sm font-black text-[#061A4D]">Accueil · Soins · Caisse</p>
+              <p className="mt-1 text-sm font-black text-foreground">Accueil · Soins · Caisse</p>
             </div>
           </motion.div>
         </div>
@@ -177,12 +164,12 @@ function FloatingIcon({ icon: Icon, label, className, delay }: { icon: LucideIco
       initial={{ opacity: 0, y: 12, scale: 0.92 }}
       animate={{ opacity: 1, y: [0, -7, 0], scale: 1 }}
       transition={{ opacity: { duration: 0.45, delay }, y: { duration: 4.2, repeat: Infinity, ease: "easeInOut", delay } }}
-      className={`absolute z-20 flex items-center gap-2 bg-white/92 px-3 py-2 shadow-[0_16px_40px_rgba(6,26,77,0.11)] ring-1 ring-[#D7E7FB] backdrop-blur ${className}`}
+      className={`absolute z-20 flex items-center gap-2 bg-white/92 px-3 py-2 shadow-[0_16px_40px_rgba(6,26,77,0.11)] ring-1 ring-border backdrop-blur ${className}`}
     >
-      <span className="flex h-8 w-8 items-center justify-center bg-[#EEF6FF] text-[#0B43B5]">
+      <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]">
         <Icon className="h-4 w-4" />
       </span>
-      <span className="text-xs font-black text-[#061A4D]">{label}</span>
+      <span className="text-xs font-black text-foreground">{label}</span>
     </motion.div>
   );
 }

@@ -558,12 +558,12 @@ export default function HospitalResourceConsole() {
 
   if (userLoading || !user) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+      <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
         <DashboardSidebar />
-        <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[84px]" : "lg:ml-[340px]"}`}>
+        <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
           <DashboardNavbar />
           <main className="p-8">
-            <div className="border border-slate-200 bg-white p-16 text-center text-sm font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+            <div className="border border-border bg-white p-16 text-center text-sm font-semibold text-muted-foreground dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
               <Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />
               {hospitalUi(locale, "checkingAccess")}
             </div>
@@ -575,9 +575,9 @@ export default function HospitalResourceConsole() {
 
   if (!canAccessModule) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+      <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
         <DashboardSidebar />
-        <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[84px]" : "lg:ml-[340px]"}`}>
+        <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
           <DashboardNavbar />
           <main className="p-8">
             <div className="border border-amber-200 bg-amber-50 p-8">
@@ -591,20 +591,20 @@ export default function HospitalResourceConsole() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
       <DashboardSidebar />
-      <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[84px]" : "lg:ml-[340px]"}`}>
+      <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
         <main className="p-5 lg:p-8">
           {error && <ProfessionalError message={error} />}
 
           <div className="space-y-6">
-              <section className="overflow-hidden border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <div className="border-b border-slate-200 px-6 py-5 dark:border-slate-800">
+              <section className="rounded-lg overflow-hidden border border-border bg-white dark:border-slate-800 dark:bg-slate-900">
+                <div className="border-b border-border px-6 py-5 dark:border-slate-800">
                   <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
                     <div>
                       <h2 className="text-2xl font-black text-slate-950 dark:text-white">{selected.title}</h2>
-                      <p className="mt-1 text-sm font-medium text-slate-500 dark:text-slate-400">{selected.description}</p>
+                      <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{selected.description}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {canCreateSelected && <button onClick={openCreate} className="inline-flex h-11 items-center gap-2 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
@@ -615,62 +615,62 @@ export default function HospitalResourceConsole() {
                       </label>}
                       {selected.endpoint === "/hr/attendance-events" && <button onClick={() => router.push(`/${locale}/attendance-kiosk`)} className="inline-flex h-11 items-center gap-2 bg-slate-950 px-4 text-sm font-black text-white hover:bg-slate-800"><Smartphone className="size-4" />Kiosque présence</button>}
                       {module.key === "reception" && <button onClick={() => router.push(`/${locale}/doctor/waiting-room`)} className="inline-flex h-11 items-center gap-2 bg-slate-950 px-4 text-sm font-black text-white hover:bg-slate-800"><Activity className="size-4" />Gérer les appels</button>}
-                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/waiting-room/display`, "_blank", "noopener,noreferrer")} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-white px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><Monitor className="size-4" />Écran TV</button>}
-                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-white px-4 text-sm font-black text-blue-800 hover:bg-blue-50"><Printer className="size-4" />Impression tickets</button>}
-                      {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-white px-4 text-sm font-black text-blue-800 hover:bg-blue-50"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
-                      {!isDashboard && <button onClick={printCurrentList} disabled={posting || loading} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-white px-4 text-sm font-black text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}Imprimer la liste</button>}
-                      <button onClick={load} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-white px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><RefreshCcw className="size-4" />{hospitalUi(locale, "refresh")}</button>
+                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/waiting-room/display`, "_blank", "noopener,noreferrer")} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><Monitor className="size-4" />Écran TV</button>}
+                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-card px-4 text-sm font-black text-blue-800 hover:bg-blue-50"><Printer className="size-4" />Impression tickets</button>}
+                      {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-card px-4 text-sm font-black text-blue-800 hover:bg-blue-50"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
+                      {!isDashboard && <button onClick={printCurrentList} disabled={posting || loading} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-card px-4 text-sm font-black text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}Imprimer la liste</button>}
+                      <button onClick={load} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><RefreshCcw className="size-4" />{hospitalUi(locale, "refresh")}</button>
                     </div>
                   </div>
                   {!isDashboard && <div className={`mt-5 grid gap-3 ${statusOptions.length ? "lg:grid-cols-[minmax(260px,1fr)_170px_170px_180px_auto]" : "lg:grid-cols-[minmax(260px,1fr)_170px_170px_auto]"}`}>
-                    <label className="flex h-12 items-center gap-3 border border-slate-200 bg-slate-50 px-4 focus-within:border-blue-700 focus-within:bg-white">
+                    <label className="flex h-12 items-center gap-3 border border-border bg-muted/55 px-4 focus-within:border-blue-700 focus-within:bg-white">
                       <Search className="size-5 shrink-0 text-slate-400" />
                       <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Recherche globale: patient, dossier, médicament, référence..." className="w-full min-w-0 bg-transparent text-sm font-semibold outline-none" />
                     </label>
-                    <label className="h-12 border border-slate-200 bg-slate-50 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
-                      <span className="block text-[10px] font-black uppercase tracking-wide text-slate-500">Du</span>
+                    <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
+                      <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Du</span>
                       <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none" />
                     </label>
-                    <label className="h-12 border border-slate-200 bg-slate-50 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
-                      <span className="block text-[10px] font-black uppercase tracking-wide text-slate-500">Au</span>
+                    <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
+                      <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Au</span>
                       <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none" />
                     </label>
                     {statusOptions.length ? (
-                      <label className="h-12 border border-slate-200 bg-slate-50 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
-                        <span className="block text-[10px] font-black uppercase tracking-wide text-slate-500">Statut</span>
+                      <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
+                        <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Statut</span>
                         <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none">
                           <option value="">Tous</option>
                           {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
                     ) : null}
-                    <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50">Effacer</button>
+                    <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50">Effacer</button>
                   </div>}
                 </div>
                 {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[960px]">
-                    <thead className="bg-slate-50">
-                      <tr>{selected.columns.map((column) => <th key={column.key} className="border-b border-slate-200 px-5 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">{column.label}</th>)}<th className="border-b border-slate-200 px-5 py-4 text-right text-xs font-black uppercase tracking-wide text-slate-500">{hospitalUi(locale, "actions")}</th></tr>
+                    <thead className="border-b border-border bg-muted">
+                      <tr>{selected.columns.map((column) => <th key={column.key} className="border-b border-border px-5 py-4 text-left text-xs font-black uppercase tracking-wide text-muted-foreground">{column.label}</th>)}<th className="border-b border-border px-5 py-4 text-right text-xs font-black uppercase tracking-wide text-muted-foreground">{hospitalUi(locale, "actions")}</th></tr>
                     </thead>
                     <tbody>
-                      {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-slate-500"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-slate-100 hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-slate-200"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canUpdateSelected && <button onClick={() => openEdit(row)} className="border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
-                      <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-slate-500">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
+                      {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canUpdateSelected && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
+                      <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
                   </div>
-                  <div className="flex flex-col gap-3 border-t border-slate-200 bg-white px-5 py-4 md:flex-row md:items-center md:justify-between">
-                    <div className="text-sm font-semibold text-slate-500">
+                  <div className="flex flex-col gap-3 border-t border-border bg-card px-5 py-4 md:flex-row md:items-center md:justify-between">
+                    <div className="text-sm font-semibold text-muted-foreground">
                       {totalRows ? `${((page - 1) * pageSize) + 1}-${Math.min(page * pageSize, totalRows)} sur ${totalRows}` : `${filtered.length} ligne${filtered.length > 1 ? "s" : ""}`}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="h-10 border border-slate-300 bg-white px-3 text-sm font-black text-slate-700 outline-none focus:border-blue-700">
+                      <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="rounded-md h-10 border border-slate-300 bg-card px-3 text-sm font-black text-slate-700 outline-none focus:border-blue-700">
                         {[25, 50, 100].map((size) => <option key={size} value={size}>{size} / page</option>)}
                       </select>
-                      <button disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))} className="h-10 border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Précédent</button>
-                      <span className="h-10 border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-black text-slate-700">Page {page} / {pageCount}</span>
-                      <button disabled={page >= pageCount || loading || !filtered.length} onClick={() => setPage((current) => current + 1)} className="h-10 border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Suivant</button>
+                      <button disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))} className="h-10 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Précédent</button>
+                      <span className="h-10 border border-border bg-muted/55 px-4 py-2 text-sm font-black text-slate-700">Page {page} / {pageCount}</span>
+                      <button disabled={page >= pageCount || loading || !filtered.length} onClick={() => setPage((current) => current + 1)} className="h-10 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Suivant</button>
                     </div>
                   </div>
                 </div>}
@@ -737,20 +737,20 @@ export default function HospitalResourceConsole() {
 
           {formOpen && (
             <div className="fixed inset-0 z-[70] bg-slate-950/40">
-              <div className="ml-auto h-full w-full overflow-y-auto border-l border-slate-300 bg-white xl:max-w-6xl">
-                <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-7 py-5">
+              <div className="ml-auto h-full w-full overflow-y-auto border-l border-border bg-card shadow-2xl xl:max-w-6xl">
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
                   <div>
                     <h2 className="text-2xl font-black text-slate-950">{editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
-                    <p className="mt-1 text-sm font-semibold text-slate-500">{selected.title}</p>
+                    <p className="mt-1 text-sm font-semibold text-muted-foreground">{selected.title}</p>
                   </div>
                   <button onClick={() => setFormOpen(false)} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
                 </div>
-                <div className="p-7">
-                  {(!editingRow && !canCreateSelected) || (editingRow && !canUpdateSelected) ? <p className="bg-slate-50 p-4 text-sm text-slate-500">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id)).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
+                <div className="p-4 sm:p-7">
+                  {(!editingRow && !canCreateSelected) || (editingRow && !canUpdateSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id)).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
-                  <div className="mt-8 flex justify-end gap-3 border-t border-slate-200 pt-5">
-                    <button onClick={() => setFormOpen(false)} className="h-12 border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
-                    <button disabled={posting || (!editingRow && !canCreateSelected) || (Boolean(editingRow) && !canUpdateSelected)} onClick={submit} className="inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">
+                  <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
+                    <button onClick={() => setFormOpen(false)} className="h-11 rounded-md border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
+                    <button disabled={posting || (!editingRow && !canCreateSelected) || (Boolean(editingRow) && !canUpdateSelected)} onClick={submit} className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
                       {posting ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-4" /></>} {hospitalUi(locale, "save")}
                     </button>
                   </div>
@@ -1013,7 +1013,7 @@ function printListDocument({ title, description, locale, filters, total, rows, c
 }
 
 function currentTenantPrintBrand() {
-  const fallback = { name: "Doclyn", logoUrl: "/logo.png", primary: "#1d4ed8", secondary: "#0f172a", accent: "#0284c7" };
+  const fallback = { name: "Doclyn", logoUrl: "/images/doclyn-official.png", primary: "#1d4ed8", secondary: "#0f172a", accent: "#0284c7" };
   if (typeof window === "undefined") return fallback;
   const rootStyle = window.getComputedStyle(document.documentElement);
   const stored = (() => {
@@ -1118,19 +1118,19 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
   return (
     <div className="fixed inset-0 z-[95] bg-slate-950/50">
       <div className="ml-auto h-full w-full max-w-4xl overflow-y-auto border-l border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-950">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-7 py-5 dark:border-slate-800 dark:bg-slate-950">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-white px-7 py-5 dark:border-slate-800 dark:bg-slate-950">
           <div className="flex items-center gap-4">
             <span className="flex size-12 items-center justify-center bg-blue-700 text-white"><BrainCircuit className="size-6" /></span>
             <div>
               <h2 className="text-2xl font-black text-slate-950 dark:text-white">{state.title || "Assistant IA"}</h2>
-              <p className="mt-1 text-sm font-semibold text-slate-500 dark:text-slate-400">{[state.row?.patientName, state.row?.medicalRecordNumber].filter(Boolean).join(" · ") || state.subtitle || "Analyse métier"}</p>
+              <p className="mt-1 text-sm font-semibold text-muted-foreground dark:text-slate-400">{[state.row?.patientName, state.row?.medicalRecordNumber].filter(Boolean).join(" · ") || state.subtitle || "Analyse métier"}</p>
             </div>
           </div>
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-900"><X className="size-5" /></button>
         </div>
         <div className="space-y-4 p-7">
           <div className="border border-amber-300 bg-amber-50 p-4 text-sm font-black text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Validation médicale obligatoire. L’IA aide à synthétiser, elle ne remplace pas le médecin.</div>
-          {state.loading ? <div className="border border-slate-200 p-10 text-center text-sm font-bold text-slate-500 dark:border-slate-800 dark:text-slate-300"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />Analyse IA en cours...</div> : result?.error ? <div className="border border-red-200 bg-red-50 p-4 text-sm font-black text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{result.error}</div> : (
+          {state.loading ? <div className="border border-border p-10 text-center text-sm font-bold text-muted-foreground dark:border-slate-800 dark:text-slate-300"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />Analyse IA en cours...</div> : result?.error ? <div className="border border-red-200 bg-red-50 p-4 text-sm font-black text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{result.error}</div> : (
             <div className="grid gap-4">
               <AiResultBlock title="Synthèse métier" value={summaryText} />
               <AiResultBlock title="Alertes et risques" value={riskText} />
@@ -1158,7 +1158,7 @@ function aiCodingText(value: any) {
 }
 
 function AiResultBlock({ title, value }: { title: string; value: string }) {
-  return <section className="border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"><h3 className="text-sm font-black uppercase tracking-wide text-blue-700 dark:text-blue-300">{title}</h3><TypewriterText text={value || "Aucune recommandation générée."} /></section>;
+  return <section className="rounded-lg border border-border bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"><h3 className="text-sm font-black uppercase tracking-wide text-blue-700 dark:text-blue-300">{title}</h3><TypewriterText text={value || "Aucune recommandation générée."} /></section>;
 }
 
 function TypewriterText({ text }: { text: string }) {
@@ -1226,39 +1226,39 @@ function MissingPricingDialog({ state, posting, locale, onChange, onClose, onSub
 
   return (
     <div className="fixed inset-0 z-[90] bg-slate-950/50">
-      <div className="ml-auto h-full w-full max-w-4xl overflow-y-auto border-l border-slate-300 bg-white">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-7 py-5">
+      <div className="ml-auto h-full w-full max-w-4xl overflow-y-auto border-l border-slate-300 bg-card">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
           <div className="flex items-center gap-4">
             <span className="flex size-12 items-center justify-center bg-blue-700 text-white"><BadgeDollarSign className="size-6" /></span>
             <div>
               <h2 className="text-2xl font-black text-slate-950">Compléter les tarifs manquants</h2>
-              <p className="mt-1 text-sm font-semibold text-slate-500">Créer une grille complémentaire puis relancer la facture.</p>
+              <p className="mt-1 text-sm font-semibold text-muted-foreground">Créer une grille complémentaire puis relancer la facture.</p>
             </div>
           </div>
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
         </div>
 
         <div className="space-y-5 p-7">
-          <div className="grid gap-4 border border-slate-200 bg-slate-50 p-4 md:grid-cols-3">
+          <div className="grid gap-4 border border-border bg-muted/55 p-4 md:grid-cols-3">
             <label className="block">
-              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-500">Nom de grille</span>
-              <input value={state.name} onChange={(event) => onChange({ ...state, name: event.target.value })} className="w-full border border-slate-200 bg-white px-3 py-3 text-sm font-black outline-none focus:border-blue-700" />
+              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Nom de grille</span>
+              <input value={state.name} onChange={(event) => onChange({ ...state, name: event.target.value })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700" />
             </label>
             <label className="block">
-              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-500">Devise</span>
-              <select value={state.currency} onChange={(event) => onChange({ ...state, currency: event.target.value })} className="w-full border border-slate-200 bg-white px-3 py-3 text-sm font-black outline-none focus:border-blue-700">
+              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Devise</span>
+              <select value={state.currency} onChange={(event) => onChange({ ...state, currency: event.target.value })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700">
                 <option value="" disabled>Sélectionner</option>
                 {["CDF", "USD", "EUR"].map((currency) => <option key={currency} value={currency}>{currency}</option>)}
               </select>
             </label>
             <label className="block">
-              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-500">Valable à partir du</span>
-              <input type="date" value={state.validFrom} onChange={(event) => onChange({ ...state, validFrom: event.target.value })} className="w-full border border-slate-200 bg-white px-3 py-3 text-sm font-black outline-none focus:border-blue-700" />
+              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Valable à partir du</span>
+              <input type="date" value={state.validFrom} onChange={(event) => onChange({ ...state, validFrom: event.target.value })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700" />
             </label>
           </div>
 
-          <div className="overflow-hidden border border-slate-200 bg-white">
-            <div className="grid grid-cols-[minmax(220px,1.4fr)_90px_150px_150px] gap-3 border-b border-slate-200 bg-white px-4 py-3 text-[11px] font-black uppercase tracking-wide text-slate-500">
+          <div className="overflow-hidden border border-border bg-card">
+            <div className="grid grid-cols-[minmax(220px,1.4fr)_90px_150px_150px] gap-3 border-b border-border bg-card px-4 py-3 text-[11px] font-black uppercase tracking-wide text-muted-foreground">
               <span>Prestation</span><span>Qté</span><span>Prix patient</span><span>Prix assurance</span>
             </div>
             <div className="divide-y divide-slate-100">
@@ -1269,22 +1269,22 @@ function MissingPricingDialog({ state, posting, locale, onChange, onClose, onSub
                       <span className="bg-slate-950 px-2 py-1 text-[11px] font-black text-white">{row.serviceCode}</span>
                       <span className="text-sm font-black text-slate-950">{cleanMissingDescription(row.description, row.serviceCode)}</span>
                     </div>
-                    <p className="mt-2 text-xs font-semibold text-slate-500">{row.serviceCode === "BED_NIGHT" ? "Prix d’une nuit. La quantité correspond au nombre de nuits." : "Prix unitaire appliqué à chaque ligne détectée."}</p>
+                    <p className="mt-2 text-xs font-semibold text-muted-foreground">{row.serviceCode === "BED_NIGHT" ? "Prix d’une nuit. La quantité correspond au nombre de nuits." : "Prix unitaire appliqué à chaque ligne détectée."}</p>
                   </div>
-                  <div className="flex h-12 items-center border border-slate-100 bg-slate-50 px-3 text-sm font-black text-slate-700">{row.count}</div>
-                  <input type="number" min="0" step="0.01" value={row.unitPrice} onChange={(event) => updateRow(index, { unitPrice: event.target.value })} placeholder="ex. 25" className="h-12 border border-slate-200 bg-slate-50 px-3 text-sm font-black outline-none focus:border-blue-700 focus:bg-white" />
-                  <input type="number" min="0" step="0.01" value={row.insurancePrice} onChange={(event) => updateRow(index, { insurancePrice: event.target.value })} placeholder="Optionnel" className="h-12 border border-slate-200 bg-slate-50 px-3 text-sm font-black outline-none focus:border-blue-700 focus:bg-white" />
+                  <div className="flex h-12 items-center border border-border bg-muted/55 px-3 text-sm font-black text-slate-700">{row.count}</div>
+                  <input type="number" min="0" step="0.01" value={row.unitPrice} onChange={(event) => updateRow(index, { unitPrice: event.target.value })} placeholder="ex. 25" className="rounded-md h-12 border border-border bg-muted/55 px-3 text-sm font-black outline-none focus:border-blue-700 focus:bg-white" />
+                  <input type="number" min="0" step="0.01" value={row.insurancePrice} onChange={(event) => updateRow(index, { insurancePrice: event.target.value })} placeholder="Optionnel" className="rounded-md h-12 border border-border bg-muted/55 px-3 text-sm font-black outline-none focus:border-blue-700 focus:bg-white" />
                 </div>
               ))}
             </div>
-            <div className="flex justify-end border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm font-black text-slate-900">
+            <div className="flex justify-end border-t border-border bg-muted/55 px-4 py-3 text-sm font-black text-slate-900">
               Total estimé: {total.toLocaleString(locale === "en" ? "en-US" : "fr-FR", { maximumFractionDigits: 2 })} {state.currency}
             </div>
           </div>
 
-          <div className="flex justify-end gap-3 border-t border-slate-200 pt-5">
-            <button onClick={onClose} className="h-12 border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50">Annuler</button>
-            <button disabled={posting} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">
+          <div className="flex justify-end gap-3 border-t border-border pt-5">
+            <button onClick={onClose} className="h-11 rounded-md border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">Annuler</button>
+            <button disabled={posting} onClick={onSubmit} className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
               {posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
               Créer les tarifs et facturer
             </button>
@@ -1325,11 +1325,11 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
 
   return (
     <div className="fixed inset-0 z-[90] bg-slate-950/50">
-      <div className="ml-auto h-full w-full max-w-5xl overflow-y-auto border-l border-slate-300 bg-white">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-7 py-5">
+      <div className="ml-auto h-full w-full max-w-5xl overflow-y-auto border-l border-slate-300 bg-card">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
           <div>
             <h2 className="text-2xl font-black text-slate-950">Badge employé</h2>
-            <p className="mt-1 text-sm font-semibold text-slate-500">{fullName} · {row.employeeNumber || row.badgeNumber || "Matricule non renseigné"}</p>
+            <p className="mt-1 text-sm font-semibold text-muted-foreground">{fullName} · {row.employeeNumber || row.badgeNumber || "Matricule non renseigné"}</p>
           </div>
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
         </div>
@@ -1339,34 +1339,34 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
             <BadgePreviewSide row={row} primaryColor={primaryColor} accentColor={accentColor} side="front" photo={photo} />
             <BadgePreviewSide row={row} primaryColor={primaryColor} accentColor={accentColor} side="back" photo={photo} />
           </div>
-          <aside className="h-fit border border-slate-200 bg-slate-50 p-5">
+          <aside className="h-fit border border-border bg-muted/55 p-5">
             <h3 className="text-lg font-black text-slate-950">Couleurs d’impression</h3>
-            <p className="mt-1 text-sm font-semibold text-slate-500">Adaptez le badge à la charte du service ou de l’hôpital.</p>
+            <p className="mt-1 text-sm font-semibold text-muted-foreground">Adaptez le badge à la charte du service ou de l’hôpital.</p>
             <div className="mt-5 grid gap-4">
               <label className="grid gap-2">
-                <span className="text-xs font-black uppercase text-slate-500">Couleur principale</span>
+                <span className="text-xs font-black uppercase text-muted-foreground">Couleur principale</span>
                 <div className="flex items-center gap-3">
-                  <input type="color" value={primaryColor} onChange={(event) => setPrimaryColor(event.target.value)} className="h-12 w-16 border border-slate-300 bg-white p-1" />
-                  <input value={primaryColor} onChange={(event) => setPrimaryColor(event.target.value)} className="h-12 flex-1 border border-slate-300 bg-white px-3 text-sm font-black outline-none focus:border-blue-700" />
+                  <input type="color" value={primaryColor} onChange={(event) => setPrimaryColor(event.target.value)} className="rounded-md h-12 w-16 border border-slate-300 bg-card p-1" />
+                  <input value={primaryColor} onChange={(event) => setPrimaryColor(event.target.value)} className="rounded-md h-12 flex-1 border border-slate-300 bg-card px-3 text-sm font-black outline-none focus:border-blue-700" />
                 </div>
               </label>
               <label className="grid gap-2">
-                <span className="text-xs font-black uppercase text-slate-500">Couleur accent</span>
+                <span className="text-xs font-black uppercase text-muted-foreground">Couleur accent</span>
                 <div className="flex items-center gap-3">
-                  <input type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} className="h-12 w-16 border border-slate-300 bg-white p-1" />
-                  <input value={accentColor} onChange={(event) => setAccentColor(event.target.value)} className="h-12 flex-1 border border-slate-300 bg-white px-3 text-sm font-black outline-none focus:border-blue-700" />
+                  <input type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} className="rounded-md h-12 w-16 border border-slate-300 bg-card p-1" />
+                  <input value={accentColor} onChange={(event) => setAccentColor(event.target.value)} className="rounded-md h-12 flex-1 border border-slate-300 bg-card px-3 text-sm font-black outline-none focus:border-blue-700" />
                 </div>
               </label>
               <div className="grid grid-cols-4 gap-2">
                 {["#0f4c9f", "#1d4ed8", "#0f766e", "#7c3aed", "#be123c", "#111827", "#ea580c", "#0891b2"].map((color) => (
-                  <button key={color} type="button" onClick={() => setPrimaryColor(color)} className="h-10 border border-slate-200" style={{ background: color }} title={color} />
+                  <button key={color} type="button" onClick={() => setPrimaryColor(color)} className="h-10 border border-border" style={{ background: color }} title={color} />
                 ))}
               </div>
               <button onClick={printBadge} className="mt-2 inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-5 text-sm font-black text-white hover:bg-blue-800">
                 <Printer className="size-4" />
                 Imprimer en recto-verso
               </button>
-              <p className="text-xs font-bold leading-5 text-slate-500">Le fichier place le recto et le verso au même emplacement. Activez l’option recto-verso dans la fenêtre d’impression.</p>
+              <p className="text-xs font-bold leading-5 text-muted-foreground">Le fichier place le recto et le verso au même emplacement. Activez l’option recto-verso dans la fenêtre d’impression.</p>
             </div>
           </aside>
         </div>
@@ -1379,7 +1379,7 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
   const fullName = employeeFullName(row);
   const initials = fullName.split(/\s+/).map((part: string) => part[0]).join("").slice(0, 2).toUpperCase();
   return (
-    <div className="mx-auto aspect-[54/86] w-full max-w-[310px] overflow-hidden border border-slate-200 bg-white shadow-xl" style={{ ["--badge-primary" as any]: primaryColor, ["--badge-accent" as any]: accentColor }}>
+    <div className="mx-auto aspect-[54/86] w-full max-w-[310px] overflow-hidden border border-border bg-card shadow-xl" style={{ ["--badge-primary" as any]: primaryColor, ["--badge-accent" as any]: accentColor }}>
       {side === "front" ? (
         <div className="relative h-full p-5 text-white" style={{ background: `linear-gradient(145deg, ${primaryColor} 0 58%, ${accentColor} 58% 76%, #fff 76%)` }}>
           <div className="absolute -left-12 top-8 h-40 w-40 rounded-full border-[18px] border-white/95" />
@@ -1397,7 +1397,7 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
             <p>Tél : {row.phone || "-"}</p>
             <p>Email : {row.email || "-"}</p>
           </div>
-          <div className="absolute bottom-5 left-5 right-5 h-9 border border-white bg-white">
+          <div className="absolute bottom-5 left-5 right-5 h-9 border border-white bg-card">
             <div className="h-full w-full" style={{ background: barcodeBackground(primaryColor) }} />
           </div>
         </div>
@@ -1407,10 +1407,10 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
           <div className="absolute bottom-0 right-0 h-28 w-28" style={{ background: primaryColor, clipPath: "polygon(100% 0, 100% 100%, 0 100%)" }} />
           <div className="relative z-10 text-right">
             <p className="text-xl font-black">Doclyn</p>
-            <p className="text-[10px] font-black uppercase text-slate-500">Hospital Staff</p>
+            <p className="text-[10px] font-black uppercase text-muted-foreground">Hospital Staff</p>
           </div>
           <div className="relative z-10 mt-14">
-            <p className="text-sm font-black uppercase text-slate-500">Conditions</p>
+            <p className="text-sm font-black uppercase text-muted-foreground">Conditions</p>
             <ul className="mt-4 grid gap-3 text-xs font-semibold leading-5 text-slate-600">
               <li>Badge personnel obligatoire dans les zones hospitalières.</li>
               <li>En cas de perte, informer immédiatement l’administration.</li>
@@ -1598,7 +1598,7 @@ function TableCellValue({ row, columnKey, referenceLabels }: { row: any; columnK
     const name = [row?.firstName, row?.lastName].filter(Boolean).join(" ").trim() || row?.patientName || row?.employeeName || "Photo";
     return (
       <div className="flex items-center gap-3">
-        <img src={url} alt={name} className="size-12 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover dark:border-slate-700 dark:bg-slate-900" />
+        <img src={url} alt={name} className="size-12 shrink-0 rounded-full border border-border bg-slate-100 object-cover dark:border-slate-700 dark:bg-slate-900" />
         <span className="sr-only">{name}</span>
       </div>
     );
@@ -1672,11 +1672,11 @@ function RecordDetailsDrawer({ title, row, columns, referenceLabels, onClose }: 
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-950/40">
-      <div className="ml-auto h-full w-full max-w-4xl overflow-y-auto border-l border-slate-300 bg-white">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-7 py-5">
+      <div className="ml-auto h-full w-full max-w-4xl overflow-y-auto border-l border-slate-300 bg-card">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
           <div>
             <h2 className="text-2xl font-black text-slate-950">Détails</h2>
-            <p className="mt-1 text-sm font-semibold text-slate-500">{title} · {recordReference(row)}</p>
+            <p className="mt-1 text-sm font-semibold text-muted-foreground">{title} · {recordReference(row)}</p>
           </div>
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
         </div>
@@ -1687,7 +1687,7 @@ function RecordDetailsDrawer({ title, row, columns, referenceLabels, onClose }: 
             if (value === undefined || value === null || value === "") return null;
             return (
               <section key={key} className={detailWide(value) ? "md:col-span-2" : ""}>
-                <p className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">{labels.get(key) ?? detailLabel(key)}</p>
+                <p className="mb-2 text-xs font-black uppercase tracking-wide text-muted-foreground">{labels.get(key) ?? detailLabel(key)}</p>
                 <DetailValue value={displayDetailValue(row, key, referenceLabels)} fieldKey={key} />
               </section>
             );
@@ -1702,10 +1702,10 @@ function DetailValue({ value, fieldKey = "" }: { value: any; fieldKey?: string }
   if (Array.isArray(value) && value.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
     const columns = Array.from(new Set(value.flatMap((item) => Object.keys(item).filter((key) => !isTechnicalDetailKey(key))))).slice(0, 6);
     return (
-      <div className="overflow-x-auto border border-slate-200 bg-white">
+      <div className="overflow-x-auto border border-border bg-card">
         <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="bg-slate-50 text-xs font-black uppercase tracking-wide text-slate-500"><tr>{columns.map((column) => <th key={column} className="px-3 py-2">{detailLabel(column)}</th>)}</tr></thead>
-          <tbody>{value.map((item, index) => <tr key={index} className="border-t border-slate-100">{columns.map((column) => <td key={column} className="px-3 py-3 font-semibold text-slate-700">{formatDetailCell(item[column])}</td>)}</tr>)}</tbody>
+          <thead className="border-b border-border bg-muted text-xs font-black uppercase tracking-wide text-muted-foreground"><tr>{columns.map((column) => <th key={column} className="px-3 py-2">{detailLabel(column)}</th>)}</tr></thead>
+          <tbody>{value.map((item, index) => <tr key={index} className="border-t border-border">{columns.map((column) => <td key={column} className="px-3 py-3 font-semibold text-slate-700">{formatDetailCell(item[column])}</td>)}</tr>)}</tbody>
         </table>
       </div>
     );
@@ -1714,31 +1714,31 @@ function DetailValue({ value, fieldKey = "" }: { value: any; fieldKey?: string }
   if (isImageAttachment(value)) return <ImageAttachmentDetail url={attachmentUrl(value)} label={String(value.fileName || value.originalFilename || "Photo")} />;
   if (isVisualDocumentUrl(value, fieldKey)) return <DocumentUrlDetail url={String(value)} label={documentUrlLabel(fieldKey)} />;
   if (isFileAttachment(value)) return <FileAttachmentDetail file={value} />;
-  if (value && typeof value === "object" && typeof value.content === "string") return <div className="min-h-16 border border-slate-200 bg-slate-50 p-4 text-sm font-semibold leading-6 text-slate-800" dangerouslySetInnerHTML={{ __html: value.content }} />;
-  if (value && typeof value === "object") return <div className="min-h-16 border border-slate-200 bg-slate-50 p-4 text-sm font-semibold leading-6 text-slate-800">{objectDetailText(value)}</div>;
-  return <div className="min-h-12 border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold leading-6 text-slate-800">{formatValue(value)}</div>;
+  if (value && typeof value === "object" && typeof value.content === "string") return <div className="min-h-16 border border-border bg-muted/55 p-4 text-sm font-semibold leading-6 text-slate-800" dangerouslySetInnerHTML={{ __html: value.content }} />;
+  if (value && typeof value === "object") return <div className="min-h-16 border border-border bg-muted/55 p-4 text-sm font-semibold leading-6 text-slate-800">{objectDetailText(value)}</div>;
+  return <div className="min-h-12 border border-border bg-muted/55 px-4 py-3 text-sm font-semibold leading-6 text-slate-800">{formatValue(value)}</div>;
 }
 
 function DocumentUrlDetail({ url, label }: { url: string; label: string }) {
   const isPdf = /\.pdf(\?|#|$)/i.test(url) || url.includes("/raw/upload/");
   return (
-    <div className="grid gap-3 border border-slate-200 bg-slate-50 p-4">
+    <div className="grid gap-3 border border-border bg-muted/55 p-4">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <p className="truncate text-sm font-black text-slate-900">{label}</p>
-          <p className="mt-1 text-xs font-semibold text-slate-500">{isPdf ? "PDF / diplôme" : "Document attaché"}</p>
+          <p className="mt-1 text-xs font-semibold text-muted-foreground">{isPdf ? "PDF / diplôme" : "Document attaché"}</p>
         </div>
         <a href={url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-2 border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800"><FileText className="size-4" />Visualiser</a>
       </div>
-      {isPdf ? <iframe src={url} title={label} className="h-80 w-full border border-slate-200 bg-white" /> : null}
+      {isPdf ? <iframe src={url} title={label} className="h-80 w-full border border-border bg-card" /> : null}
     </div>
   );
 }
 
 function ImageAttachmentDetail({ url, label }: { url: string; label: string }) {
   return (
-    <div className="flex items-center gap-4 border border-slate-200 bg-slate-50 p-4">
-      <img src={url} alt={label} className="h-32 w-32 border border-slate-200 bg-white object-cover" />
+    <div className="flex items-center gap-4 border border-border bg-muted/55 p-4">
+      <img src={url} alt={label} className="h-32 w-32 border border-border bg-card object-cover" />
       <div className="min-w-0">
         <p className="text-sm font-black text-slate-900">{label}</p>
         <a href={url} target="_blank" rel="noreferrer" className="mt-3 inline-flex border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800">Ouvrir la photo</a>
@@ -1752,10 +1752,10 @@ function FileAttachmentDetail({ file }: { file: Record<string, any> }) {
   const fileName = String(file.fileName || file.originalFilename || "Document médical");
   const contentType = String(file.contentType || file.mimeType || "Document");
   return (
-    <div className="flex min-h-20 items-center justify-between gap-4 border border-slate-200 bg-slate-50 p-4">
+    <div className="flex min-h-20 items-center justify-between gap-4 border border-border bg-muted/55 p-4">
       <div className="min-w-0">
         <p className="truncate text-sm font-black text-slate-900">{fileName}</p>
-        <p className="mt-1 text-xs font-semibold text-slate-500">{cleanContentType(contentType)} · {formatFileSize(file.size)}</p>
+        <p className="mt-1 text-xs font-semibold text-muted-foreground">{cleanContentType(contentType)} · {formatFileSize(file.size)}</p>
       </div>
       {url ? <a href={url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-2 border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800"><FileText className="size-4" />Ouvrir</a> : null}
     </div>

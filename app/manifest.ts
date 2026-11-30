@@ -13,10 +13,10 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#1d4ed8",
     categories: ["medical", "health", "productivity"],
     icons: [
-      { src: "/logo.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/logo.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/logo.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
-      { src: "/logo.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/images/doclyn-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/images/doclyn-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/images/doclyn-icon-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: "/images/doclyn-icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }

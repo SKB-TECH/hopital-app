@@ -20,18 +20,18 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-950/40">
-      <div className={`ml-auto h-full w-full overflow-x-hidden overflow-y-auto border-l border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900 ${isInvoiceFlow ? "max-w-none" : "max-w-2xl"}`}>
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-7 py-5 dark:border-slate-700 dark:bg-slate-900">
+      <div className={`ml-auto h-full w-full overflow-x-hidden overflow-y-auto border-l border-border bg-card shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${isInvoiceFlow ? "max-w-none" : "max-w-2xl"}`}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-white px-7 py-5 dark:border-slate-700 dark:bg-slate-900">
           <div>
             <h2 className="text-2xl font-black text-slate-950 dark:text-white">{isPharmacySale ? "Vente pharmacie" : title}</h2>
-            <p className="mt-1 text-sm font-semibold text-slate-500 dark:text-slate-300">{isPharmacySale ? "Médicaments délivrés, montant et encaissement" : isInvoiceFlow ? "Facturation patient, prestations et encaissement" : "Action métier sécurisée"}</p>
+            <p className="mt-1 text-sm font-semibold text-muted-foreground dark:text-slate-300">{isPharmacySale ? "Médicaments délivrés, montant et encaissement" : isInvoiceFlow ? "Facturation patient, prestations et encaissement" : "Action métier sécurisée"}</p>
           </div>
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"><X className="size-5" /></button>
         </div>
         <div className="space-y-5 p-4 sm:p-6 lg:p-7">
           {isInvoiceFlow ? <InvoiceWorkflow operationKind={operation.kind} form={form} setForm={setForm} /> : null}
           {operation.kind === "pay-invoice" ? <>
-            <div className="border border-slate-200 bg-slate-950 p-5 text-white">
+            <div className="border border-border bg-slate-950 p-5 text-white">
               <p className="text-xs font-black uppercase tracking-wide text-blue-200">{isPharmacyPayment ? "Vente pharmacie à encaisser" : "Facture à encaisser"}</p>
               <p className="mt-2 text-2xl font-black">{formatMoney(Number(operation.row?.balanceDue ?? form.amount ?? 0), operation.row?.currency ?? "USD")}</p>
               <p className="mt-1 text-sm font-semibold text-slate-300">{paymentDocumentNumber}</p>
@@ -54,10 +54,10 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           {operation.kind === "confirm-birth" ? <BirthConfirmationWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "send-to-surgery" ? <SendToSurgeryWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "surgery-status" ? <>
-            <div className="border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-500">Intervention</p>
+            <div className="border border-border bg-muted/55 p-4">
+              <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Intervention</p>
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.procedureName ?? operation.row?.roomName ?? "Bloc opératoire"}</p>
-              <p className="mt-1 text-sm font-semibold text-slate-500">Statut actuel: {operation.row?.status ?? "-"}</p>
+              <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {operation.row?.status ?? "-"}</p>
             </div>
             <SelectField label="Nouveau statut de salle" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["INDUCTION", "INCISION", "SUTURE", "RECOVERY_ROOM", "CLEANING", "COMPLETED", "CANCELLED"]} />
             <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">Le passage à INCISION est bloqué tant que la check-list avant induction n’est pas validée. Le passage à COMPLETED est bloqué si le comptage matériel n’est pas conforme.</p>
@@ -68,7 +68,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </> : null}
           {operation.kind === "validate-material-count" ? <p className="border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-900">Confirmer le comptage opératoire. Si une compresse, aiguille ou instrument manque, le système bloquera la clôture.</p> : null}
           {operation.kind === "administer-medication" ? <>
-            <div className="border border-slate-200 bg-slate-950 p-4 text-white">
+            <div className="border border-border bg-slate-950 p-4 text-white">
               <p className="text-xs font-black uppercase tracking-wide text-blue-200">Validation au lit du patient</p>
               <p className="mt-1 text-lg font-black">{operation.row?.medicine ?? "Médicament"}</p>
               <p className="mt-1 text-sm font-semibold text-slate-300">{operation.row?.dose ? `Dose: ${operation.row.dose}` : "Dose prescrite"} · {operation.row?.patientName ?? operation.row?.medicalRecordNumber ?? "Patient"}</p>
@@ -78,10 +78,10 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <TextAreaField label="Note infirmière" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
           {operation.kind === "complete-nursing-task" ? <>
-            <div className="border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-500">Soin / tâche</p>
+            <div className="border border-border bg-muted/55 p-4">
+              <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Soin / tâche</p>
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.description ?? operation.row?.type ?? "Tâche infirmière"}</p>
-              <p className="mt-1 text-sm font-semibold text-slate-500">Statut actuel: {operation.row?.status ?? "-"}</p>
+              <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {operation.row?.status ?? "-"}</p>
             </div>
             <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["DONE", "IN_PROGRESS", "POSTPONED", "CANCELLED"]} />
             <TextField type="datetime-local" label="Exécuté le" value={form.executedAt} onChange={(value) => setForm({ ...form, executedAt: value })} />
@@ -99,8 +99,8 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <TextField label="Référence" value={form.reference} onChange={(value) => setForm({ ...form, reference: value })} />
           </> : null}
           {operation.kind === "change-status" ? <>
-            <div className="border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-500">Statut actuel</p>
+            <div className="border border-border bg-muted/55 p-4">
+              <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Statut actuel</p>
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.status ?? "-"}</p>
             </div>
             <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextStatuses(operation.endpoint ?? "", operation.row?.status)} />
@@ -108,7 +108,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <TextAreaField label="Notes / justification" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
           {operation.kind === "validate-lab" ? <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800">Confirmer la validation biologique de ce résultat. Cette action engage le validateur.</p> : null}
-          <div className="flex justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
+          <div className="flex justify-end gap-3 border-t border-border pt-5 dark:border-slate-700">
             <button onClick={onClose} className="h-12 border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800">Annuler</button>
             <button disabled={posting} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
           </div>
@@ -121,7 +121,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
 function SendToSurgeryWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (form: Record<string, any>) => void; row?: any }) {
   return (
     <div className="space-y-5">
-      <section className="border border-slate-200 bg-slate-950 p-5 text-white">
+      <section className="rounded-lg border border-border bg-slate-950 p-5 text-white">
         <div className="flex items-start gap-3">
           <div className="flex size-11 items-center justify-center bg-rose-600"><Activity className="size-5" /></div>
           <div>
@@ -132,10 +132,10 @@ function SendToSurgeryWorkflow({ form, setForm, row }: { form: Record<string, an
         </div>
       </section>
 
-      <section className="border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 bg-slate-50 px-5 py-4">
+      <section className="rounded-lg border border-border bg-card">
+        <div className="border-b border-border bg-muted/55 px-5 py-4">
           <h3 className="font-black text-slate-950">Planification opératoire</h3>
-          <p className="mt-1 text-xs font-semibold text-slate-500">Le bloc recevra automatiquement l’intervention et la checklist OMS sera créée.</p>
+          <p className="mt-1 text-xs font-semibold text-muted-foreground">Le bloc recevra automatiquement l’intervention et la checklist OMS sera créée.</p>
         </div>
         <div className="grid gap-4 p-5 md:grid-cols-2">
           <ReferenceField referenceKey="operatingRoomId" label="Salle de bloc" value={form.operatingRoomId} onChange={(value) => setForm({ ...form, operatingRoomId: value })} />
@@ -161,7 +161,7 @@ function SendToSurgeryWorkflow({ form, setForm, row }: { form: Record<string, an
 function BirthConfirmationWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (form: Record<string, any>) => void; row?: any }) {
   return (
     <div className="space-y-5">
-      <section className="border border-slate-200 bg-slate-950 p-5 text-white">
+      <section className="rounded-lg border border-border bg-slate-950 p-5 text-white">
         <div className="flex items-start gap-3">
           <div className="flex size-11 items-center justify-center bg-blue-700"><Baby className="size-5" /></div>
           <div>
@@ -172,10 +172,10 @@ function BirthConfirmationWorkflow({ form, setForm, row }: { form: Record<string
         </div>
       </section>
 
-      <section className="border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 bg-slate-50 px-5 py-4">
+      <section className="rounded-lg border border-border bg-card">
+        <div className="border-b border-border bg-muted/55 px-5 py-4">
           <h3 className="font-black text-slate-950">Données de naissance</h3>
-          <p className="mt-1 text-xs font-semibold text-slate-500">Le système créera le dossier nouveau-né, le lien mère-enfant et le constat imprimable.</p>
+          <p className="mt-1 text-xs font-semibold text-muted-foreground">Le système créera le dossier nouveau-né, le lien mère-enfant et le constat imprimable.</p>
         </div>
         <div className="grid gap-4 p-5 md:grid-cols-2">
           <TextField type="datetime-local" label="Date et heure naissance" value={form.deliveryAt} onChange={(value) => setForm({ ...form, deliveryAt: value })} />
@@ -187,10 +187,10 @@ function BirthConfirmationWorkflow({ form, setForm, row }: { form: Record<string
         </div>
       </section>
 
-      <section className="border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 bg-slate-50 px-5 py-4">
+      <section className="rounded-lg border border-border bg-card">
+        <div className="border-b border-border bg-muted/55 px-5 py-4">
           <h3 className="font-black text-slate-950">Évaluation néonatale</h3>
-          <p className="mt-1 text-xs font-semibold text-slate-500">Apgar et pH cordon seront imprimés sur le constat.</p>
+          <p className="mt-1 text-xs font-semibold text-muted-foreground">Apgar et pH cordon seront imprimés sur le constat.</p>
         </div>
         <div className="grid gap-4 p-5 md:grid-cols-4">
           <TextField type="number" label="Apgar 1 min" value={form.apgar1} onChange={(value) => setForm({ ...form, apgar1: value })} />
@@ -296,7 +296,7 @@ function InvoiceWorkflow({ operationKind, form, setForm }: { operationKind: stri
       </div>
 
       <aside className="space-y-5">
-        <div className="border border-slate-200 bg-slate-950 p-5 text-white">
+        <div className="border border-border bg-slate-950 p-5 text-white">
           <p className="text-xs font-black uppercase tracking-wide text-blue-200">Résumé caisse</p>
           <p className="mt-3 text-3xl font-black">{formatMoney(displayTotal, displayCurrency)}</p>
           <div className="mt-4 grid grid-cols-2 gap-2 text-xs font-bold text-slate-300">
@@ -328,8 +328,8 @@ function InvoiceWorkflow({ operationKind, form, setForm }: { operationKind: stri
             ) : null}
           </div>
         ) : (
-          <div className="border border-slate-200 bg-slate-50 p-5 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
-            <CreditCard className="mb-3 size-5 text-slate-500 dark:text-slate-300" />
+          <div className="border border-border bg-muted/55 p-5 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+            <CreditCard className="mb-3 size-5 text-muted-foreground dark:text-slate-300" />
             L’aperçu calcule les frais sans créer de facture. Utilisez-le pour vérifier les lignes avant validation.
           </div>
         )}
@@ -340,12 +340,12 @@ function InvoiceWorkflow({ operationKind, form, setForm }: { operationKind: stri
 
 function InvoicePanel({ icon, title, subtitle, children }: { icon: ReactNode; title: string; subtitle: string; children: ReactNode }) {
   return (
-    <section className="border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-      <div className="flex items-start gap-3 border-b border-slate-100 bg-slate-50 px-5 py-4 dark:border-slate-700 dark:bg-slate-950">
+    <section className="rounded-lg border border-border bg-white dark:border-slate-700 dark:bg-slate-900">
+      <div className="flex items-start gap-3 border-b border-border bg-muted/55 px-5 py-4 dark:border-slate-700 dark:bg-slate-950">
         <div className="flex size-10 items-center justify-center bg-blue-700 text-white">{icon}</div>
         <div>
           <h3 className="font-black text-slate-950 dark:text-white">{title}</h3>
-          <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-300">{subtitle}</p>
+          <p className="mt-1 text-xs font-semibold text-muted-foreground dark:text-slate-300">{subtitle}</p>
         </div>
       </div>
       <div className="p-5">{children}</div>
@@ -362,25 +362,25 @@ function PharmacySaleWorkflow({ operationKind, form, setForm, previewLoading, pr
   return (
     <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
       <div className="space-y-5">
-        <section className="border border-slate-200 bg-white">
-          <div className="flex items-start gap-3 border-b border-slate-100 bg-slate-50 px-5 py-4">
+        <section className="rounded-lg border border-border bg-card">
+          <div className="flex items-start gap-3 border-b border-border bg-muted/55 px-5 py-4">
             <div className="flex size-10 items-center justify-center bg-blue-700 text-white"><Pill className="size-5" /></div>
             <div>
               <h3 className="font-black text-slate-950">Médicaments vendus</h3>
-              <p className="mt-1 text-xs font-semibold text-slate-500">Lignes reprises depuis la délivrance sélectionnée.</p>
+              <p className="mt-1 text-xs font-semibold text-muted-foreground">Lignes reprises depuis la délivrance sélectionnée.</p>
             </div>
           </div>
 
           <div className="p-5">
             {previewLoading ? (
-              <div className="flex h-40 items-center justify-center border border-slate-200 bg-slate-50 text-sm font-bold text-slate-500">
+              <div className="flex h-40 items-center justify-center border border-border bg-muted/55 text-sm font-bold text-muted-foreground">
                 <Loader2 className="mr-2 size-5 animate-spin text-blue-700" />Chargement des médicaments délivrés...
               </div>
             ) : previewError ? (
               <div className="border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-800">{previewError}</div>
             ) : charges.length ? (
-              <div className="border border-slate-200">
-                <div className="hidden grid-cols-[minmax(0,1fr)_80px_130px_130px] bg-slate-50 px-4 py-3 text-xs font-black uppercase tracking-wide text-slate-500 md:grid">
+              <div className="border border-border">
+                <div className="hidden grid-cols-[minmax(0,1fr)_80px_130px_130px] bg-muted/55 px-4 py-3 text-xs font-black uppercase tracking-wide text-muted-foreground md:grid">
                   <span>Médicament</span>
                   <span className="text-right">Qté</span>
                   <span className="text-right">Prix unitaire</span>
@@ -400,7 +400,7 @@ function PharmacySaleWorkflow({ operationKind, form, setForm, previewLoading, pr
                         <span className="text-xs font-black uppercase text-slate-400 md:hidden">Prix unitaire</span>
                         <span className="font-bold text-slate-700">{formatMoney(Number(charge.unitPrice ?? 0), charge.currency ?? currency)}</span>
                       </div>
-                      <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3 md:block md:border-t-0 md:pt-0 md:text-right">
+                      <div className="flex items-center justify-between gap-3 border-t border-border pt-3 md:block md:border-t-0 md:pt-0 md:text-right">
                         <span className="text-xs font-black uppercase text-slate-400 md:hidden">Montant</span>
                         <span className="font-black text-slate-950">{formatMoney(Number(charge.total ?? 0), charge.currency ?? currency)}</span>
                       </div>
@@ -416,7 +416,7 @@ function PharmacySaleWorkflow({ operationKind, form, setForm, previewLoading, pr
       </div>
 
       <aside className="space-y-5">
-        <div className="border border-slate-200 bg-slate-950 p-5 text-white">
+        <div className="border border-border bg-slate-950 p-5 text-white">
           <p className="text-xs font-black uppercase tracking-wide text-blue-200">Total à payer</p>
           <p className="mt-3 text-4xl font-black">{formatMoney(total, currency)}</p>
           <div className="mt-4 grid grid-cols-2 gap-2 text-xs font-bold text-slate-300">
@@ -433,7 +433,7 @@ function PharmacySaleWorkflow({ operationKind, form, setForm, previewLoading, pr
               <TextField type="number" label="Montant encaissé" value={form.paymentAmount} onChange={(value) => setForm({ ...form, paymentAmount: Number(value), collectNow: true })} />
               <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={(value) => setForm({ ...form, paymentCurrency: value, collectNow: true })} options={PAYMENT_CURRENCIES} />
               <SelectField label="Méthode" value={form.paymentMethod} onChange={(value) => setForm({ ...form, paymentMethod: value, collectNow: true })} options={["CASH", "CARD", "MOBILE_MONEY", "BANK_TRANSFER"]} />
-              <div className="flex items-center gap-2 bg-white px-3 py-2 text-xs font-bold text-emerald-700">
+              <div className="flex items-center gap-2 bg-card px-3 py-2 text-xs font-bold text-emerald-700">
                 <CheckCircle2 className="size-4" />La vente sera facturée et encaissée en une seule action.
               </div>
             </div>
@@ -448,10 +448,10 @@ function InvoicePreview({ value }: { value: any }) {
   const charges = normalizeRows(value?.charges);
   const unpriced = normalizeRows(value?.unpriced);
   return (
-    <div className="border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-950">
+    <div className="border border-border bg-white dark:border-slate-700 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/55 px-4 py-3 dark:border-slate-700 dark:bg-slate-950">
         <div>
-          <p className="text-xs font-black uppercase tracking-wide text-slate-500 dark:text-slate-300">Aperçu facture</p>
+          <p className="text-xs font-black uppercase tracking-wide text-muted-foreground dark:text-slate-300">Aperçu facture</p>
           <p className="mt-1 text-sm font-black text-slate-950 dark:text-white">{formatValue(value?.subtotal)} {value?.currency ?? ""}</p>
         </div>
         {unpriced.length ? <span className="bg-amber-100 px-3 py-1 text-xs font-black text-amber-800">Tarifs à compléter</span> : null}
@@ -460,11 +460,11 @@ function InvoicePreview({ value }: { value: any }) {
         {charges.slice(0, 12).map((charge: any, index: number) => (
           <div key={index} className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[1fr_90px_120px]">
             <div className="font-bold text-slate-800 dark:text-slate-100">{charge.description ?? charge.serviceCode ?? "Prestation"}</div>
-            <div className="font-semibold text-slate-500 dark:text-slate-300">Qté {formatValue(charge.quantity)}</div>
+            <div className="font-semibold text-muted-foreground dark:text-slate-300">Qté {formatValue(charge.quantity)}</div>
             <div className="font-black text-slate-950 dark:text-white md:text-right">{formatValue(charge.total ?? charge.unitPrice)} {charge.currency ?? value?.currency ?? ""}</div>
           </div>
         ))}
-        {!charges.length ? <p className="px-4 py-4 text-sm font-semibold text-slate-500 dark:text-slate-300">Aucune ligne à afficher.</p> : null}
+        {!charges.length ? <p className="px-4 py-4 text-sm font-semibold text-muted-foreground dark:text-slate-300">Aucune ligne à afficher.</p> : null}
       </div>
       {unpriced.length ? (
         <div className="border-t border-amber-100 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
@@ -556,11 +556,11 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
   const missingPrices = rows.filter((row) => row?.mode !== "manual" && row?.serviceCode && Number(row.unitPrice ?? serviceByCode.get(String(row.serviceCode))?.unitPrice ?? 0) <= 0).length;
 
   return (
-    <div className="overflow-hidden border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+    <div className="overflow-hidden border border-border bg-white dark:border-slate-700 dark:bg-slate-950">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 dark:border-slate-700">
         <div className="flex items-baseline gap-3">
           <p className="text-sm font-black text-slate-950 dark:text-white">Panier de facturation</p>
-          <p className="text-xs font-bold text-slate-500 dark:text-slate-300">{rows.length ? `${rows.length} ligne(s)` : "Aucune ligne ajoutée"}</p>
+          <p className="text-xs font-bold text-muted-foreground dark:text-slate-300">{rows.length ? `${rows.length} ligne(s)` : "Aucune ligne ajoutée"}</p>
         </div>
         {missingPrices ? <span className="border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-black text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{missingPrices} tarif(s) à configurer</span> : null}
         <div className="flex flex-wrap gap-2">
@@ -569,7 +569,7 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
         </div>
       </div>
       {rows.length ? (
-        <div className="hidden grid-cols-[minmax(420px,1fr)_96px_150px_170px_48px] border-b border-slate-100 bg-slate-50 px-4 py-2 text-[10px] font-black uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 lg:grid">
+        <div className="hidden grid-cols-[minmax(420px,1fr)_96px_150px_170px_48px] border-b border-border bg-muted/55 px-4 py-2 text-[10px] font-black uppercase tracking-wide text-muted-foreground dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 lg:grid">
           <span>Prestation</span>
           <span className="text-right">Qté</span>
           <span className="text-right">Prix</span>
@@ -602,7 +602,7 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
                       });
                     }
                   }}
-                  className="h-11 w-full min-w-0 border border-slate-200 bg-white px-3 text-sm font-black text-slate-900 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
+                  className="h-11 w-full min-w-0 border border-border bg-white px-3 text-sm font-black text-slate-900 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
                 >
                   <option value="">{loading ? "Chargement..." : "Choisir une prestation tarifée"}</option>
                   {services.map((service) => <option key={service.code} value={service.code}>{service.label}</option>)}
@@ -613,37 +613,37 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
                     value={row.description ?? ""}
                     onChange={(event) => updateRow(index, { description: event.target.value })}
                     placeholder="Libellé visible sur la facture"
-                    className="h-11 w-full min-w-0 border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
+                    className="h-11 w-full min-w-0 border border-border bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
                   />
                 ) : null}
               </div>
               <label className="block">
-                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500 dark:text-slate-300 lg:hidden">Qté</span>
-                <input type="number" min="1" step="1" value={row.quantity ?? 1} onChange={(event) => updateRow(index, { quantity: Number(event.target.value) })} className="h-11 w-full border border-slate-200 bg-white px-3 text-right text-sm font-black text-slate-950 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400" />
+                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-muted-foreground dark:text-slate-300 lg:hidden">Qté</span>
+                <input type="number" min="1" step="1" value={row.quantity ?? 1} onChange={(event) => updateRow(index, { quantity: Number(event.target.value) })} className="rounded-md h-11 w-full border border-border bg-white px-3 text-right text-sm font-black text-slate-950 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400" />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500 dark:text-slate-300 lg:hidden">Prix</span>
+                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-muted-foreground dark:text-slate-300 lg:hidden">Prix</span>
                 {isManual ? (
-                  <input type="number" min="0" step="0.01" value={row.unitPrice ?? 0} onChange={(event) => updateRow(index, { unitPrice: Number(event.target.value) })} className="h-11 w-full border border-slate-200 bg-white px-3 text-right text-sm font-black text-slate-950 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400" />
+                  <input type="number" min="0" step="0.01" value={row.unitPrice ?? 0} onChange={(event) => updateRow(index, { unitPrice: Number(event.target.value) })} className="rounded-md h-11 w-full border border-border bg-white px-3 text-right text-sm font-black text-slate-950 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400" />
                 ) : (
-                <div className={`flex h-11 items-center justify-end border px-3 text-sm font-black ${unitPrice > 0 ? "border-slate-200 bg-white text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-white" : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"}`}>
+                <div className={`flex h-11 items-center justify-end border px-3 text-sm font-black ${unitPrice > 0 ? "border-border bg-white text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-white" : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"}`}>
                     {unitPrice > 0 ? formatMoney(unitPrice, rowCurrency) : "À tarifer"}
                   </div>
                 )}
               </label>
               <div>
-                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500 dark:text-slate-300 lg:hidden">Montant</span>
+                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-muted-foreground dark:text-slate-300 lg:hidden">Montant</span>
                 <div className="flex h-11 items-center justify-end bg-slate-950 px-3 text-sm font-black text-white dark:bg-slate-800">{formatMoney(lineTotal, rowCurrency)}</div>
               </div>
-              <button type="button" onClick={() => removeRow(index)} className="flex h-11 items-center justify-center border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-rose-950 dark:hover:text-rose-200"><Trash2 className="size-4" /></button>
+              <button type="button" onClick={() => removeRow(index)} className="flex h-11 items-center justify-center border border-border text-muted-foreground hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-rose-950 dark:hover:text-rose-200"><Trash2 className="size-4" /></button>
             </div>
           );
         })}
-        {!rows.length ? <p className="px-4 py-5 text-sm font-semibold text-slate-500 dark:text-slate-300">Aucun motif ajouté. La facture reprendra les frais déjà générés pour ce patient.</p> : null}
+        {!rows.length ? <p className="px-4 py-5 text-sm font-semibold text-muted-foreground dark:text-slate-300">Aucun motif ajouté. La facture reprendra les frais déjà générés pour ce patient.</p> : null}
       </div>
       {rows.length ? (
-        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-4 dark:border-slate-700 dark:bg-slate-900">
-          <span className="text-xs font-black uppercase tracking-wide text-slate-500 dark:text-slate-300">Total</span>
+        <div className="flex items-center justify-between border-t border-border bg-muted/55 px-4 py-4 dark:border-slate-700 dark:bg-slate-900">
+          <span className="text-xs font-black uppercase tracking-wide text-muted-foreground dark:text-slate-300">Total</span>
           <span className="text-xl font-black text-slate-950 dark:text-white">{formatMoney(total, currency)}</span>
         </div>
       ) : null}

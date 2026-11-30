@@ -41,8 +41,8 @@ export default function RichTextEditor({ value, onChange, minHeight = "min-h-40"
   };
 
   return (
-    <div className="overflow-hidden rounded border border-slate-200 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
-      <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50 p-2">
+    <div className="overflow-hidden rounded border border-border bg-card focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/55 p-2">
         <ToolButton label="Bold" onClick={() => run("bold")}><Bold className="size-4" /></ToolButton>
         <ToolButton label="Italic" onClick={() => run("italic")}><Italic className="size-4" /></ToolButton>
         <ToolButton label="Underline" onClick={() => run("underline")}><Underline className="size-4" /></ToolButton>

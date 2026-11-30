@@ -11,19 +11,19 @@ export function PatientRecordTable({ title, rows, billing, locale = "fr" }: { ti
       {rows.length ? (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px]">
-            <thead className="bg-slate-50">
+            <thead className="border-b border-border bg-muted">
               <tr>
                 {columns.map((column) => (
-                  <th key={column} className="border-b border-slate-200 px-4 py-3 text-left text-xs font-black uppercase text-slate-500">
+                  <th key={column} className="border-b border-border px-4 py-3 text-left text-xs font-black uppercase text-muted-foreground">
                     {labelPatientColumn(column)}
                   </th>
                 ))}
-                {billing && <th className="border-b border-slate-200 px-4 py-3 text-right text-xs font-black uppercase text-slate-500">Actions</th>}
+                {billing && <th className="border-b border-border px-4 py-3 text-right text-xs font-black uppercase text-muted-foreground">Actions</th>}
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id} className="border-t border-slate-100">
+                <tr key={row.id} className="border-t border-border">
                   {columns.map((column) => (
                     <td key={column} className="max-w-xs truncate px-4 py-3 text-sm font-semibold text-slate-700">
                       {formatPatientValue(row[column])}
@@ -42,7 +42,7 @@ export function PatientRecordTable({ title, rows, billing, locale = "fr" }: { ti
           </table>
         </div>
       ) : (
-        <p className="border border-slate-200 bg-slate-50 p-8 text-center text-sm font-semibold text-slate-500">{locale === "en" ? "No data." : "Aucune donnée."}</p>
+        <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{locale === "en" ? "No data." : "Aucune donnée."}</p>
       )}
     </div>
   );

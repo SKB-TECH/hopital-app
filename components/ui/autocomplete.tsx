@@ -80,17 +80,18 @@ export default function Autocomplete({
         type="button"
         onClick={() => !disabled && setIsOpen((prev) => !prev)}
         disabled={disabled}
-        className="flex h-11 w-full items-center justify-between border border-slate-200 bg-white px-3 text-sm text-slate-700 transition-colors hover:border-slate-300 focus:outline-none focus:border-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+        aria-expanded={isOpen}
+        className="flex h-11 w-full rounded-md items-center justify-between border border-border bg-card px-3 text-sm text-slate-700 transition-colors hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span className={selectedOption ? "truncate text-slate-900" : "truncate text-slate-400"}>
           {selectedOption?.label ?? placeholder}
         </span>
-        <ChevronDown className="size-4 shrink-0 text-slate-500" />
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
       </button>
 
       {isOpen ? (
-        <div className="absolute z-20 mt-2 w-full border border-slate-200 bg-white p-2 ">
-          <div className="mb-2 flex items-center gap-2 border border-slate-200 px-3">
+        <div className="absolute z-20 mt-2 w-full rounded-lg border border-border bg-popover p-2 shadow-lg">
+          <div className="mb-2 flex items-center gap-2 rounded-md border border-border px-3">
             <Search className="size-4 text-slate-400" />
             <Input
               value={search}
@@ -102,7 +103,7 @@ export default function Autocomplete({
 
           <div className="max-h-56 overflow-y-auto">
             {isLoading ? (
-              <div className="flex items-center gap-2 px-3 py-4 text-sm text-slate-500">
+              <div className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
                 Chargement...
               </div>
@@ -119,18 +120,18 @@ export default function Autocomplete({
                       setSearch("");
                       setIsOpen(false);
                     }}
-                    className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-slate-50"
+                    className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-muted"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-slate-900">{option.label}</p>
-                      {metaText ? <p className="truncate text-xs text-slate-500">{metaText}</p> : null}
+                      {metaText ? <p className="truncate text-xs text-muted-foreground">{metaText}</p> : null}
                     </div>
                     {isSelected ? <Check className="size-4 shrink-0 text-blue-600" /> : null}
                   </button>
                 );
               })
             ) : (
-              <p className="px-3 py-4 text-sm text-slate-500">{emptyText}</p>
+              <p className="px-3 py-4 text-sm text-muted-foreground">{emptyText}</p>
             )}
           </div>
         </div>

@@ -1,6 +1,18 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@keyframes login-team-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -43,46 +55,55 @@
 }
 
 :root {
+  --workspace-sidebar-width: 276px;
+  --workspace-sidebar-collapsed: 84px;
+  --workspace-header-height: 72px;
+  --workspace-display: #092c4c;
+  --navigation-active: #fff3e9;
+  --navigation-active-ink: #974000;
+  --navigation-active-line: #ff9f43;
   --font-sans: "Inter", "Segoe UI", Arial, sans-serif;
   --font-geist-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
-  --background: oklch(0.99 0.005 95);
-  --foreground: oklch(0.22 0.055 255);
+  --background: #f8f9fa;
+  --foreground: #212b36;
 
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.055 255);
+  --card-foreground: var(--foreground);
 
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.055 255);
+  --popover-foreground: var(--foreground);
 
-  --primary: oklch(0.23 0.08 255);
+  --primary: #092c4c;
   --primary-foreground: oklch(0.99 0.005 95);
 
-  --secondary: oklch(0.86 0.18 88);
-  --secondary-foreground: oklch(0.22 0.055 255);
+  --secondary: #ff9f43;
+  --secondary-foreground: #212b36;
 
-  --muted: oklch(0.96 0.01 255);
-  --muted-foreground: oklch(0.48 0.035 255);
+  --muted: #eef1f4;
+  --muted-foreground: #67748e;
 
   --accent: oklch(0.45 0.18 260);
   --accent-foreground: oklch(0.99 0.005 95);
 
   --destructive: oklch(0.58 0.23 28);
 
-  --border: oklch(0.9 0.015 255);
+  --border: #e8edf1;
   --input: oklch(0.9 0.015 255);
   --ring: oklch(0.45 0.18 260);
 
-  --chart-1: oklch(0.23 0.08 255);
-  --chart-2: oklch(0.86 0.18 88);
-  --chart-3: oklch(0.58 0.23 28);
-  --chart-4: oklch(0.45 0.18 260);
-  --chart-5: oklch(0.65 0.13 75);
+  --chart-1: #092c4c;
+  --chart-2: #ff9f43;
+  --chart-3: #f04438;
+  --chart-4: #155eef;
+  --chart-5: #0e9384;
 
-  --radius: 0.625rem;
+  --radius: 11px;
 }
 
 .dark {
+  --navigation-active: #3d291e;
+  --navigation-active-ink: #ffbf80;
   --background: oklch(0.17 0.04 255);
   --foreground: oklch(0.98 0.005 95);
 
@@ -117,7 +138,55 @@
   --chart-5: oklch(0.7 0.12 75);
 }
 
+@media (max-width: 767px) {
+  :root {
+    --workspace-header-height: 64px;
+  }
+}
+
 @layer base {
+  :where(input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"]), select, textarea) {
+    min-width: 0;
+    border-radius: var(--radius-md);
+  }
+
+  :where(input, select, textarea):is(:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  :where(input[type="checkbox"], input[type="radio"], input[type="range"]) {
+    accent-color: var(--navigation-active-line);
+  }
+
+  :where(input, select, textarea):disabled {
+    cursor: not-allowed;
+  }
+
+  :where(input, textarea)::placeholder {
+    color: var(--muted-foreground);
+  }
+
+  :where(input[type="file"])::file-selector-button {
+    margin-inline-end: .75rem;
+    padding: .5rem .75rem;
+    border-radius: var(--radius-md);
+    background: var(--navigation-active);
+    color: var(--navigation-active-ink);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  main,
+  .grid > * {
+    min-width: 0;
+  }
+
+  :where(button, a):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
   * {
     @apply border-border outline-ring/50;
   }

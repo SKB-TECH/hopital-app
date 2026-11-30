@@ -53,8 +53,8 @@ export default function DashboardNavbar() {
 
     return (
         <>
-            <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
-                <div className="flex items-center justify-between h-16 px-4 sm:px-6 lg:px-8">
+            <header className="sticky top-0 z-40 bg-card border-b border-border">
+                <div className="flex items-center justify-between h-[var(--workspace-header-height)] px-4 sm:px-6 lg:px-8">
                     <button
                         onClick={() => isMobileOpen ? closeMobileSidebar() : openMobileSidebar()}
                         className="lg:hidden p-3 hover:bg-slate-100"
@@ -79,17 +79,17 @@ export default function DashboardNavbar() {
                         </button>
 
                         {notificationsOpen && (
-                            <div className="absolute right-20 top-16 z-50 w-[360px] border border-slate-300 bg-white">
-                                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                            <div className="absolute right-4 top-full z-50 w-[min(360px,calc(100vw-2rem))] rounded-lg border border-border bg-card shadow-lg">
+                                <div className="flex items-center justify-between border-b border-border px-4 py-3">
                                     <div>
                                         <p className="text-sm font-black text-slate-950">{isEn ? "Notifications" : "Notifications"}</p>
-                                        <p className="text-xs font-semibold text-slate-500">{Number(unreadCount)} {isEn ? "unread" : "non lue(s)"}</p>
+                                        <p className="text-xs font-semibold text-muted-foreground">{Number(unreadCount)} {isEn ? "unread" : "non lue(s)"}</p>
                                     </div>
                                     <button disabled={markAllRead.isPending || Number(unreadCount) === 0} onClick={() => markAllRead.mutate()} className="text-xs font-black text-blue-700 hover:underline disabled:text-slate-300 disabled:no-underline">{isEn ? "Mark all read" : "Tout marquer lu"}</button>
                                 </div>
                                 <div className="max-h-[420px] overflow-y-auto">
                                     {notifications.length ? notifications.map((item: any) => (
-                                        <div key={item.id} className="border-b border-slate-100 px-4 py-3 last:border-b-0">
+                                        <div key={item.id} className="border-b border-border px-4 py-3 last:border-b-0">
                                             <div className="flex items-start justify-between gap-3">
                                                 <button
                                                     type="button"
@@ -97,7 +97,7 @@ export default function DashboardNavbar() {
                                                     className="min-w-0 flex-1 text-left"
                                                 >
                                                     <p className="text-sm font-black text-slate-900">{item.subject || "Notification"}</p>
-                                                    <p className="mt-1 line-clamp-2 text-xs font-medium text-slate-500">{stripHtml(item.body)}</p>
+                                                    <p className="mt-1 line-clamp-2 text-xs font-medium text-muted-foreground">{stripHtml(item.body)}</p>
                                                     <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">{item.channel} · {formatDate(item.createdAt, locale)}</p>
                                                 </button>
                                                 <div className="flex shrink-0 items-center gap-2">
@@ -114,7 +114,7 @@ export default function DashboardNavbar() {
                                                 </div>
                                             </div>
                                         </div>
-                                    )) : <p className="p-5 text-sm font-semibold text-slate-500">{isEn ? "No notification." : "Aucune notification."}</p>}
+                                    )) : <p className="p-5 text-sm font-semibold text-muted-foreground">{isEn ? "No notification." : "Aucune notification."}</p>}
                                 </div>
                             </div>
                         )}
@@ -137,7 +137,7 @@ export default function DashboardNavbar() {
                                 <p className="text-left text-sm font-semibold text-slate-900">
                                     {isLoading ? (isEn ? "Loading..." : "Chargement...") : fullName}
                                 </p>
-                                <p className="text-left text-xs text-slate-500">
+                                <p className="text-left text-xs text-muted-foreground">
                                     {isLoading ? "" : role}
                                 </p>
                             </div>
@@ -145,15 +145,15 @@ export default function DashboardNavbar() {
                         </button>
 
                         {profileOpen && (
-                            <div className="absolute right-6 top-16 z-50 w-[300px] border border-slate-300 bg-white">
-                                <div className="border-b border-slate-200 px-4 py-4">
+                            <div className="absolute right-4 top-full z-50 w-[min(300px,calc(100vw-2rem))] rounded-lg border border-border bg-card shadow-lg">
+                                <div className="border-b border-border px-4 py-4">
                                     <p className="text-sm font-semibold text-slate-950">{fullName}</p>
-                                    <p className="mt-1 break-all text-xs text-slate-500">{user?.email}</p>
+                                    <p className="mt-1 break-all text-xs text-muted-foreground">{user?.email}</p>
                                     {roles && <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-blue-700">{roles}</p>}
                                 </div>
                                 <button
                                     onClick={() => { setProfileOpen(false); router.push(`/${locale}/settings`); }}
-                                    className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
+                                    className="flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
                                 >
                                     <Settings className="size-4" />
                                     {isEn ? "My account" : "Mon compte"}

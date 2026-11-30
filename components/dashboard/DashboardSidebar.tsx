@@ -91,29 +91,28 @@ export default function DashboardSidebar() {
 
   const sidebarContent = (
       <div className="flex h-full flex-col">
-        <div className="flex h-32 items-center justify-between border-b border-slate-200 px-6">
+        <div className="flex h-[var(--workspace-header-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-3">
           <Link href={`/${locale}/overview`} className="flex items-center gap-4">
             {!isCollapsed && (
               <div className="flex items-center">
                 {tenantLogo ? (
-                  <img src={tenantLogo} alt={tenantName} className="h-24 w-auto max-w-[17rem] object-contain" />
+                  <img src={tenantLogo} alt={tenantName} className="h-12 w-auto max-w-[170px] object-contain" />
                 ) : (
                   <>
-                    <Image src="/doclyn-logo-light.png" alt="Doclyn" width={360} height={160} className="h-24 w-auto max-w-[17rem] object-contain dark:hidden" priority />
-                    <Image src="/doclyn-logo-dark.png" alt="Doclyn" width={360} height={160} className="hidden h-24 w-auto max-w-[17rem] object-contain dark:block" priority />
+                    <Image src="/images/doclyn-official.png" alt="Doclyn" width={866} height={288} className="h-auto w-full max-w-[170px] rounded-md dark:bg-white" priority />
                   </>
                 )}
               </div>
             )}
           </Link>
-          <button onClick={toggleSidebar} className="border border-slate-200 p-2 hover:bg-slate-50">
+          <button onClick={toggleSidebar} className="shrink-0 rounded-lg border border-border p-2 hover:bg-muted">
             {isCollapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
           </button>
         </div>
 
-        <div className="border-b border-slate-100 p-5">
+        <div className="border-b border-border p-5">
           {!isCollapsed ? (
-            <label className="flex h-12 items-center gap-3 border border-slate-200 px-4 focus-within:border-blue-700">
+            <label className="flex h-10 items-center gap-3 rounded-lg border border-border px-3 focus-within:border-blue-700">
               <Search className="size-5 text-slate-400" />
               <input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder={hospitalUi(locale, "searchModule")} className="w-full bg-transparent text-sm font-normal outline-none" />
             </label>
@@ -123,8 +122,8 @@ export default function DashboardSidebar() {
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 pb-6 pt-4">
-          <Link onClick={closeMobileSidebar} href={`/${locale}/overview`} style={pathname?.includes('/overview') ? tenantActiveStyle : undefined} className={`mb-5 flex items-center gap-4 border-l-4 px-4 py-3 text-sm font-medium ${pathname?.includes('/overview') ? "" : "border-transparent text-slate-700 hover:bg-slate-50"}`}>
-            <BarChart3 className="size-6 shrink-0" />{!isCollapsed && <span>{hospitalUi(locale, "overview")}</span>}
+          <Link onClick={closeMobileSidebar} href={`/${locale}/overview`} style={pathname?.includes('/overview') ? tenantActiveStyle : undefined} className={`mb-5 flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium ${pathname?.includes('/overview') ? "" : "border-transparent text-slate-700 hover:bg-slate-50"}`}>
+            <BarChart3 className="size-5 shrink-0" />{!isCollapsed && <span>{hospitalUi(locale, "overview")}</span>}
           </Link>
 
           {HOSPITAL_GROUPS.map((group) => {
@@ -149,9 +148,9 @@ export default function DashboardSidebar() {
                             title={module.title}
                             onClick={() => toggleModule(module.key)}
                             style={active ? tenantActiveStyle : undefined}
-                            className={`flex w-full items-center gap-4 border-l-4 px-4 py-3 text-left text-sm font-medium transition ${active ? "" : "border-transparent text-slate-700 hover:bg-slate-50"}`}
+                            className={`flex w-full items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-left text-sm font-medium transition ${active ? "" : "border-transparent text-slate-700 hover:bg-slate-50"}`}
                           >
-                            <Icon className="size-6 shrink-0" />
+                            <Icon className="size-5 shrink-0" />
                             <span className="min-w-0 flex-1 truncate">{module.shortTitle || module.title}</span>
                             <ChevronDown className={`size-4 shrink-0 transition ${expanded ? "rotate-180" : ""}`} />
                           </button>
@@ -161,15 +160,15 @@ export default function DashboardSidebar() {
                             title={module.title}
                             onClick={closeMobileSidebar}
                             style={active ? tenantActiveStyle : undefined}
-                            className={`flex items-center gap-4 border-l-4 px-4 py-3 text-sm font-medium transition ${active ? "" : "border-transparent text-slate-700 hover:bg-slate-50"} ${isCollapsed ? "justify-center" : ""}`}
+                            className={`flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium transition ${active ? "" : "border-transparent text-slate-700 hover:bg-slate-50"} ${isCollapsed ? "justify-center" : ""}`}
                           >
-                            <Icon className="size-6 shrink-0" />
+                            <Icon className="size-5 shrink-0" />
                             {!isCollapsed && <span className="min-w-0 flex-1 truncate">{module.shortTitle || module.title}</span>}
                           </Link>
                         )}
 
                         {expanded && (
-                          <div className="mb-2 ml-10 border-l border-slate-200 py-1">
+                          <div className="mb-2 ml-10 border-l border-border py-1">
                             {resources.map((resource) => {
                               const resourceActive = active && ((activeResource || resources[0]?.key) === resource.key);
                               return (
@@ -206,14 +205,14 @@ export default function DashboardSidebar() {
 
   return (
     <>
-      <aside className={`fixed left-0 top-0 z-50 hidden h-full border-r border-slate-200 bg-white transition-all duration-300 lg:block ${isCollapsed ? "w-[84px]" : "w-[340px]"}`}>
+      <aside className={`fixed left-0 top-0 z-50 hidden h-full border-r border-border bg-card transition-all duration-300 lg:block ${isCollapsed ? "w-[var(--workspace-sidebar-collapsed)]" : "w-[var(--workspace-sidebar-width)]"}`}>
         {sidebarContent}
       </aside>
 
       {isMobileOpen && (
         <div className="fixed inset-0 z-[75] lg:hidden">
           <button aria-label="Fermer le menu" className="absolute inset-0 bg-slate-950/50" onClick={closeMobileSidebar} />
-          <aside className="absolute bottom-0 left-0 top-0 w-[86vw] max-w-[340px] border-r border-slate-200 bg-white">
+          <aside className="absolute bottom-0 left-0 top-0 w-[86vw] max-w-[var(--workspace-sidebar-width)] border-r border-border bg-card">
             {sidebarContent}
           </aside>
         </div>
@@ -223,7 +222,7 @@ export default function DashboardSidebar() {
 }
 
 const tenantActiveStyle = {
-  borderColor: "var(--primary)",
-  backgroundColor: "color-mix(in srgb, var(--primary) 10%, white)",
-  color: "var(--primary)",
+  borderColor: "var(--navigation-active-line)",
+  backgroundColor: "var(--navigation-active)",
+  color: "var(--navigation-active-ink)",
 } as const;

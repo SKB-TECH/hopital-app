@@ -107,8 +107,8 @@ export default function DoctorWaitingRoomPage() {
   const waiting = rows.filter((row) => row.status === "WAITING");
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-950">
-      <header className="border-b border-slate-200 bg-white px-8 py-6">
+    <main className="min-h-screen bg-muted/55 text-slate-950">
+      <header className="border-b border-border bg-card px-8 py-6">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <div className="flex h-14 w-14 items-center justify-center bg-blue-700 text-white">
@@ -116,10 +116,10 @@ export default function DoctorWaitingRoomPage() {
             </div>
             <div>
               <h1 className="text-3xl font-black tracking-normal">Appel des patients</h1>
-              <p className="text-sm font-bold text-slate-500">Choisissez une file, puis appelez le prochain ticket.</p>
+              <p className="text-sm font-bold text-muted-foreground">Choisissez une file, puis appelez le prochain ticket.</p>
             </div>
           </div>
-          <button onClick={load} className="inline-flex h-12 items-center gap-2 border border-slate-300 bg-white px-4 text-sm font-black text-slate-700">
+          <button onClick={load} className="inline-flex h-12 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700">
             <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
             Actualiser
           </button>
@@ -128,8 +128,8 @@ export default function DoctorWaitingRoomPage() {
 
       <div className="mx-auto grid max-w-7xl gap-6 p-8 lg:grid-cols-[420px_1fr]">
         <aside className="grid content-start gap-6">
-          <div className="border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-4 grid grid-cols-2 border border-slate-200 bg-slate-50 p-1">
+          <div className="border border-border bg-card p-6 shadow-sm">
+            <div className="mb-4 grid grid-cols-2 border border-border bg-muted/55 p-1">
               <button type="button" onClick={() => setQueueMode("practitioner")} className={`h-11 text-sm font-black ${queueMode === "practitioner" ? "bg-blue-700 text-white" : "text-slate-600"}`}>
                 Par médecin
               </button>
@@ -139,13 +139,13 @@ export default function DoctorWaitingRoomPage() {
             </div>
 
             <label className="grid gap-2">
-              <span className="text-xs font-black uppercase text-slate-500">{queueMode === "service" ? "Service à appeler" : "Médecin à appeler"}</span>
+              <span className="text-xs font-black uppercase text-muted-foreground">{queueMode === "service" ? "Service à appeler" : "Médecin à appeler"}</span>
               {queueMode === "service" ? (
-                <select value={service} onChange={(event) => setService(event.target.value)} className="h-12 border border-slate-300 bg-white px-4 font-bold outline-none focus:border-blue-700">
+                <select value={service} onChange={(event) => setService(event.target.value)} className="rounded-md h-12 border border-slate-300 bg-card px-4 font-bold outline-none focus:border-blue-700">
                   {services.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
               ) : (
-                <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="h-12 border border-slate-300 bg-white px-4 font-bold outline-none focus:border-blue-700">
+                <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="rounded-md h-12 border border-slate-300 bg-card px-4 font-bold outline-none focus:border-blue-700">
                   <option value="">Mon compte</option>
                   {practitioners.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
@@ -155,17 +155,17 @@ export default function DoctorWaitingRoomPage() {
               <BellRing className="h-6 w-6" />
               Appeler suivant
             </button>
-            <p className="mt-3 text-sm font-bold text-slate-500">Ce bouton appelle uniquement le prochain patient de la file sélectionnée.</p>
+            <p className="mt-3 text-sm font-bold text-muted-foreground">Ce bouton appelle uniquement le prochain patient de la file sélectionnée.</p>
             {error && <p className="mt-4 border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
           </div>
 
-          <div className="border border-slate-200 bg-white p-6 shadow-sm">
-            <p className="text-sm font-black uppercase text-slate-500">Ticket appelé maintenant</p>
+          <div className="border border-border bg-card p-6 shadow-sm">
+            <p className="text-sm font-black uppercase text-muted-foreground">Ticket appelé maintenant</p>
             {currentPatient ? (
               <div className="mt-4 border border-blue-200 bg-blue-50 p-5">
                 <p className="text-5xl font-black text-blue-700">{currentPatient.queueNumber}</p>
                 <p className="mt-3 text-xl font-black">{currentPatient.patientName}</p>
-                <p className="text-sm font-bold text-slate-500">{currentPatient.medicalRecordNumber}</p>
+                <p className="text-sm font-bold text-muted-foreground">{currentPatient.medicalRecordNumber}</p>
                 {currentPatient.status === "CALLED" ? (
                   <button onClick={() => startConsultation(currentPatient.id)} className="mt-5 flex h-12 w-full items-center justify-center gap-2 bg-slate-950 text-sm font-black text-white">
                     <CheckCircle2 className="h-5 w-5" />
@@ -179,15 +179,15 @@ export default function DoctorWaitingRoomPage() {
                 )}
               </div>
             ) : (
-              <p className="mt-4 text-sm font-bold text-slate-500">Aucun patient appelé.</p>
+              <p className="mt-4 text-sm font-bold text-muted-foreground">Aucun patient appelé.</p>
             )}
           </div>
         </aside>
 
-        <section className="border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-200 p-6">
+        <section className="rounded-lg border border-border bg-card shadow-sm">
+          <div className="border-b border-border p-6">
             <h2 className="text-2xl font-black">Patients en attente</h2>
-            <p className="mt-1 text-sm font-bold text-slate-500">{waiting.length} patient(s) à voir</p>
+            <p className="mt-1 text-sm font-bold text-muted-foreground">{waiting.length} patient(s) à voir</p>
           </div>
           <div className="divide-y divide-slate-100">
             {waiting.map((row, index) => (
@@ -195,7 +195,7 @@ export default function DoctorWaitingRoomPage() {
                 <p className="text-2xl font-black text-blue-700">{row.queueNumber}</p>
                 <div>
                   <p className="text-lg font-black">{row.patientName}</p>
-                  <p className="text-sm font-bold text-slate-500">{row.medicalRecordNumber}</p>
+                  <p className="text-sm font-bold text-muted-foreground">{row.medicalRecordNumber}</p>
                 </div>
                 <p className="text-sm font-black text-slate-600">{index === 0 ? "Prochain" : `${index + 1}e position`}</p>
                 <button onClick={callNext} disabled={loading || (queueMode === "service" && !service)} className="flex h-11 items-center justify-center gap-2 border border-slate-300 text-sm font-black text-slate-700 disabled:opacity-50">
@@ -204,7 +204,7 @@ export default function DoctorWaitingRoomPage() {
                 </button>
               </div>
             ))}
-            {!waiting.length && <p className="p-12 text-center text-lg font-bold text-slate-500">Aucun patient en attente.</p>}
+            {!waiting.length && <p className="p-12 text-center text-lg font-bold text-muted-foreground">Aucun patient en attente.</p>}
           </div>
         </section>
       </div>

@@ -7,9 +7,9 @@ export default function OtpVerificationPage() {
 
     return (
         <AuthShell>
-            <div className="w-full max-w-[430px] rounded bg-white p-7 shadow-[0_18px_60px_rgba(15,23,42,0.08)]">
+            <div className="w-full max-w-[430px] rounded bg-card p-7 shadow-[0_18px_60px_rgba(15,23,42,0.08)]">
                 <div className="mx-auto mb-5 flex size-14 items-center justify-center rounded bg-blue-50">
-                    <div className="flex size-9 items-center justify-center rounded border border-blue-100 bg-white text-blue-600 shadow-sm">
+                    <div className="flex size-9 items-center justify-center rounded border border-blue-100 bg-card text-blue-600 shadow-sm">
                         <Mail className="size-4" />
                     </div>
                 </div>
@@ -18,7 +18,7 @@ export default function OtpVerificationPage() {
                     <h1 className="text-[22px] font-extrabold text-slate-900">
                         {t("title")}
                     </h1>
-                    <p className="mx-auto mt-2 max-w-[280px] text-sm leading-5 text-slate-500">
+                    <p className="mx-auto mt-2 max-w-[280px] text-sm leading-5 text-muted-foreground">
                         {t("description")}{" "}
                         <span className="font-semibold text-slate-700">
               johndoe@example.com
@@ -48,7 +48,7 @@ export default function OtpVerificationPage() {
                     {t("submit")}
                 </button>
 
-                <p className="mt-6 text-center text-sm text-slate-500">
+                <p className="mt-6 text-center text-sm text-muted-foreground">
                     {t("resend")}{" "}
                     <span className="font-semibold text-blue-600">00:37</span>
                 </p>

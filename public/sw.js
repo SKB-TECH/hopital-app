@@ -1,5 +1,5 @@
 const CACHE_NAME = "doclyn-shell-v1";
-const APP_SHELL = ["/logo.png", "/manifest.webmanifest"];
+const APP_SHELL = ["/images/doclyn-official.png", "/images/doclyn-icon-192.png", "/images/doclyn-icon-512.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined));
@@ -28,6 +28,6 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match("/logo.png"))),
+      .catch(() => caches.match(request).then((cached) => cached || caches.match("/images/doclyn-icon-192.png"))),
   );
 });

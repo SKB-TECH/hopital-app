@@ -135,7 +135,7 @@ export default function AttendanceKioskPage() {
   const currentTime = useMemo(() => now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }), [now]);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white">
+    <main className="min-h-screen bg-[var(--workspace-display)] text-white">
       <div className="mx-auto grid min-h-screen max-w-7xl grid-rows-[auto_1fr] px-6 py-6">
         <header className="flex items-center justify-between gap-4 border-b border-white/10 pb-6">
           <div className="flex items-center gap-4">
@@ -157,18 +157,18 @@ export default function AttendanceKioskPage() {
         </header>
 
         <section className="grid items-start gap-6 py-8 lg:grid-cols-[1fr_390px]">
-          <form onSubmit={submit} className="grid gap-6 border border-white/10 bg-white p-6 text-slate-950 shadow-2xl">
+          <form onSubmit={submit} className="grid rounded-lg gap-6 border border-white/10 bg-card p-6 text-slate-950 shadow-2xl">
             <div className="flex items-start gap-4">
               <div className="flex h-14 w-14 shrink-0 items-center justify-center bg-blue-700 text-white">
                 <UserRound className="h-7 w-7" />
               </div>
               <div>
                 <h2 className="text-2xl font-black">Identifier l’employé</h2>
-                <p className="text-sm font-bold text-slate-500">Recherchez par nom, matricule, téléphone ou email.</p>
+                <p className="text-sm font-bold text-muted-foreground">Recherchez par nom, matricule, téléphone ou email.</p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 border border-slate-200 bg-slate-50 p-2">
+            <div className="grid grid-cols-2 gap-3 border border-border bg-muted/55 p-2">
               <button type="button" onClick={() => setMode("CHECK_IN")} className={`flex h-16 items-center justify-center gap-3 text-lg font-black ${mode === "CHECK_IN" ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-white"}`}>
                 <LogIn className="h-6 w-6" />
                 Arrivée
@@ -180,8 +180,8 @@ export default function AttendanceKioskPage() {
             </div>
 
             <label className="grid gap-2">
-              <span className="text-xs font-black uppercase text-slate-500">Recherche employé</span>
-              <div className="flex h-16 items-center border border-slate-300 bg-white px-4 focus-within:border-blue-700">
+              <span className="text-xs font-black uppercase text-muted-foreground">Recherche employé</span>
+              <div className="flex h-16 items-center border border-slate-300 bg-card px-4 focus-within:border-blue-700">
                 <Search className="mr-3 h-6 w-6 text-slate-400" />
                 <input value={query} onChange={(event) => setQuery(event.target.value)} autoFocus className="h-full flex-1 text-xl font-black outline-none" placeholder="Nom, matricule, téléphone..." />
                 {loadingEmployees && <Loader2 className="h-5 w-5 animate-spin text-blue-700" />}
@@ -189,11 +189,11 @@ export default function AttendanceKioskPage() {
             </label>
 
             {!!employees.length && (
-              <div className="grid max-h-80 gap-2 overflow-auto border border-slate-200 bg-slate-50 p-2">
+              <div className="grid max-h-80 gap-2 overflow-auto border border-border bg-muted/55 p-2">
                 {employees.map((employee) => (
-                  <button key={employee.id} type="button" onClick={() => setSelectedEmployee(employee)} className={`grid gap-1 border px-4 py-4 text-left ${selectedEmployee?.id === employee.id ? "border-blue-700 bg-blue-50 text-blue-900" : "border-slate-200 bg-white hover:border-blue-300"}`}>
+                  <button key={employee.id} type="button" onClick={() => setSelectedEmployee(employee)} className={`grid gap-1 border px-4 py-4 text-left ${selectedEmployee?.id === employee.id ? "border-blue-700 bg-blue-50 text-blue-900" : "border-border bg-card hover:border-blue-300"}`}>
                     <span className="text-lg font-black">{employeeLabel(employee)}</span>
-                    <span className="text-sm font-bold text-slate-500">
+                    <span className="text-sm font-bold text-muted-foreground">
                       {[employee.employeeNumber, employee.department, employee.position].filter(Boolean).join(" · ") || "Dossier employé"}
                     </span>
                   </button>
@@ -202,8 +202,8 @@ export default function AttendanceKioskPage() {
             )}
 
             <label className="grid gap-2">
-              <span className="text-xs font-black uppercase text-slate-500">Badge ou référence</span>
-              <input value={badgeUid} onChange={(event) => setBadgeUid(event.target.value)} className="h-14 border border-slate-300 px-4 text-lg font-bold outline-none focus:border-blue-700" placeholder="Optionnel si badge absent" />
+              <span className="text-xs font-black uppercase text-muted-foreground">Badge ou référence</span>
+              <input value={badgeUid} onChange={(event) => setBadgeUid(event.target.value)} className="rounded-md h-14 border border-slate-300 px-4 text-lg font-bold outline-none focus:border-ring" placeholder="Optionnel si badge absent" />
             </label>
 
             <div className="border border-blue-100 bg-blue-50 p-5">
@@ -221,7 +221,7 @@ export default function AttendanceKioskPage() {
           <aside className="grid gap-6">
             <div className="border border-white/10 bg-white/5 p-6">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center bg-white text-slate-950">
+                <div className="flex h-12 w-12 items-center justify-center bg-card text-slate-950">
                   <Clock3 className="h-6 w-6" />
                 </div>
                 <div>
@@ -236,17 +236,17 @@ export default function AttendanceKioskPage() {
               </div>
             </div>
 
-            <div className="border border-white/10 bg-white p-6 text-slate-950">
-              <p className="text-xs font-black uppercase text-slate-500">Dernier pointage</p>
+            <div className="border border-white/10 bg-card p-6 text-slate-950">
+              <p className="text-xs font-black uppercase text-muted-foreground">Dernier pointage</p>
               {lastEvent ? (
                 <div className="mt-4 grid gap-3">
                   <p className="text-2xl font-black">{lastEvent.employeeName || lastEvent.fullName}</p>
                   <p className="text-lg font-black text-blue-700">{eventTypeLabel(lastEvent.type)}</p>
-                  <p className="text-sm font-bold text-slate-500">{lastEvent.employeeNumber || ""}</p>
-                  <p className="text-sm font-bold text-slate-500">{new Date(lastEvent.eventAt || lastEvent.createdAt || Date.now()).toLocaleString("fr-FR")}</p>
+                  <p className="text-sm font-bold text-muted-foreground">{lastEvent.employeeNumber || ""}</p>
+                  <p className="text-sm font-bold text-muted-foreground">{new Date(lastEvent.eventAt || lastEvent.createdAt || Date.now()).toLocaleString("fr-FR")}</p>
                 </div>
               ) : (
-                <p className="mt-4 text-sm font-bold text-slate-500">Aucun pointage validé sur cet écran.</p>
+                <p className="mt-4 text-sm font-bold text-muted-foreground">Aucun pointage validé sur cet écran.</p>
               )}
             </div>
           </aside>

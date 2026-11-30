@@ -30,6 +30,10 @@ export const metadata: Metadata = {
   description: siteConfig.description,
   applicationName: siteConfig.name,
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/images/doclyn-icon-192.png",
+    apple: "/images/doclyn-icon-192.png",
+  },
   appleWebApp: {
     capable: true,
     title: "Doclyn",

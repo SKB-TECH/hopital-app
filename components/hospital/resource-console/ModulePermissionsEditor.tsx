@@ -64,14 +64,14 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
 
   return (
     <div className="w-full">
-      <div className="w-full overflow-hidden border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 bg-slate-50 px-3 py-3 sm:px-4">
+      <div className="w-full overflow-hidden border border-border bg-card">
+        <div className="border-b border-border bg-muted/55 px-3 py-3 sm:px-4">
           <p className="text-sm font-black text-slate-900">Permissions par module</p>
-          <p className="mt-1 text-xs font-medium text-slate-500">{selectedRoles.length ? "Les modules affichés correspondent aux rôles sélectionnés." : "Choisissez d’abord un ou plusieurs rôles utilisateur."}</p>
+          <p className="mt-1 text-xs font-medium text-muted-foreground">{selectedRoles.length ? "Les modules affichés correspondent aux rôles sélectionnés." : "Choisissez d’abord un ou plusieurs rôles utilisateur."}</p>
         </div>
 
         {!selectedRoles.length ? (
-          <div className="p-5 text-sm font-semibold text-slate-500">Sélectionnez un rôle, par exemple Réceptionniste, Médecin, Caissier ou Pharmacien, pour afficher uniquement ses modules.</div>
+          <div className="p-5 text-sm font-semibold text-muted-foreground">Sélectionnez un rôle, par exemple Réceptionniste, Médecin, Caissier ou Pharmacien, pour afficher uniquement ses modules.</div>
         ) : !localized.length ? (
           <div className="p-5 text-sm font-semibold text-amber-800">Aucun module métier n’est prévu pour ce rôle.</div>
         ) : <div className="divide-y divide-slate-200">
@@ -80,18 +80,18 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
             const open = openGroups[group.key] ?? false;
             return (
               <div key={group.key}>
-                <button type="button" onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !open }))} className="flex w-full items-center justify-between px-3 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500 hover:bg-slate-50 sm:px-4">
+                <button type="button" onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !open }))} className="flex w-full items-center justify-between px-3 py-3 text-left text-xs font-black uppercase tracking-wide text-muted-foreground hover:bg-slate-50 sm:px-4">
                   {hospitalText(group.title, locale)}
                   <ChevronDown className={`size-4 transition ${open ? "rotate-180" : ""}`} />
                 </button>
                 {open && (
                   <div className="space-y-3 px-3 pb-4 sm:px-4">
                     {modules.map((module) => (
-                      <div key={module.key} className="border border-slate-200">
-                        <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50 px-3 py-3 md:flex-row md:items-center md:justify-between">
+                      <div key={module.key} className="border border-border">
+                        <div className="flex flex-col gap-3 border-b border-border bg-muted/55 px-3 py-3 md:flex-row md:items-center md:justify-between">
                           <div className="min-w-0">
                             <p className="text-sm font-black leading-tight text-slate-900">{module.title}</p>
-                            <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-slate-500">{module.description}</p>
+                            <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-muted-foreground">{module.description}</p>
                           </div>
                           <button type="button" onClick={() => toggleAllForResource(module.key, null)} className="border border-blue-700 px-3 py-2 text-xs font-black text-blue-800 hover:bg-blue-50">Tout module</button>
                         </div>
@@ -103,7 +103,7 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                   <div className="min-w-0">
                                   <p className="text-sm font-black leading-tight text-slate-800">{resource.title}</p>
-                                  <p className="mt-1 line-clamp-2 text-xs leading-snug text-slate-500">{resource.description}</p>
+                                  <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">{resource.description}</p>
                                   </div>
                                   <button type="button" onClick={() => toggleAllForResource(module.key, resource.key)} className="w-fit shrink-0 border border-blue-700 px-2.5 py-1.5 text-[11px] font-black text-blue-800 hover:bg-blue-50 sm:px-3 sm:py-2 sm:text-xs">{assignment?.permissions?.length ? "Retirer" : "Accès standard"}</button>
                                 </div>
@@ -112,7 +112,7 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                                     {ACTIONS.map((action) => {
                                       const checked = assignment?.permissions?.includes(action) ?? false;
                                       return (
-                                        <label key={action} className={`inline-flex min-h-9 min-w-0 items-center gap-2 border px-2 py-1.5 text-[11px] font-black sm:px-2.5 sm:py-2 sm:text-xs xl:min-w-[96px] ${checked ? "border-blue-700 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600"}`}>
+                                        <label key={action} className={`inline-flex min-h-9 min-w-0 items-center gap-2 border px-2 py-1.5 text-[11px] font-black sm:px-2.5 sm:py-2 sm:text-xs xl:min-w-[96px] ${checked ? "border-blue-700 bg-blue-50 text-blue-800" : "border-border bg-card text-slate-600"}`}>
                                           <input className="shrink-0" type="checkbox" checked={checked} onChange={() => togglePermission(module.key, resource.key, action)} />
                                           <span className="truncate">{ACTION_LABELS[action]}</span>
                                         </label>
@@ -121,7 +121,7 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                                   </div>
                                   <label className="block">
                                     <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-400">Portée</span>
-                                    <select value={assignment?.scope ?? "OWN"} onChange={(event) => setScope(module.key, resource.key, event.target.value as ModulePermissionScope)} className="h-10 w-full border border-slate-200 bg-white px-2 text-xs font-black text-slate-700 outline-none focus:border-blue-700">
+                                    <select value={assignment?.scope ?? "OWN"} onChange={(event) => setScope(module.key, resource.key, event.target.value as ModulePermissionScope)} className="rounded-md h-10 w-full border border-border bg-card px-2 text-xs font-black text-slate-700 outline-none focus:border-blue-700">
                                       {SCOPES.map((scope) => <option key={scope} value={scope}>{SCOPE_LABELS[scope]}</option>)}
                                     </select>
                                   </label>

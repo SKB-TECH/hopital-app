@@ -7,9 +7,9 @@ export default function ForgotPasswordPage() {
 
     return (
         <AuthShell>
-            <div className="w-full max-w-[430px] rounded bg-white p-7 shadow-[0_18px_60px_rgba(15,23,42,0.08)]">
+            <div className="w-full max-w-[430px] rounded bg-card p-7 shadow-[0_18px_60px_rgba(15,23,42,0.08)]">
                 <div className="mx-auto mb-5 flex size-14 items-center justify-center rounded bg-blue-50">
-                    <div className="flex size-9 items-center justify-center rounded border border-blue-100 bg-white text-blue-600 shadow-sm">
+                    <div className="flex size-9 items-center justify-center rounded border border-blue-100 bg-card text-blue-600 shadow-sm">
                         <LockKeyhole className="size-4" />
                     </div>
                 </div>
@@ -18,7 +18,7 @@ export default function ForgotPasswordPage() {
                     <h1 className="text-[22px] font-extrabold text-slate-900">
                         {t("title")}
                     </h1>
-                    <p className="mt-2 text-sm text-slate-500">{t("description")}</p>
+                    <p className="mt-2 text-sm text-muted-foreground">{t("description")}</p>
                 </div>
 
                 <form className="mt-7 space-y-4">
@@ -28,7 +28,7 @@ export default function ForgotPasswordPage() {
                         </label>
                         <input
                             defaultValue="johndoe@example.com"
-                            className="h-10 w-full rounded border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                            className="h-10 w-full rounded border border-border bg-card px-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                         />
                     </div>
 
@@ -40,7 +40,7 @@ export default function ForgotPasswordPage() {
                     </button>
                 </form>
 
-                <p className="mt-7 text-center text-sm text-slate-500">
+                <p className="mt-7 text-center text-sm text-muted-foreground">
                     {t("noAccess")}
                     <br />
                     <a href="../login" className="font-semibold text-blue-600">

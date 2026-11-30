@@ -63,27 +63,27 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
       <DashboardSidebar />
+      <div className={`transition-[margin] duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
       <DashboardNavbar />
-      <main className={`pt-20 transition-all duration-300 ${isCollapsed ? "lg:ml-[84px]" : "lg:ml-[340px]"}`}>
+      <main>
         <div className="mx-auto max-w-6xl px-5 py-7">
-          <section className="mb-6 border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-5 border-b border-slate-200 px-6 py-6 dark:border-slate-800 md:flex-row md:items-center md:justify-between">
+          <section className="rounded-lg mb-6 border border-border bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-col gap-5 border-b border-border px-6 py-6 dark:border-slate-800 md:flex-row md:items-center md:justify-between">
               <div>
-                <p className="text-xs font-black uppercase tracking-wide text-blue-700 dark:text-blue-300">Compte utilisateur</p>
                 <h1 className="mt-1 text-2xl font-black text-slate-950 dark:text-white">Mon compte</h1>
-                <p className="mt-1 max-w-2xl text-sm font-semibold leading-6 text-slate-500 dark:text-slate-400">
+                <p className="mt-1 max-w-2xl text-sm font-semibold leading-6 text-muted-foreground dark:text-slate-400">
                   Informations personnelles, coordonnées et sécurité de connexion.
                 </p>
               </div>
-              <div className="flex min-w-0 items-center gap-3 border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
+              <div className="flex min-w-0 items-center gap-3 border border-border bg-muted/55 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
                 <div className="flex size-10 shrink-0 items-center justify-center bg-white text-sm font-black text-blue-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
                   {userInitials(user?.fullName || `${profile.firstName} ${profile.lastName}`)}
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-black text-slate-950 dark:text-white">{user?.fullName || `${profile.firstName} ${profile.lastName}`.trim() || "Utilisateur"}</p>
-                  <p className="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">{profile.email || "-"}</p>
+                  <p className="truncate text-xs font-semibold text-muted-foreground dark:text-slate-400">{profile.email || "-"}</p>
                 </div>
               </div>
             </div>
@@ -95,15 +95,15 @@ export default function SettingsPage() {
           </section>
 
           {isLoading ? (
-            <div className="flex h-64 items-center justify-center border border-slate-200 bg-white"><Loader2 className="size-6 animate-spin text-blue-700" /></div>
+            <div className="flex h-64 items-center justify-center border border-border bg-card"><Loader2 className="size-6 animate-spin text-blue-700" /></div>
           ) : (
             <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-              <section className="border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center gap-3 border-b border-slate-200 px-6 py-5 dark:border-slate-800">
+              <section className="rounded-lg border border-border bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center gap-3 border-b border-border px-6 py-5 dark:border-slate-800">
                   <div className="flex size-10 items-center justify-center bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"><UserRound className="size-5" /></div>
                   <div>
                     <h2 className="text-lg font-black text-slate-950 dark:text-white">Informations utilisateur</h2>
-                    <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">Ces informations apparaissent sur les documents et journaux d’activité.</p>
+                    <p className="text-sm font-semibold text-muted-foreground dark:text-slate-400">Ces informations apparaissent sur les documents et journaux d’activité.</p>
                   </div>
                 </div>
                 <div className="grid gap-5 p-6 md:grid-cols-2">
@@ -115,7 +115,7 @@ export default function SettingsPage() {
                     <ReadOnlyField label="Département / service" value={profile.department || "Non renseigné"} hint="Modification réservée à l’administrateur." />
                   </div>
                 </div>
-                <div className="flex flex-col gap-3 border-t border-slate-200 bg-slate-50 px-6 py-5 dark:border-slate-800 dark:bg-slate-950 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-3 border-t border-border bg-muted/55 px-6 py-5 dark:border-slate-800 dark:bg-slate-950 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2 text-sm font-bold text-slate-600 dark:text-slate-300">
                     <BadgeCheck className="size-4" />
                     Modification enregistrée dans l’audit
@@ -126,12 +126,12 @@ export default function SettingsPage() {
                 </div>
               </section>
 
-              <section className="border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center gap-3 border-b border-slate-200 px-6 py-5 dark:border-slate-800">
+              <section className="rounded-lg border border-border bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center gap-3 border-b border-border px-6 py-5 dark:border-slate-800">
                   <div className="flex size-10 items-center justify-center bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"><LockKeyhole className="size-5" /></div>
                   <div>
                     <h2 className="text-lg font-black text-slate-950 dark:text-white">Mot de passe</h2>
-                    <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">L’ancien mot de passe est obligatoire.</p>
+                    <p className="text-sm font-semibold text-muted-foreground dark:text-slate-400">L’ancien mot de passe est obligatoire.</p>
                   </div>
                 </div>
                 <div className="space-y-5 p-6">
@@ -142,7 +142,7 @@ export default function SettingsPage() {
                     Après changement, les anciennes sessions sont révoquées et une nouvelle connexion sera demandée.
                   </div>
                 </div>
-                <div className="border-t border-slate-100 bg-slate-50 px-6 py-5 dark:border-slate-800 dark:bg-slate-950">
+                <div className="border-t border-border bg-muted/55 px-6 py-5 dark:border-slate-800 dark:bg-slate-950">
                   <button onClick={changePassword} disabled={Boolean(saving)} className="inline-flex h-12 w-full items-center justify-center gap-2 bg-slate-900 px-6 text-sm font-black text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-700 dark:hover:bg-blue-800">
                     {saving === "password" ? <Loader2 className="size-4 animate-spin" /> : <LockKeyhole className="size-4" />} Changer le mot de passe
                   </button>
@@ -152,6 +152,7 @@ export default function SettingsPage() {
           )}
         </div>
       </main>
+      </div>
     </div>
   );
 }
@@ -172,7 +173,7 @@ function SummaryItem({ icon: Icon, label, value }: { icon: LucideIcon; label: st
         <Icon className="size-4" />
       </div>
       <div className="min-w-0">
-        <p className="text-[11px] font-black uppercase tracking-wide text-slate-500">{label}</p>
+        <p className="text-[11px] font-black uppercase tracking-wide text-muted-foreground">{label}</p>
         <p className="mt-1 truncate text-sm font-black text-slate-950 dark:text-white">{value}</p>
       </div>
     </div>
@@ -182,8 +183,8 @@ function SummaryItem({ icon: Icon, label, value }: { icon: LucideIcon; label: st
 function Field({ label, value, onChange, type = "text" }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
   return (
     <label className="block">
-      <span className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-500">{label}</span>
-      <input type={type} value={value} onChange={(event) => onChange(event.target.value)} className="h-12 w-full border border-slate-300 bg-white px-4 text-sm font-bold text-slate-950 outline-none transition focus:border-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50" />
+      <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</span>
+      <input type={type} value={value} onChange={(event) => onChange(event.target.value)} className="rounded-md h-12 w-full border border-slate-300 bg-white px-4 text-sm font-bold text-slate-950 outline-none transition focus:border-ring dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50" />
     </label>
   );
 }
@@ -191,11 +192,11 @@ function Field({ label, value, onChange, type = "text" }: { label: string; value
 function ReadOnlyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div>
-      <span className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-500">{label}</span>
-      <div className="flex min-h-12 items-center border border-slate-200 bg-slate-50 px-4 text-sm font-bold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+      <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</span>
+      <div className="flex min-h-12 items-center border border-border bg-muted/55 px-4 text-sm font-bold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
         {value}
       </div>
-      {hint ? <p className="mt-2 text-xs font-semibold text-slate-500 dark:text-slate-400">{hint}</p> : null}
+      {hint ? <p className="mt-2 text-xs font-semibold text-muted-foreground dark:text-slate-400">{hint}</p> : null}
     </div>
   );
 }

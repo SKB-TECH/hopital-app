@@ -1,4 +1,4 @@
-import { Info, TrendingUp } from "lucide-react";
+import { TrendingUp } from "lucide-react";
 
 export default function MetricCard({ icon, title, value, trend, trendUp,}: {
   icon: React.ReactNode;
@@ -8,14 +8,14 @@ export default function MetricCard({ icon, title, value, trend, trendUp,}: {
   trendUp: boolean;
 }) {
   return (
-    <div className="bg-white rounded border border-slate-200 p-5 hover:shadow-lg transition-all duration-300 hover:-translate-y-1">
+    <div className="rounded-lg border border-border bg-card p-5">
       <div className="flex items-start justify-between mb-4">
-        <div className="p-3 rounded bg-blue-50 text-blue-600">
+        <div className="grid size-10 place-items-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]">
         {icon}
         </div>
       </div>
 
-      <p className="text-sm text-slate-500 mb-1">{title}</p>
+      <p className="text-sm text-muted-foreground mb-1">{title}</p>
 
       <div className="flex items-baseline justify-between">
         <p className="text-2xl font-bold text-slate-900">{value}</p>

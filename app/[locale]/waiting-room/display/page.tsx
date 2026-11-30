@@ -260,7 +260,7 @@ export default function WaitingRoomDisplayPage() {
   }, [mainTicket?.ticketNumber, mainTicket?.destination, voiceEnabled]);
 
   return (
-    <main className="min-h-screen bg-[#07111f] text-white">
+    <main className="min-h-screen bg-[var(--workspace-display)] text-white">
       {!configured && (
         <section className="mx-auto flex min-h-screen max-w-6xl flex-col justify-center px-8 py-10">
           <div className="mb-8 flex items-center gap-4">
@@ -273,11 +273,11 @@ export default function WaitingRoomDisplayPage() {
             </div>
           </div>
           <div className="grid gap-4 border border-white/10 bg-white/5 p-6">
-            <select value={facilityId} onChange={(event) => setFacilityId(event.target.value)} className="h-14 bg-white px-4 text-lg font-bold text-slate-950">
+            <select value={facilityId} onChange={(event) => setFacilityId(event.target.value)} className="h-14 bg-card px-4 text-lg font-bold text-slate-950">
               <option value="">Choisir un site</option>
               {facilities.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
-            <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="h-14 bg-white px-4 text-lg font-bold text-slate-950">
+            <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="h-14 bg-card px-4 text-lg font-bold text-slate-950">
               <option value="">Tous les médecins du site</option>
               {practitioners.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
@@ -294,7 +294,7 @@ export default function WaitingRoomDisplayPage() {
                 <p className="mt-1 text-sm font-semibold text-slate-300">Ajoutez les messages de l’hôpital, partenaires ou publicités qui défileront à l’écran.</p>
               </div>
               <div className="flex gap-3">
-                <button onClick={addSlide} className="inline-flex h-11 items-center gap-2 bg-white px-4 text-sm font-black text-slate-950">
+                <button onClick={addSlide} className="inline-flex h-11 items-center gap-2 bg-card px-4 text-sm font-black text-slate-950">
                   <Plus className="h-4 w-4" />
                   Ajouter
                 </button>
@@ -309,10 +309,10 @@ export default function WaitingRoomDisplayPage() {
                 <div key={`${slide.title}-${index}`} className="grid gap-3 border border-white/10 bg-slate-950/40 p-4 lg:grid-cols-[180px_1fr_auto]">
                   <div className="min-h-32 bg-cover bg-center" style={{ backgroundImage: `url(${slide.image || defaultSlides[0].image})` }} />
                   <div className="grid gap-3">
-                    <input value={slide.title} onChange={(event) => updateSlide(index, "title", event.target.value)} className="h-11 bg-white px-3 font-bold text-slate-950" placeholder="Titre affiché" />
-                    <input value={slide.subtitle} onChange={(event) => updateSlide(index, "subtitle", event.target.value)} className="h-11 bg-white px-3 font-bold text-slate-950" placeholder="Texte principal" />
-                    <input value={slide.advice} onChange={(event) => updateSlide(index, "advice", event.target.value)} className="h-11 bg-white px-3 font-bold text-slate-950" placeholder="Message court / publicité" />
-                    <input value={slide.image} onChange={(event) => updateSlide(index, "image", event.target.value)} className="h-11 bg-white px-3 font-bold text-slate-950" placeholder="URL image partenaire ou hôpital" />
+                    <input value={slide.title} onChange={(event) => updateSlide(index, "title", event.target.value)} className="h-11 bg-card px-3 font-bold text-slate-950" placeholder="Titre affiché" />
+                    <input value={slide.subtitle} onChange={(event) => updateSlide(index, "subtitle", event.target.value)} className="h-11 bg-card px-3 font-bold text-slate-950" placeholder="Texte principal" />
+                    <input value={slide.advice} onChange={(event) => updateSlide(index, "advice", event.target.value)} className="h-11 bg-card px-3 font-bold text-slate-950" placeholder="Message court / publicité" />
+                    <input value={slide.image} onChange={(event) => updateSlide(index, "image", event.target.value)} className="h-11 bg-card px-3 font-bold text-slate-950" placeholder="URL image partenaire ou hôpital" />
                   </div>
                   <button onClick={() => removeSlide(index)} disabled={slides.length <= 1} className="flex h-11 w-11 items-center justify-center border border-white/15 text-white disabled:opacity-30" title="Supprimer">
                     <Trash2 className="h-5 w-5" />
@@ -338,7 +338,7 @@ export default function WaitingRoomDisplayPage() {
             </div>
             <div className="flex items-center gap-5">
               {!voiceEnabled && (
-                <button onClick={enableVoice} className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-black text-slate-950 hover:bg-blue-50" title="Activer la voix">
+                <button onClick={enableVoice} className="inline-flex h-11 items-center gap-2 rounded-full bg-card px-4 text-sm font-black text-slate-950 hover:bg-blue-50" title="Activer la voix">
                   <Volume2 className="h-5 w-5 text-blue-700" />
                   Activer la voix
                 </button>
@@ -379,7 +379,7 @@ export default function WaitingRoomDisplayPage() {
                       <button
                         key={slide.title}
                         onClick={() => setSlideIndex(index)}
-                        className={`h-2.5 rounded-full transition-all ${index === slideIndex ? "w-10 bg-white" : "w-2.5 bg-white/35"}`}
+                        className={`h-2.5 rounded-full transition-all ${index === slideIndex ? "w-10 bg-card" : "w-2.5 bg-white/35"}`}
                         aria-label={`Afficher le conseil ${index + 1}`}
                       />
                     ))}
@@ -401,7 +401,7 @@ export default function WaitingRoomDisplayPage() {
                     <p className="mt-3 text-2xl font-black leading-snug text-white">{currentSlide.advice}</p>
                   </div>
 
-                  <div className="rounded-2xl border border-white/15 bg-white p-6 text-slate-950 shadow-xl">
+                  <div className="rounded-2xl border border-white/15 bg-card p-6 text-slate-950 shadow-xl">
                     <div className="flex items-center gap-3 text-blue-700">
                       <Volume2 className="h-6 w-6" />
                       <p className="text-sm font-black uppercase tracking-[0.16em]">Appel en cours</p>
@@ -410,12 +410,12 @@ export default function WaitingRoomDisplayPage() {
                       <>
                         <p className="mt-4 animate-pulse text-[clamp(4.5rem,8vw,8rem)] font-black leading-none text-blue-700">{mainTicket.ticketNumber}</p>
                         <p className="mt-3 text-2xl font-black">{mainTicket.destination || "Cabinet"}</p>
-                        <p className="mt-2 text-base font-bold text-slate-500">Veuillez vous présenter.</p>
+                        <p className="mt-2 text-base font-bold text-muted-foreground">Veuillez vous présenter.</p>
                       </>
                     ) : (
                       <>
                         <p className="mt-5 text-4xl font-black text-slate-900">En attente d’appel</p>
-                        <p className="mt-3 text-base font-bold text-slate-500">Merci de surveiller votre numéro.</p>
+                        <p className="mt-3 text-base font-bold text-muted-foreground">Merci de surveiller votre numéro.</p>
                       </>
                     )}
                   </div>
@@ -423,8 +423,8 @@ export default function WaitingRoomDisplayPage() {
               </div>
             </div>
 
-            <aside className="flex min-h-full flex-col rounded-2xl bg-white p-8 text-slate-950 shadow-2xl">
-              <div className="mb-7 flex items-start justify-between gap-4 border-b border-slate-100 pb-6">
+            <aside className="flex min-h-full flex-col rounded-2xl bg-card p-8 text-slate-950 shadow-2xl">
+              <div className="mb-7 flex items-start justify-between gap-4 border-b border-border pb-6">
                 <div>
                   <p className="text-sm font-black uppercase tracking-[0.16em] text-blue-700">File d’attente</p>
                   <h2 className="mt-2 text-4xl font-black tracking-normal">Prochains tickets</h2>
@@ -440,7 +440,7 @@ export default function WaitingRoomDisplayPage() {
                   return (
                     <div
                       key={`${item.ticketNumber}-${index}`}
-                      className={`grid grid-cols-[130px_1fr] items-center rounded-xl border p-5 transition ${prepare ? "border-blue-200 bg-blue-50 shadow-sm" : "border-slate-200 bg-white"}`}
+                      className={`grid grid-cols-[130px_1fr] items-center rounded-xl border p-5 transition ${prepare ? "border-blue-200 bg-blue-50 shadow-sm" : "border-border bg-card"}`}
                     >
                       <p className={`text-4xl font-black ${prepare ? "text-blue-700" : "text-slate-900"}`}>{item.ticketNumber}</p>
                       <div>
@@ -448,14 +448,14 @@ export default function WaitingRoomDisplayPage() {
                           {prepare && <CheckCircle2 className="h-6 w-6 text-blue-700" />}
                           {prepare ? "Préparez-vous" : `${item.patientsBefore} patient(s) avant vous`}
                         </p>
-                        <p className="mt-1 text-base font-bold text-slate-500">{item.destination || "Salle d’attente"}</p>
+                        <p className="mt-1 text-base font-bold text-muted-foreground">{item.destination || "Salle d’attente"}</p>
                       </div>
                     </div>
                   );
                 })}
                 {!data.waiting.length && (
-                  <div className="flex min-h-80 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-8 text-center">
-                    <p className="text-2xl font-black text-slate-500">Aucun patient en attente.</p>
+                  <div className="flex min-h-80 items-center justify-center rounded-xl border border-dashed border-border bg-muted/55 px-8 text-center">
+                    <p className="text-2xl font-black text-muted-foreground">Aucun patient en attente.</p>
                   </div>
                 )}
               </div>

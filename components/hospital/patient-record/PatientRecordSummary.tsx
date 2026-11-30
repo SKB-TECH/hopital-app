@@ -32,8 +32,8 @@ export function PatientRecordSummary({ patient, data, locale = "fr" }: { patient
 
 function Info({ label, value }: { label: string; value: any }) {
   return (
-    <div className="border border-slate-200 bg-slate-50 p-4">
-      <p className="text-xs font-black uppercase tracking-wide text-slate-500">{label}</p>
+    <div className="border border-border bg-muted/55 p-4">
+      <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="mt-2 text-lg font-black text-slate-950">{value || "-"}</p>
     </div>
   );
