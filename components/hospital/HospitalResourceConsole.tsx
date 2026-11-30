@@ -317,21 +317,36 @@ export default function HospitalResourceConsole() {
         const invoiceEndpoint = operation.endpoint === "/billing/invoices/route" ? "/billing/invoices/route" : "/billing/invoices";
         const response = await api.post(invoiceEndpoint, invoiceApiPayload(operationForm));
         const invoice = response.data;
-        if (collectNow && invoice?.id) {
-          const amount = Number(paymentAmount || invoice.balanceDue || invoice.total || 0);
-          if (amount > 0) {
+        if (!invoice?.id) throw new Error("L’API n’a pas renvoyé la référence de la facture.");
+        let paymentRecorded = false;
+        const balance = Number(invoice.balanceDue ?? invoice.balance_due ?? invoice.total ?? 0);
+        if (collectNow && balance > 0) {
+          try {
+            if (!paymentAmount && paymentCurrency !== invoice.currency) {
+              throw new Error("Indiquez le montant remis lorsque la devise reçue diffère de celle de la facture.");
+            }
             await api.post(`/billing/invoices/${invoice.id}/payments`, cleanObject({
-              amount,
+              amount: Number(paymentAmount || balance),
               method: paymentMethod || "CASH",
               paymentCurrency,
               reference: paymentReference || autoPaymentReference(paymentMethod || "CASH"),
             }));
+            paymentRecorded = true;
+          } catch (error) {
+            toast.warning(`Facture créée. Vérifiez son solde dans la caisse avant de réessayer l’encaissement. ${readError(error)}`);
+            setOperation(null);
+            await load();
+            return;
           }
         }
-        if (invoice?.id && operationForm.sourceType === "DISPENSATION") {
-          await printService.print({ template: "pharmacy-invoice", module: "billing/invoices", recordId: invoice.id, locale: printLocale, includeQr: true, includeBarcode: true });
+        if (operationForm.sourceType === "DISPENSATION") {
+          try {
+            await printService.print({ template: "pharmacy-invoice", module: "billing/invoices", recordId: invoice.id, locale: printLocale, includeQr: true, includeBarcode: true });
+          } catch (error) {
+            toast.warning(`Facture créée. L’impression peut être relancée depuis la facture. ${readError(error)}`);
+          }
         }
-        toast.success(collectNow ? "Facture générée et encaissement enregistré." : "Facture générée avec succès.");
+        toast.success(paymentRecorded ? "Facture générée et encaissement enregistré." : "Facture générée avec succès.");
       }
       if (operation.kind === "preview-invoice") {
         const response = await api.post("/billing/invoices/preview", invoiceApiPayload(operationForm));
@@ -468,11 +483,8 @@ export default function HospitalResourceConsole() {
         items,
       });
       await api.patch(`/pricing/price-lists/${response.data.id}/activate`);
-      await api.post("/billing/invoices", invoiceApiPayload(operationForm));
       setMissingPricing(null);
-      setOperation(null);
-      await load();
-      toast.success("Tarifs créés et facture générée avec succès.");
+      toast.success("Tarifs activés. Vérifiez la facture puis relancez sa génération.");
     } catch (err: any) {
       const message = readError(err);
       setError(message);
