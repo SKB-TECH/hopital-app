@@ -121,7 +121,7 @@ export default function OverviewPage() {
           </div>
 
           <div className="mb-6 grid gap-6 xl:grid-cols-2">
-            <Panel title="Revenus par module" subtitle="Sources automatiques depuis les actes facturables." icon={WalletCards}>
+            <Panel title="Actes facturables par module" subtitle="Montants ventilés par devise." icon={WalletCards}>
               <HorizontalRanking rows={data?.revenueByModule ?? []} labelKey="source_type" valueKey="total" loading={loading} moneyValues />
             </Panel>
             <Panel title="Utilisation des prestations" subtitle="Actes les plus utilisés ce mois-ci." icon={Activity}>
@@ -259,13 +259,23 @@ function MiniProgress({ label, value, max, loading }: { label: string; value: nu
 
 function HorizontalRanking({ rows, labelKey, valueKey, loading, moneyValues }: { rows: any[]; labelKey: string; valueKey: string; loading: boolean; moneyValues?: boolean }) {
   if (loading) return <SkeletonLines />;
+  if (moneyValues) {
+    const currencies = [...new Set(rows.map((row) => String(row.currency ?? "")))];
+    if (!currencies.length) return <p className="text-sm text-muted-foreground">Aucune donnée disponible.</p>;
+    return <div className="space-y-5">{currencies.map((currency) => (
+      <div key={currency} className="space-y-2">
+        {currency && <h3 className="text-xs font-semibold text-muted-foreground">{currency}</h3>}
+        <HorizontalRanking rows={rows.filter((row) => String(row.currency ?? "") === currency)} labelKey={labelKey} valueKey={valueKey} loading={false} />
+      </div>
+    ))}</div>;
+  }
   const list = rows.slice(0, 8);
   const max = Math.max(...list.map((row) => Number(row[valueKey] ?? 0)), 1);
   if (!list.length) return <p className="border border-border bg-muted/55 p-4 text-sm font-semibold text-muted-foreground">Aucune donnée disponible.</p>;
   return <div className="space-y-3">{list.map((row, index) => {
     const value = Number(row[valueKey] ?? 0);
     return <div key={`${row[labelKey]}-${index}`}>
-      <div className="mb-1 flex justify-between gap-4 text-sm"><span className="truncate font-bold text-slate-700">{formatLabel(row[labelKey])}</span><span className="font-black text-slate-950">{moneyValues ? money(value) : value}</span></div>
+      <div className="mb-1 flex justify-between gap-4 text-sm"><span className="truncate font-bold text-slate-700">{formatLabel(row[labelKey])}</span><span className="font-black text-slate-950">{row.currency ? money(value) : value}</span></div>
       <div className="h-5 bg-slate-100"><div className="h-full rounded-sm bg-chart-4" style={{ width: `${Math.max((value / max) * 100, 4)}%` }} /></div>
     </div>;
   })}</div>;
@@ -273,6 +283,14 @@ function HorizontalRanking({ rows, labelKey, valueKey, loading, moneyValues }: {
 
 function SkeletonLines() { return <div className="space-y-3">{[1, 2, 3, 4].map((item) => <div key={item} className="h-9 animate-pulse bg-slate-100" />)}</div>; }
 function n(value: any) { const number = Number(value ?? 0); return Number.isFinite(number) ? number : 0; }
-function money(value: any) { const number = Number(value ?? 0); return Number.isFinite(number) ? new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(number) : "0"; }
+const moneyFormatter = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
+function money(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.map((entry) => `${money(entry.amount)} ${entry.currency}`).join(" · ") || "—";
+  }
+  if (value == null || value === "") return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? moneyFormatter.format(number) : "—";
+}
 function toneBg(tone: string) { return tone === "rose" ? "bg-rose-600" : tone === "amber" ? "bg-amber-500" : tone === "blue" ? "bg-blue-600" : "bg-slate-500"; }
 function formatLabel(value: any) { return String(value ?? "-").replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()); }

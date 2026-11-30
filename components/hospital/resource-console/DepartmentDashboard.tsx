@@ -454,6 +454,28 @@ function DashboardMetric({ label, name, value, tone }: { label: string; name: st
 }
 
 function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: DashboardColumn; data: Record<string, any>; fallbackColumns: DashboardColumn[]; locale: string }) {
+  if (column && (column.key === "cashierPerformance" || column.key === "invoices")) {
+    const documents = rowsFromValue(data?.[column.key]);
+    if (documents.some((row) => row.currency)) {
+      const names = [...new Set(documents.filter((row) => row.currency).map((row) => String(row.currency)))];
+      return <section className="rounded-lg border border-border bg-card p-5">
+        <h3 className="mb-4 font-bold">{displayLabel(column)}</h3>
+        <div className="space-y-5">{names.map((currency) => (
+          <div key={currency}>
+            <h4 className="mb-2 text-xs font-semibold text-muted-foreground">{currency}</h4>
+            <ul className="divide-y divide-border">
+              {documents.filter((row) => String(row.currency) === currency).slice(0, 8).map((row, index) => (
+                <li key={index} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
+                  <span>{rowLabel(row)}</span>
+                  <strong>{formatMoney(row.revenue ?? row.balanceDue ?? row.total, currency)}</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}</div>
+      </section>;
+    }
+  }
   const sourceRows = column ? rowsFromValue(data?.[column.key]) : fallbackColumns.map((item) => ({ label: displayLabel(item), value: data?.[item.key] }));
   const rows = sourceRows.filter((row) => findNumericValue(row) != null && Number.isFinite(Number(findNumericValue(row))));
   const points = chartPoints(rows, 740, 250);
