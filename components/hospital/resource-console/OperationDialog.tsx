@@ -94,7 +94,8 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           ) : null}
           {operation.kind === "stock-movement" ? <>
             <ReferenceField referenceKey="stockItemId" label="Article stock" value={form.stockItemId} onChange={(value) => setForm({ ...form, stockItemId: value })} />
-            <SelectField label="Type" value={form.type} onChange={(value) => setForm({ ...form, type: value })} options={["RECEIPT", "ISSUE", "TRANSFER", "ADJUSTMENT"]} />
+            <SelectField label="Type" value={form.type} onChange={(value) => setForm({ ...form, type: value })} options={["RECEIPT", "ISSUE", "ADJUSTMENT"]} />
+            <p className="text-sm text-muted-foreground">Pour déplacer du stock entre deux réserves, utilisez le transfert du module Logistique.</p>
             <TextField type="number" label="Quantité" value={form.quantity} onChange={(value) => setForm({ ...form, quantity: Number(value) })} />
             <TextField label="Référence" value={form.reference} onChange={(value) => setForm({ ...form, reference: value })} />
           </> : null}
