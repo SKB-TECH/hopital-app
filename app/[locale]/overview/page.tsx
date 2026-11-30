@@ -33,6 +33,8 @@ export default function OverviewPage() {
     { label: "Recettes du mois", value: money(data?.finance?.revenueThisMonth), detail: `${money(data?.finance?.revenueToday)} aujourd’hui`, icon: WalletCards, tone: "amber" },
     { label: "Factures impayées", value: n(data?.finance?.outstandingInvoices), detail: money(data?.finance?.outstandingAmount), icon: CreditCard, tone: "rose" },
     { label: "Employés actifs", value: n(data?.workforce?.activeEmployees), detail: `${n(data?.workforce?.attendanceRate)}% présence`, icon: Activity, tone: "slate" },
+    { label: "Lits disponibles", value: n(data?.bedOccupancy?.availableBeds), detail: `${n(data?.bedOccupancy?.totalBeds)} lits au total`, icon: Bed, tone: "indigo" },
+    { label: "Examens labo en attente", value: n(data?.diagnostics?.labPending), detail: `${n(data?.diagnostics?.labCritical)} résultats critiques`, icon: Database, tone: "amber" },
   ], [data]);
 
   const flowBars = [
@@ -75,27 +77,35 @@ export default function OverviewPage() {
             </div>
           </div>
 
-          <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {kpis.map((card) => <KpiCard key={card.label} {...card} loading={loading} />)}
-          </div>
+          {!loading && !data ? (
+            <p role="status" className="rounded-lg border border-border bg-card p-6 text-muted-foreground">Les données du tableau de bord ne sont pas disponibles. Réessaie avec le bouton Actualiser.</p>
+          ) : <>
+          <section aria-label="Indicateurs principaux" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {kpis.slice(0, 4).map((card) => <KpiCard key={card.label} {...card} loading={loading} featured />)}
+          </section>
+          <section aria-label="Indicateurs complémentaires" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {kpis.slice(4).map((card) => <KpiCard key={card.label} {...card} loading={loading} />)}
+          </section>
 
-          <div className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
+          <div className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Panel title="Flux patient aujourd’hui" subtitle="Réception, consultations, admissions et urgences." icon={TrendingUp}>
               <BarChart data={flowBars} loading={loading} />
             </Panel>
-            <Panel title="Alertes opérationnelles" subtitle="Points critiques à traiter par les responsables." icon={AlertTriangle}>
-              <AlertList items={alertItems} loading={loading} />
+            <Panel title="Occupation des lits" subtitle="Capacité et disponibilité de l’hospitalisation." icon={Bed}>
+              <div className="mb-5 grid grid-cols-3 gap-2 text-center">
+                <SmallStat label="Total lits" value={loading ? "…" : n(data?.bedOccupancy?.totalBeds)} />
+                <SmallStat label="Occupés" value={loading ? "…" : n(data?.bedOccupancy?.occupiedBeds)} />
+                <SmallStat label="Disponibles" value={loading ? "…" : n(data?.bedOccupancy?.availableBeds)} />
+              </div>
+              <div className="border-t border-border pt-5">
+                <Gauge value={n(data?.bedOccupancy?.occupancyRate)} label="Occupation" loading={loading} />
+              </div>
             </Panel>
           </div>
 
           <div className="mb-6 grid gap-6 xl:grid-cols-3">
-            <Panel title="Occupation hospitalisation" subtitle="Capacité lits et durée moyenne." icon={Bed}>
-              <Gauge value={n(data?.bedOccupancy?.occupancyRate)} label="Occupation lits" loading={loading} />
-              <div className="mt-5 grid grid-cols-3 border-t border-border pt-4 text-center">
-                <SmallStat label="Total lits" value={n(data?.bedOccupancy?.totalBeds)} />
-                <SmallStat label="Occupés" value={n(data?.bedOccupancy?.occupiedBeds)} />
-                <SmallStat label="Disponibles" value={n(data?.bedOccupancy?.availableBeds)} />
-              </div>
+            <Panel title="Alertes opérationnelles" subtitle="Points critiques à traiter." icon={AlertTriangle}>
+              <AlertList items={alertItems} loading={loading} />
             </Panel>
             <Panel title="Finance" subtitle="Recettes, impayés et charges non facturées." icon={FileText}>
               <StackedFinance data={data?.finance} loading={loading} />
@@ -118,6 +128,7 @@ export default function OverviewPage() {
               <HorizontalRanking rows={data?.serviceUtilization ?? []} labelKey="description" valueKey="acts" loading={loading} />
             </Panel>
           </div>
+          </>}
 
         </main>
       </div>
@@ -131,17 +142,28 @@ function StatusPill({ health }: { health: string }) {
   return <span className="inline-flex h-11 items-center gap-2 border border-amber-300 bg-amber-50 px-4 text-sm font-black text-amber-700"><Activity className="size-4" />API indisponible</span>;
 }
 
-function KpiCard({ label, value, detail, icon: Icon, tone, loading }: { label: string; value: string | number; detail: string; icon: LucideIcon; tone: string; loading: boolean }) {
+function KpiCard({ label, value, detail, icon: Icon, tone, loading, featured = false }: { label: string; value: string | number; detail: string; icon: LucideIcon; tone: string; loading: boolean; featured?: boolean }) {
   const colors: Record<string, string> = {
     blue: "bg-primary text-primary-foreground",
     indigo: "bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]",
     emerald: "bg-[#0e766b] text-white",
-    amber: "bg-card text-foreground",
+    amber: "bg-[#9c451c] text-white",
     rose: "bg-card text-foreground",
     slate: "bg-card text-foreground",
   };
 
-  return <article className={`flex min-h-32 min-w-0 items-center gap-3 rounded-lg border border-border p-4 sm:p-5 ${colors[tone] ?? colors.slate}`}>
+  if (!featured) return <article className="flex min-h-36 min-w-0 flex-col rounded-lg border border-border bg-card p-4 sm:p-5">
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="break-words text-2xl font-bold tracking-tight tabular-nums">{loading ? "…" : value}</p>
+        <h2 className="mt-1 text-sm text-muted-foreground">{label}</h2>
+      </div>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]"><Icon aria-hidden="true" className="size-5" /></span>
+    </div>
+    <p className="mt-auto border-t border-border pt-3 text-xs text-muted-foreground">{loading ? "…" : detail}</p>
+  </article>;
+
+  return <article className={`flex min-h-28 min-w-0 items-center gap-3 rounded-lg border border-border p-4 sm:p-5 ${colors[tone] ?? colors.slate}`}>
     <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[var(--navigation-active-ink)]"><Icon aria-hidden="true" className="size-5" /></span>
     <div className="min-w-0">
       <h2 className="text-sm font-medium">{label}</h2>
@@ -162,12 +184,28 @@ function Panel({ title, subtitle, icon: Icon, children }: { title: string; subti
 }
 
 function BarChart({ data, loading }: { data: { label: string; value: number }[]; loading: boolean }) {
-  const max = Math.max(...data.map((item) => item.value), 1);
   if (loading) return <SkeletonLines />;
-  return <div className="space-y-4">{data.map((item) => <div key={item.label}>
-    <div className="mb-1 flex items-center justify-between text-sm"><span className="font-bold text-slate-700">{item.label}</span><span className="font-black text-slate-950">{item.value}</span></div>
-    <div className="h-8 border border-border bg-muted/55"><div className="h-full rounded-sm bg-chart-4" style={{ width: `${Math.max((item.value / max) * 100, item.value ? 6 : 0)}%` }} /></div>
-  </div>)}</div>;
+  const step = Math.max(1, Math.ceil(Math.max(...data.map((item) => item.value), 0) / 4));
+  const max = step * 4;
+  return <div className="flex gap-3">
+    <div aria-hidden="true" className="flex h-56 shrink-0 flex-col justify-between text-xs tabular-nums text-muted-foreground">
+      {[4, 3, 2, 1, 0].map((tick) => <span key={tick}>{tick * step}</span>)}
+    </div>
+    <div className="relative min-w-0 flex-1">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 flex h-56 flex-col justify-between">
+        {[4, 3, 2, 1, 0].map((tick) => <span key={tick} className="border-t border-dashed border-border" />)}
+      </div>
+      <ul className="relative grid grid-cols-5 gap-1 sm:gap-3">
+        {data.map((item) => <li key={item.label} className="min-w-0 text-center">
+          <div className="flex h-56 flex-col items-center justify-end">
+            <span aria-hidden="true" className="w-3/5 max-w-16 rounded-t-lg bg-primary" style={{ height: `${(item.value / max) * 100}%` }} />
+          </div>
+          <span className="mt-2 block break-words text-xs text-muted-foreground">{item.label}</span>
+          <span className="block text-xs font-semibold tabular-nums">{item.value}</span>
+        </li>)}
+      </ul>
+    </div>
+  </div>;
 }
 
 function AlertList({ items, loading }: { items: { label: string; value: number; tone: string }[]; loading: boolean }) {
@@ -183,9 +221,8 @@ function Gauge({ value, label, loading }: { value: number; label: string; loadin
   if (loading) return <div className="h-44 border border-border bg-muted/55" />;
   return <div className="flex items-center justify-center">
     <div className="relative size-44">
-      <div className="absolute inset-0 rounded-full border-[18px] border-border" />
-      <div className="absolute inset-0 rounded-full border-[18px] border-chart-5" style={{ clipPath: `polygon(50% 50%, 50% 0, ${50 + safe / 2}% 0, 100% 0, 100% ${safe}%, 50% 50%)` }} />
-      <div className="absolute inset-6 flex flex-col items-center justify-center bg-card text-center">
+      <div aria-hidden="true" className="absolute inset-0 rounded-full" style={{ background: `conic-gradient(var(--primary) ${safe}%, var(--border) 0)` }} />
+      <div className="absolute inset-4 flex flex-col items-center justify-center rounded-full bg-card text-center">
         <p className="text-4xl font-black text-slate-950">{safe}%</p>
         <p className="mt-1 text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</p>
       </div>
@@ -193,8 +230,8 @@ function Gauge({ value, label, loading }: { value: number; label: string; loadin
   </div>;
 }
 
-function SmallStat({ label, value }: { label: string; value: any }) {
-  return <div><p className="text-xl font-black text-slate-950">{value}</p><p className="mt-1 text-[11px] font-black uppercase text-muted-foreground">{label}</p></div>;
+function SmallStat({ label, value }: { label: string; value: string | number }) {
+  return <div className="rounded-lg border border-border bg-background px-1 py-3"><p className="text-xl font-bold tabular-nums">{value}</p><p className="mt-1 text-xs text-muted-foreground">{label}</p></div>;
 }
 
 function StackedFinance({ data, loading }: { data: any; loading: boolean }) {
