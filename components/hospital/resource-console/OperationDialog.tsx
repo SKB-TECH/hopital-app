@@ -109,6 +109,24 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <TextAreaField label="Notes / justification" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
           {operation.kind === "validate-lab" ? <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800">Confirmer la validation biologique de ce résultat. Cette action engage le validateur.</p> : null}
+          {operation.kind === "receive-purchase-order" && <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">Saisissez les quantités livrées aujourd’hui. Laissez les lignes non livrées vides.</p>
+            {(Array.isArray(operation.row?.items) ? operation.row.items : []).map((line: { description?: string; itemId?: string; quantity: number; receivedQuantity?: number }, index: number) => {
+              const received = Number(line.receivedQuantity ?? 0);
+              const remaining = Math.max(0, Number((Number(line.quantity) - received).toPrecision(15)));
+              return <div key={index} className="grid items-center gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
+                <div>
+                  <p className="font-semibold">{line.description || `Article ${index + 1}`}</p>
+                  <p className="text-sm text-muted-foreground">{received} déjà reçu · {remaining} restant</p>
+                  {!line.itemId && <p className="text-sm text-destructive">Associez cette ligne à un article de stock dans la commande.</p>}
+                </div>
+                <label className="text-sm font-medium">
+                  Quantité livrée
+                  <input type="number" min="0" max={remaining} step="any" disabled={!line.itemId || remaining === 0} value={form.receiptQuantities[index] ?? ""} onChange={(event) => setForm({ ...form, receiptQuantities: form.receiptQuantities.map((value: string, row: number) => row === index ? event.target.value : value) })} className="mt-1 block w-full rounded-md border border-input bg-card px-3 py-2" />
+                </label>
+              </div>;
+            })}
+          </div>}
           <div className="flex justify-end gap-3 border-t border-border pt-5 dark:border-slate-700">
             <button onClick={onClose} className="h-12 border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800">Annuler</button>
             <button disabled={posting} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>

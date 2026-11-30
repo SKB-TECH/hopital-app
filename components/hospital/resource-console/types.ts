@@ -5,6 +5,7 @@ export type OperationKind =
   | "validate-lab"
   | "discharge"
   | "stock-movement"
+  | "receive-purchase-order"
   | "complete-consultation"
   | "confirm-birth"
   | "send-to-surgery"

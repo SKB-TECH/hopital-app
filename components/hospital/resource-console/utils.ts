@@ -304,6 +304,10 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
   if (kind === "administer-medication") return { scannedBarcode: "", administeredAt: new Date().toISOString().slice(0, 16), notes: "" };
   if (kind === "complete-nursing-task") return { status: "DONE", executedAt: new Date().toISOString().slice(0, 16), notes: "" };
   if (kind === "stock-movement") return { stockItemId: row?.id ?? "", type: "RECEIPT", quantity: 1, reference: "" };
+  if (kind === "receive-purchase-order") return {
+    receiptQuantities: Array.isArray(row?.items) ? row.items.map(() => "") : [],
+    expectedVersion: Number(row?.version),
+  };
   if (kind === "change-status") return { status: nextStatuses(endpoint, row?.status)[0] ?? "", administeredAt: "", notes: "" };
   return {};
 }
@@ -317,6 +321,7 @@ export function validateOperation(kind: OperationKind, form: Record<string, any>
   if (kind === "pay-invoice" && !form.paymentCurrency) throw new Error("Sélectionnez la devise reçue.");
   if (kind === "stock-movement" && !form.stockItemId) throw new Error("Sélectionnez l’article de stock.");
   if (kind === "stock-movement" && (!Number.isFinite(Number(form.quantity)) || Number(form.quantity) <= 0)) throw new Error("La quantité du mouvement de stock doit être supérieure à 0.");
+  if (kind === "receive-purchase-order" && (!Array.isArray(form.receiptQuantities) || !form.receiptQuantities.some((value: unknown) => Number(value) > 0))) throw new Error("Indiquez au moins une quantité reçue.");
   if (kind === "discharge" && !String(form.summary ?? "").trim()) throw new Error("Le résumé de sortie est obligatoire.");
   if (kind === "complete-consultation" && (!String(form.assessment ?? "").trim() || !String(form.plan ?? "").trim())) throw new Error("Le diagnostic et le plan de traitement sont obligatoires.");
   if (kind === "confirm-birth" && (!form.pregnancyId || !form.motherPatientId)) throw new Error("Le dossier grossesse et la mère sont obligatoires.");
@@ -384,7 +389,7 @@ export function nextStatuses(endpoint: string, current?: string) {
     "blood-bank/transfusions": { ORDERED: ["ADMINISTERED", "REACTION", "CANCELLED"], ADMINISTERED: ["REACTION"] },
     pregnancies: { ACTIVE: ["DELIVERED", "CANCELLED", "CLOSED"], DELIVERED: ["CLOSED"] },
     "insurance/claims": { SUBMITTED: ["APPROVED", "REJECTED", "PAID"], APPROVED: ["PAID", "REJECTED"] },
-    "procurement/orders": { DRAFT: ["SENT", "CANCELLED"], SENT: ["RECEIVED", "CANCELLED"] },
+    "procurement/orders": { DRAFT: ["SENT", "CANCELLED"], SENT: ["CANCELLED"] },
     "logistics/requests": { DRAFT: ["PENDING_VALIDATION", "CANCELLED"], PENDING_VALIDATION: ["PREPARING", "CANCELLED"], PREPARING: ["SHIPPED", "CANCELLED"], SHIPPED: ["RECEIVED"] },
     "logistics/lines": { REQUESTED: ["PREPARED", "CANCELLED"], PREPARED: ["DELIVERED", "CANCELLED"] },
     "hr/employees": { PROBATION: ["ACTIVE", "SUSPENDED", "TERMINATED", "RESIGNED"], ACTIVE: ["ON_LEAVE", "SUSPENDED", "RETIRED", "TERMINATED", "RESIGNED"], ON_LEAVE: ["ACTIVE", "SUSPENDED"], SUSPENDED: ["ACTIVE", "TERMINATED", "RESIGNED"] },

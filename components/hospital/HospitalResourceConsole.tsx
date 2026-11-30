@@ -437,6 +437,14 @@ export default function HospitalResourceConsole() {
         await api.patch(`${operation.endpoint}/${operation.row.id}`, payload);
         toast.success("Statut mis à jour.");
       }
+      if (operation.kind === "receive-purchase-order" && operation.row?.id) {
+        const { data } = await api.patch(`/procurement/orders/${operation.row.id}`, {
+          status: "RECEIVED",
+          receiptQuantities: operationForm.receiptQuantities.map(Number),
+          expectedVersion: operationForm.expectedVersion,
+        });
+        toast.success(data.status === "RECEIVED" ? "Commande reçue et stock mis à jour." : "Réception partielle enregistrée. La commande reste ouverte.");
+      }
       setOperation(null);
       await load();
     } catch (err: any) {
@@ -1924,6 +1932,10 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/billing/invoices") return canPayInvoice(row) ? [{ kind: "pay-invoice", label: "Encaisser", icon: CreditCard }] : [];
   if (endpoint === "/pharmacy/sales" && canPayPharmacySale(row)) return [{ kind: "pay-invoice", label: "Encaisser", icon: CreditCard }];
   const actions: OperationAction[] = [];
+  if (endpoint === "/procurement/orders" && row?.status === "SENT") {
+    actions.push({ kind: "receive-purchase-order", label: "Réceptionner", icon: Receipt });
+    if (Array.isArray(row.items) && row.items.some((line: { receivedQuantity?: number }) => Number(line.receivedQuantity ?? 0) > 0)) return actions;
+  }
   if (endpoint === "/billing/invoices/route" && !["MISSING_PRICE", "UNPRICED", "TARIF_MANQUANT"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "generate-invoice", label: "Créer la facture", icon: Receipt });
   if (endpoint === "/backups" && String(row?.status ?? "").toUpperCase() === "COMPLETED") actions.push({ kind: "download-backup", label: "Télécharger", icon: Download });
   if (row?.patientId && endpoint !== "/patients") actions.push({ kind: "patient-record", label: "Dossier patient", icon: UserRound });

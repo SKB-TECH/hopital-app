@@ -301,9 +301,8 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
   const metrics = columns.filter((column) => isSimpleDashboardValue(data?.[column.key])).slice(0, 5);
   const salesLines = rowsFromValue(data?.salesLines);
   const salesByDay = rowsFromValue(data?.salesByDay).filter((row) => Number.isFinite(Number(findNumericValue(row))));
-  const recentSales = rowsFromValue(data?.recentSales);
   const paymentMethods = rowsFromValue(data?.paymentMethods);
-  const total = Number(data?.salesThisMonth ?? data?.salesToday ?? 0);
+  const currencies = [...new Set(salesByDay.map((row) => String(row.currency ?? "")))];
   const units = Number(data?.unitsSoldThisMonth ?? salesLines.reduce((sum, row) => sum + Number(row.quantitySold ?? 0), 0));
 
   return (
@@ -333,17 +332,19 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
       </section>
 
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.75fr)]">
-        <SalesChartPanel rows={salesByDay.length ? salesByDay : salesLines} title="Évolution des ventes" />
+        <div className="space-y-4">
+          {currencies.length ? currencies.map((currency) => <SalesChartPanel key={currency} rows={salesByDay.filter((row) => String(row.currency ?? "") === currency).map((row) => ({ day: row.day, revenue: row.revenue }))} title={currency ? `Évolution des ventes · ${currency}` : "Évolution des ventes"} />) : <p className="rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">Aucune vente sur la période.</p>}
+        </div>
         <section className="rounded-lg border border-border bg-card p-5 print:border-slate-300 print:shadow-none">
           <h3 className="text-base font-black text-slate-950">Résumé caisse</h3>
           <div className="mt-5 space-y-4">
-            <SummaryLine label="Total ventes" value={formatMoney(total)} strong />
+            <SummaryLine label="Total ventes du mois" value={formatValue(data?.salesThisMonth)} strong />
             <SummaryLine label="Unités vendues" value={formatDashboardNumber(units)} />
-            <SummaryLine label="Délivrances" value={formatDashboardNumber(data?.dispensationsToday ?? recentSales.length)} />
+            <SummaryLine label="Délivrances" value={formatDashboardNumber(data?.dispensationsToday ?? 0)} />
           </div>
           <div className="mt-6 border-t border-border pt-5">
             <p className="mb-3 text-xs font-black uppercase text-muted-foreground">Modes de paiement</p>
-            <KeyValueRows rows={paymentMethods.slice(0, 4)} locale={locale} />
+            {paymentMethods.map((row, index) => <SummaryLine key={index} label={String(row.method)} value={row.currency ? formatMoney(row.amount, row.currency) : formatValue(row.amount)} />)}
           </div>
         </section>
       </section>
@@ -364,7 +365,7 @@ function PharmacySalesMetric({ label, value, tone }: { label: string; value: any
     <article className="rounded-lg border border-border bg-muted/55 p-4 print:border-slate-300">
       <div className={`mb-4 flex size-10 items-center justify-center rounded-lg ${toneClass[tone]}`}>{metricIcon(label)}</div>
       <p className="text-xs font-black uppercase text-muted-foreground">{label}</p>
-      <p className="mt-1 truncate text-2xl font-black text-slate-950">{/(vente|payé|recette|montant)/i.test(label) ? formatMoney(value) : formatDashboardNumber(value)}</p>
+      <p className="mt-1 break-words text-xl font-bold text-foreground">{/(vente|payé|recette|montant)/i.test(label) ? formatValue(value) : formatDashboardNumber(value)}</p>
     </article>
   );
 }
@@ -403,7 +404,10 @@ function SalesChartPanel({ rows, title }: { rows: any[]; title: string }) {
 
 function SalesDataGrid({ rows }: { rows: any[] }) {
   if (!rows.length) return <p className="p-10 text-center text-sm font-semibold text-muted-foreground">Aucune vente pharmacie à afficher.</p>;
-  const total = rows.reduce((sum, row) => sum + Number(row.totalPrice ?? 0), 0);
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    if (row.currency) totals.set(String(row.currency), (totals.get(String(row.currency)) ?? 0) + Number(row.totalPrice ?? 0));
+  }
   return (
     <div className="w-full">
       <table className="w-full table-fixed border-collapse text-left">
@@ -420,13 +424,13 @@ function SalesDataGrid({ rows }: { rows: any[] }) {
             <tr key={`${row.serviceCode ?? row.medicine ?? "sale"}-${index}`} className="align-top text-sm">
               <td className="break-words px-4 py-3 font-bold text-slate-800">{formatValue(row.medicine ?? row.serviceCode)}</td>
               <td className="px-4 py-3 text-right font-black text-slate-700">{formatDashboardNumber(row.quantitySold)}</td>
-              <td className="px-4 py-3 text-right font-semibold text-slate-700">{formatMoney(row.unitPrice)}</td>
-              <td className="px-4 py-3 text-right font-black text-slate-950">{formatMoney(row.totalPrice)}</td>
+              <td className="px-4 py-3 text-right font-semibold text-slate-700">{row.currency ? formatMoney(row.unitPrice, row.currency) : formatValue(row.unitPrice)}</td>
+              <td className="px-4 py-3 text-right font-black text-slate-950">{row.currency ? formatMoney(row.totalPrice, row.currency) : formatValue(row.totalPrice)}</td>
             </tr>
           ))}
         </tbody>
         <tfoot className="border-t border-border bg-muted/55 text-sm font-black text-slate-950">
-          <tr><td className="px-4 py-3" colSpan={3}>Total</td><td className="px-4 py-3 text-right">{formatMoney(total)}</td></tr>
+          {[...totals].map(([currency, total]) => <tr key={currency}><td className="px-4 py-3" colSpan={3}>Total {currency}</td><td className="px-4 py-3 text-right">{formatMoney(total, currency)}</td></tr>)}
         </tfoot>
       </table>
     </div>

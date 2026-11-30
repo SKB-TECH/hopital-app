@@ -155,7 +155,7 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
       ) : field.type === "price-list-items" ? (
         <PriceListItemsField value={value} onChange={onChange} locale={locale} form={form} />
       ) : field.type === "purchase-order-items" ? (
-        <PurchaseOrderItemsField value={value} onChange={onChange} locale={locale} />
+        <PurchaseOrderItemsField value={value} onChange={onChange} locale={locale} facilityId={form?.facilityId} />
       ) : field.type === "dispensation-items" ? (
         <DispensationItemsField value={value} onChange={onChange} locale={locale} />
       ) : field.type === "prescription-items" ? (
@@ -490,8 +490,36 @@ function PharmacySaleItemsField({ value, onChange, locale, currency }: { value: 
   );
 }
 
-function PurchaseOrderItemsField({ value, onChange, locale }: { value: any; onChange: (value: any) => void; locale: string }) {
+function PurchaseOrderItemsField({ value, onChange, locale, facilityId }: { value: any; onChange: (value: any) => void; locale: string; facilityId?: string }) {
   const rows = Array.isArray(value) ? value : [];
+  const [stock, setStock] = useState<AutocompleteOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    if (!facilityId) return;
+    let current = true;
+    setStock([]);
+    setLoadFailed(false);
+    setLoading(true);
+    async function loadStock() {
+      const options: AutocompleteOption[] = [];
+      let page = 1;
+      let pages = 1;
+      do {
+        const { data } = await api.get("/inventory/items", { params: { facilityId, limit: 100, page } });
+        if (!current) return;
+        options.push(...normalizeRows(data).map((item) => ({
+          id: String(item.id), label: String(item.name), description: String(item.sku ?? ""),
+        })));
+        pages = Number(data?.meta?.pages ?? 1);
+        page++;
+      } while (page <= pages);
+      setStock(options);
+    }
+    loadStock().catch(() => { if (current) setLoadFailed(true); }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [facilityId]);
   const updateRow = (index: number, patch: Record<string, any>) => onChange(rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row));
   const addRow = () => onChange([...rows, { description: "", quantity: 1, unitPrice: "" }]);
   const removeRow = (index: number) => onChange(rows.filter((_, rowIndex) => rowIndex !== index));
@@ -499,7 +527,9 @@ function PurchaseOrderItemsField({ value, onChange, locale }: { value: any; onCh
 
   return (
     <div>
-      <div className="overflow-hidden border border-border bg-card">
+      <p className="mb-2 text-xs text-muted-foreground">Associez chaque ligne à un article du site avant de réceptionner la commande.</p>
+      {loadFailed && facilityId && <p role="alert" className="mb-2 text-sm text-destructive">Impossible de charger les articles du site.</p>}
+      <div className="border border-border bg-card">
         <div className="grid grid-cols-[minmax(220px,1.5fr)_110px_130px_120px_44px] gap-2 bg-muted/55 px-3 py-2 text-[11px] font-black uppercase tracking-wide text-muted-foreground">
           <span>Article</span><span>Quantité</span><span>Prix unitaire</span><span>Total</span><span />
         </div>
@@ -508,7 +538,10 @@ function PurchaseOrderItemsField({ value, onChange, locale }: { value: any; onCh
             const lineTotal = Number(row.quantity ?? 0) * Number(row.unitPrice ?? 0);
             return (
               <div key={index} className="grid grid-cols-[minmax(220px,1.5fr)_110px_130px_120px_44px] gap-2 p-3">
-                <input value={row.description ?? ""} onChange={(event) => updateRow(index, { description: event.target.value })} placeholder="Nom de l’article" className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
+                <div className="space-y-2">
+                  <Autocomplete value={row.itemId ?? ""} options={facilityId ? stock : []} disabled={!facilityId} isLoading={loading} placeholder="Article de stock" searchPlaceholder="Rechercher un article" emptyText="Aucun article sur ce site" onSelect={(option) => updateRow(index, { itemId: option.id, description: option.label })} />
+                <input value={row.description ?? ""} onChange={(event) => updateRow(index, { description: event.target.value })} placeholder="Nom de l’article" className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
+                </div>
                 <input type="number" min="1" step="1" value={row.quantity ?? ""} onChange={(event) => updateRow(index, { quantity: event.target.value })} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
                 <input type="number" min="0" step="0.01" value={row.unitPrice ?? ""} onChange={(event) => updateRow(index, { unitPrice: event.target.value })} placeholder="0" className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
                 <div className="flex items-center border border-border bg-muted/55 px-3 text-sm font-black text-slate-700">{Number.isFinite(lineTotal) ? lineTotal.toLocaleString(locale === "en" ? "en-US" : "fr-FR", { maximumFractionDigits: 2 }) : "0"}</div>
