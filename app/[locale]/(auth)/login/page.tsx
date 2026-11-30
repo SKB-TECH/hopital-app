@@ -110,7 +110,7 @@ export default function LoginPage() {
             </p>
           </div>
         </section>
-        <aside aria-hidden="true" className="hidden min-w-0 place-items-center bg-[#ffddbd] p-[5vw] dark:bg-[#3d291e] min-[1051px]:grid">
+        <aside aria-hidden="true" className="hidden min-w-0 place-items-center bg-[#ffddbd] p-[5vw] dark:bg-secondary min-[1051px]:grid">
           <Image
             src="/images/login-hospital-team.png"
             alt=""

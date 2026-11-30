@@ -1,25 +1,27 @@
 import Image from "next/image";
+import { siteConfig } from "@/config/site";
 
 type LoaderProps = {
   label?: string;
   fullScreen?: boolean;
 };
 
-export function Loader({ label = "Préparation de votre espace hospitalier...", fullScreen = false }: LoaderProps) {
+export function Loader({ label = "Préparation de votre espace hospitalier…", fullScreen = false }: LoaderProps) {
   return (
-    <div role="status" className={`relative flex items-center justify-center overflow-hidden bg-background text-foreground ${fullScreen ? "min-h-screen" : "min-h-64 py-10"}`}>
-      <div className="absolute inset-0 opacity-70 [background-image:linear-gradient(rgba(30,64,175,.06)_1px,transparent_1px),linear-gradient(90deg,rgba(30,64,175,.06)_1px,transparent_1px)] [background-size:42px_42px]" />
-      <div className="relative z-10 flex w-[min(92vw,420px)] flex-col items-center rounded-lg border border-border bg-card px-8 py-10 text-center shadow-sm">
-        <div className="relative mb-6 flex h-24 w-40 items-center justify-center">
-          <div className="absolute inset-0 motion-safe:animate-ping rounded-xl bg-secondary/15" />
-          <div className="absolute inset-2 border border-blue-100" />
-          <div className="relative flex h-16 w-36 items-center justify-center bg-card shadow-lg">
-            <Image src="/images/doclyn-official.png" alt="Doclyn" width={866} height={288} className="h-auto w-36 max-w-none rounded-md bg-white" priority />
+    <div role="status" className={`relative isolate grid place-items-center overflow-hidden bg-background px-5 text-foreground ${fullScreen ? "min-h-dvh py-12" : "min-h-72 py-8"}`}>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,var(--navigation-active),transparent_68%)]" />
+      <div className="flex w-full max-w-sm flex-col items-center text-center">
+        <div className="relative grid size-40 place-items-center">
+          <div aria-hidden="true" className="absolute inset-0 rounded-full border border-border" />
+          <div aria-hidden="true" className="absolute inset-2 rounded-full border-2 border-transparent border-t-primary border-r-primary/40 motion-safe:animate-[spin_2s_linear_infinite]" />
+          <div aria-hidden="true" className="absolute inset-4 rounded-full border border-dashed border-border" />
+          <div className="z-10 grid h-14 w-28 place-items-center rounded-xl bg-[#fffdfa] px-1 shadow-sm">
+            <Image src={siteConfig.logo} alt={siteConfig.name} width={866} height={288} className="h-auto w-full" priority />
           </div>
         </div>
-        <p className="mt-3 max-w-sm text-base font-semibold text-slate-600">{label}</p>
-        <div className="mt-6 h-1.5 w-64 overflow-hidden bg-slate-100">
-          <div className="h-full w-1/2 motion-safe:animate-[loader-slide_1.25s_ease-in-out_infinite] bg-secondary" />
+        <p className="mt-6 text-sm font-semibold text-muted-foreground">{label}</p>
+        <div aria-hidden="true" className="mt-4 h-1 w-36 overflow-hidden rounded-full bg-border">
+          <div className="h-full w-1/2 rounded-full bg-primary motion-safe:animate-[loader-slide_1.6s_ease-in-out_infinite]" />
         </div>
       </div>
     </div>
