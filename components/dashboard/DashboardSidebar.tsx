@@ -14,6 +14,7 @@ import {
   ClipboardList,
   CreditCard,
   Database,
+  FileText,
   FlaskConical,
   HeartPulse,
   Hospital,
@@ -29,6 +30,7 @@ import {
   UserRound,
   Users,
   Warehouse,
+  type LucideIcon,
 } from "lucide-react";
 import { useParams, usePathname } from "next/navigation";
 import { useSearchParams } from "next/navigation";
@@ -40,7 +42,7 @@ import { useMe } from "@/shared/hooks/auth.hooks";
 import { getAccessibleHospitalModules, getAccessibleHospitalResources } from "@/shared/lib/auth/module-access";
 import { useTenantConfig } from "@/providers/TenantConfigProvider";
 
-const icons: Record<string, any> = {
+const icons: Record<string, LucideIcon> = {
   patients: UserRound,
   reception: ClipboardList,
   appointments: CalendarClock,
@@ -65,8 +67,24 @@ const icons: Record<string, any> = {
   inventory: Warehouse,
   reports: BarChart3,
   administration: Settings,
-
+  "technical-platform": Microscope,
+  logistics: Warehouse,
+  "document-security": Shield,
 };
+
+const resourceIcons: [RegExp, LucideIcon][] = [
+  [/dashboard|overview|summary|reports|metrics|statistics/, BarChart3],
+  [/invoice|payment|cash|billing|pricing|claims|payroll/, Receipt],
+  [/room|bed|admission|transfer/, Bed],
+  [/schedule|appointment|calendar|shift/, CalendarClock],
+  [/sample|laboratory|test|result|automate/, FlaskConical],
+  [/medicine|dispensation|prescription|medication/, Pill],
+  [/stock|inventory|warehouse|batch|supplier|order/, Package],
+  [/patient|employee|staff|user|donor|team/, Users],
+  [/audit|security|role|permission|consent/, Shield],
+  [/config|setting|template/, Settings],
+  [/consultation|encounter|care|triage/, Stethoscope],
+];
 
 export default function DashboardSidebar() {
   const { isCollapsed, isMobileOpen, toggleSidebar, closeMobileSidebar } = useSidebar();
@@ -171,14 +189,17 @@ export default function DashboardSidebar() {
                           <div className="mb-2 ml-10 border-l border-border py-1">
                             {resources.map((resource) => {
                               const resourceActive = active && ((activeResource || resources[0]?.key) === resource.key);
+                              const ResourceIcon = resourceIcons.find(([pattern]) => pattern.test(resource.key))?.[1] ?? FileText;
                               return (
                                 <Link
                                   key={resource.key}
                                   href={`${href}?resource=${resource.key}`}
                                   onClick={closeMobileSidebar}
                                   style={resourceActive ? tenantActiveStyle : undefined}
-                                  className={`block border-l-4 px-3 py-2 text-xs font-normal transition ${resourceActive ? "" : "border-transparent text-slate-600 hover:bg-slate-50 hover:text-slate-900"}`}
+                                  aria-current={resourceActive ? "page" : undefined}
+                                  className={`flex items-center gap-2 rounded-r-md border-l-2 px-3 py-2 text-[13px] transition-colors ${resourceActive ? "font-semibold" : "border-transparent text-muted-foreground hover:bg-muted/55 hover:text-foreground"}`}
                                 >
+                                  <ResourceIcon aria-hidden="true" className="size-[15px] shrink-0" />
                                   <span className="line-clamp-2">{resource.title}</span>
                                 </Link>
                               );

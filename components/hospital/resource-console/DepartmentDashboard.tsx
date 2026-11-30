@@ -8,18 +8,18 @@ type DashboardColumn = { key: string; label: string };
 type Tone = "violet" | "emerald" | "amber" | "rose";
 
 const TONES: Tone[] = ["violet", "emerald", "amber", "rose"];
-const toneClass: Record<Tone, { icon: string; line: string; text: string; soft: string }> = {
-  violet: { icon: "bg-violet-600 text-white", line: "stroke-violet-600", text: "text-violet-700", soft: "bg-violet-50" },
-  emerald: { icon: "bg-emerald-500 text-white", line: "stroke-emerald-500", text: "text-emerald-700", soft: "bg-emerald-50" },
-  amber: { icon: "bg-amber-500 text-white", line: "stroke-amber-500", text: "text-amber-700", soft: "bg-amber-50" },
-  rose: { icon: "bg-rose-500 text-white", line: "stroke-rose-500", text: "text-rose-700", soft: "bg-rose-50" },
+const toneClass: Record<Tone, string> = {
+  violet: "bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]",
+  emerald: "bg-chart-5/15 text-chart-5",
+  amber: "bg-chart-1/10 text-chart-1",
+  rose: "bg-destructive/10 text-destructive",
 };
 
 export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: { loading: boolean; data: Record<string, any>; columns: DashboardColumn[]; locale?: string }) {
   if (loading) {
     return (
-      <div className="rounded-lg bg-[#fbfaff] p-16 text-center text-sm font-semibold text-muted-foreground dark:bg-slate-950 dark:text-slate-300">
-        <Loader2 className="mx-auto mb-3 size-6 animate-spin text-violet-700" />
+      <div className="rounded-lg bg-background p-16 text-center text-sm font-semibold text-muted-foreground dark:bg-slate-950 dark:text-slate-300">
+        <Loader2 className="mx-auto mb-3 size-6 animate-spin text-[var(--navigation-active-ink)]" />
         {locale === "en" ? "Loading dashboard..." : "Chargement du tableau de bord..."}
       </div>
     );
@@ -45,10 +45,10 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
   const hasSidePanel = alerts.length > 0 || Boolean(sideColumn && rowsFromValue(data?.[sideColumn.key]).length > 0);
 
   return (
-    <div className="space-y-5 bg-[#fbfaff] p-4 dark:bg-slate-950 sm:p-6">
+    <div className="space-y-5 bg-background dark:bg-slate-950 sm:p-0">
       <section className={metricGridClass(metrics.length)}>
         {metrics.map((column, index) => (
-          <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={data?.[column.key]} tone={TONES[index % TONES.length]} index={index} />
+          <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={data?.[column.key]} tone={TONES[index % TONES.length]} />
         ))}
       </section>
 
@@ -72,8 +72,8 @@ function SurgeryControlDashboard({ data, columns, locale }: { data: Record<strin
   const upcoming = rowsFromValue(data?.upcomingSlots);
   const team = rowsFromValue(data?.surgicalTeamUtilization);
   return (
-    <div className="space-y-5 bg-[#fbfaff] p-4 sm:p-6">
-      <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+    <div className="space-y-5 bg-background sm:p-0">
+      <section className="rounded-lg border border-border bg-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <p className="text-xs font-black uppercase text-blue-700">Bloc opératoire</p>
@@ -94,14 +94,14 @@ function SurgeryControlDashboard({ data, columns, locale }: { data: Record<strin
       </section>
 
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
-        <section className="rounded-lg border border-border bg-card shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+        <section className="rounded-lg border border-border bg-card">
           <div className="border-b border-border px-5 py-4">
             <h3 className="text-base font-black text-slate-950">Interventions à venir</h3>
             <p className="mt-1 text-xs font-semibold text-muted-foreground">Planning actif du bloc.</p>
           </div>
           <UpcomingSurgeryGrid rows={upcoming} />
         </section>
-        <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+        <section className="rounded-lg border border-border bg-card p-5">
           <h3 className="text-base font-black text-slate-950">Utilisation équipe</h3>
           <div className="mt-5"><KeyValueRows rows={team.slice(0, 6)} locale={locale} /></div>
         </section>
@@ -114,7 +114,7 @@ function OperatingRoomCard({ room }: { room: any }) {
   const tone = surgeryRoomTone(room.status);
   const progress = surgeryProgress(room);
   return (
-    <article className={`rounded-lg border p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)] ${tone.wrap}`}>
+    <article className={`rounded-lg border p-5 ${tone.wrap}`}>
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-xs font-black uppercase tracking-wide opacity-75">{room.roomCode || "Salle"}</p>
@@ -188,8 +188,8 @@ function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<
   const fetalAlerts = rowsFromValue(data?.fetalAlerts);
   const recentBirths = rowsFromValue(data?.recentBirths);
   return (
-    <div className="space-y-5 bg-[#fbfaff] p-4 sm:p-6">
-      <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+    <div className="space-y-5 bg-background sm:p-0">
+      <section className="rounded-lg border border-border bg-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <p className="text-xs font-black uppercase text-blue-700">Gyn-Obs</p>
@@ -207,7 +207,7 @@ function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<
 
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]">
         <BirthPartogramPanel rows={partogram} />
-        <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+        <section className="rounded-lg border border-border bg-card p-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <h3 className="text-base font-black text-slate-950">Alertes RCF</h3>
@@ -226,7 +226,7 @@ function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<
         </section>
       </section>
 
-      <section className="rounded-lg border border-border bg-card shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+      <section className="rounded-lg border border-border bg-card">
         <div className="flex items-center gap-3 border-b border-border px-5 py-4">
           <Baby className="size-5 text-blue-700" />
           <div>
@@ -245,7 +245,7 @@ function BirthPartogramPanel({ rows }: { rows: any[] }) {
   const values = chartRows.map((row) => Number(row.cervicalDilationCm ?? 0));
   const points = values.map((value, index) => ({ x: 50 + (index * 710) / Math.max(values.length - 1, 1), y: 250 - (Math.max(0, Math.min(10, value)) / 10) * 205 }));
   return (
-    <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+    <section className="rounded-lg border border-border bg-card p-5">
       <div className="mb-4 flex items-center justify-between gap-4">
         <div>
           <h3 className="text-base font-black text-slate-950">Partogramme électronique</h3>
@@ -307,7 +307,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
   const units = Number(data?.unitsSoldThisMonth ?? salesLines.reduce((sum, row) => sum + Number(row.quantitySold ?? 0), 0));
 
   return (
-    <div className="pharmacy-sales-report space-y-5 bg-[#fbfaff] p-4 sm:p-6 print:bg-white print:p-0">
+    <div className="pharmacy-sales-report space-y-5 bg-background sm:p-0 print:bg-white print:p-0">
       <style jsx global>{`
         @media print {
           body * { visibility: hidden; }
@@ -316,7 +316,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
           .pharmacy-sales-report .no-print { display: none !important; }
         }
       `}</style>
-      <section className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)] print:border-slate-300 print:shadow-none">
+      <section className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 print:border-slate-300 print:shadow-none">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <p className="text-xs font-black uppercase text-blue-700">Pharmacie</p>
@@ -334,7 +334,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
 
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.75fr)]">
         <SalesChartPanel rows={salesByDay.length ? salesByDay : salesLines} title="Évolution des ventes" />
-        <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)] print:border-slate-300 print:shadow-none">
+        <section className="rounded-lg border border-border bg-card p-5 print:border-slate-300 print:shadow-none">
           <h3 className="text-base font-black text-slate-950">Résumé caisse</h3>
           <div className="mt-5 space-y-4">
             <SummaryLine label="Total ventes" value={formatMoney(total)} strong />
@@ -348,7 +348,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
         </section>
       </section>
 
-      <section className="rounded-lg border border-border bg-card shadow-[0_12px_28px_rgba(15,23,42,0.045)] print:border-slate-300 print:shadow-none">
+      <section className="rounded-lg border border-border bg-card print:border-slate-300 print:shadow-none">
         <div className="border-b border-border px-5 py-4">
           <h3 className="text-base font-black text-slate-950">Détail des médicaments vendus</h3>
           <p className="mt-1 text-xs font-semibold text-muted-foreground">Tableau imprimable pour le contrôle journalier ou mensuel.</p>
@@ -362,7 +362,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
 function PharmacySalesMetric({ label, value, tone }: { label: string; value: any; tone: Tone }) {
   return (
     <article className="rounded-lg border border-border bg-muted/55 p-4 print:border-slate-300">
-      <div className={`mb-4 flex size-10 items-center justify-center rounded-lg ${toneClass[tone].icon}`}>{metricIcon(label)}</div>
+      <div className={`mb-4 flex size-10 items-center justify-center rounded-lg ${toneClass[tone]}`}>{metricIcon(label)}</div>
       <p className="text-xs font-black uppercase text-muted-foreground">{label}</p>
       <p className="mt-1 truncate text-2xl font-black text-slate-950">{/(vente|payé|recette|montant)/i.test(label) ? formatMoney(value) : formatDashboardNumber(value)}</p>
     </article>
@@ -370,9 +370,9 @@ function PharmacySalesMetric({ label, value, tone }: { label: string; value: any
 }
 
 function SalesChartPanel({ rows, title }: { rows: any[]; title: string }) {
-  const points = chartPoints(rows.length >= 2 ? rows : [{ label: "Début", value: 0 }, { label: "Ventes", value: 1 }], 760, 250);
+  const points = chartPoints(rows, 740, 250);
   return (
-    <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)] print:border-slate-300 print:shadow-none">
+    <section className="rounded-lg border border-border bg-card p-5 print:border-slate-300 print:shadow-none">
       <div className="mb-4 flex items-center justify-between gap-4">
         <div>
           <h3 className="text-base font-black text-slate-950">{title}</h3>
@@ -380,7 +380,7 @@ function SalesChartPanel({ rows, title }: { rows: any[]; title: string }) {
         </div>
         <BarChart3 className="size-5 text-blue-700" />
       </div>
-      <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-blue-50 to-white print:h-[230px]">
+      <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-secondary/15 to-card print:h-[230px]">
         <svg viewBox="0 0 820 300" className="h-full w-full" role="img" aria-label={title}>
           {[0, 1, 2, 3].map((line) => <line key={line} x1="45" x2="790" y1={56 + line * 58} y2={56 + line * 58} stroke="#e7edf7" strokeWidth="1" />)}
           <defs>
@@ -437,63 +437,53 @@ function SummaryLine({ label, value, strong = false }: { label: string; value: s
   return <div className="flex items-center justify-between gap-4 text-sm"><span className="font-bold text-muted-foreground">{label}</span><span className={strong ? "text-2xl font-black text-slate-950" : "font-black text-slate-900"}>{value}</span></div>;
 }
 
-function DashboardMetric({ label, name, value, tone, index }: { label: string; name: string; value: any; tone: Tone; index: number }) {
-  const metricValue = metricNumber(value);
-  const numeric = Number(metricValue ?? 0);
-  const percentage = isPercentageMetric(name);
-  const negative = isAlertMetric(name, metricValue);
-  const trend = trendValue(name, numeric, index);
-
+function DashboardMetric({ label, name, value, tone }: { label: string; name: string; value: unknown; tone: Tone }) {
+  const metricValue = value == null ? null : metricNumber(value);
   return (
-    <article className="rounded-lg border border-border bg-white p-4 shadow-[0_12px_28px_rgba(15,23,42,0.045)] dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
-      <div className="flex items-start justify-between gap-4">
-        <div className={`flex size-11 items-center justify-center rounded-lg ${toneClass[tone].icon}`}>{metricIcon(name)}</div>
-        <MiniSparkline value={numeric} tone={tone} index={index} negative={negative} />
+    <article className="rounded-lg border border-border bg-card p-5">
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="text-sm font-medium text-muted-foreground">{label}</h3>
+        <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${toneClass[tone]}`}>{metricIcon(name)}</span>
       </div>
-      <p className="mt-4 line-clamp-1 text-xs font-bold text-muted-foreground dark:text-slate-300">{label}</p>
-      <div className="mt-1 flex items-end justify-between gap-3">
-        <p className="truncate text-2xl font-black tracking-tight text-slate-950 dark:text-white">{formatDashboardNumber(metricValue)}{percentage ? <span className="ml-1 text-sm text-slate-400 dark:text-slate-500">%</span> : null}</p>
-      </div>
-      <div className="mt-4 flex items-center gap-2 text-[11px] font-bold">
-        <span className={negative ? "text-rose-600" : "text-emerald-600"}>{negative ? "↓" : "↑"} {trend}%</span>
-        <span className="text-slate-400 dark:text-slate-500">{index % 2 ? "vs période précédente" : "sur la période"}</span>
-      </div>
+      <p className="mt-3 break-words text-2xl font-bold tracking-tight text-foreground tabular-nums">
+        {metricValue == null ? "—" : formatDashboardNumber(metricValue)}
+        {metricValue != null && isPercentageMetric(name) ? <span className="ml-1 text-sm text-muted-foreground">%</span> : null}
+      </p>
     </article>
   );
 }
 
 function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: DashboardColumn; data: Record<string, any>; fallbackColumns: DashboardColumn[]; locale: string }) {
   const sourceRows = column ? rowsFromValue(data?.[column.key]) : fallbackColumns.map((item) => ({ label: displayLabel(item), value: data?.[item.key] }));
-  const rows = sourceRows.filter((row) => Number.isFinite(Number(findNumericValue(row))));
-  const points = chartPoints(rows.length >= 2 ? rows : fallbackColumns.map((item, index) => ({ label: shortLabel(displayLabel(item)), value: Number(metricNumber(data?.[item.key]) ?? index + 1) })), 760, 250);
+  const rows = sourceRows.filter((row) => findNumericValue(row) != null && Number.isFinite(Number(findNumericValue(row))));
+  const points = chartPoints(rows, 740, 250);
   const title = column ? displayLabel(column) : (locale === "en" ? "Operational overview" : "Vue opérationnelle");
 
   return (
-    <section className="rounded-lg border border-border bg-white p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)] dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+    <section className="rounded-lg border border-border bg-white p-5 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
           <h3 className="text-base font-black text-slate-950 dark:text-white">{title}</h3>
           <p className="mt-1 text-xs font-semibold text-slate-400 dark:text-slate-500">{locale === "en" ? "Consolidated trend" : "Tendance consolidée"}</p>
         </div>
-        <button className="rounded-lg border border-border bg-white px-3 py-2 text-xs font-black text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">{locale === "en" ? "Monthly" : "Mensuel"}</button>
       </div>
-      <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-violet-50/80 to-white dark:from-slate-800/80 dark:to-slate-950">
+      {rows.length ? <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-secondary/15 to-card">
         <svg viewBox="0 0 820 300" className="h-full w-full" role="img" aria-label={title}>
           {[0, 1, 2, 3].map((line) => <line key={line} x1="45" x2="790" y1={56 + line * 58} y2={56 + line * 58} className="stroke-slate-200 dark:stroke-slate-800" strokeWidth="1" />)}
           <defs>
             <linearGradient id="hospital-dashboard-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.26" />
-              <stop offset="100%" stopColor="#7c3aed" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--chart-2)" stopOpacity="0.26" />
+              <stop offset="100%" stopColor="var(--chart-2)" stopOpacity="0" />
             </linearGradient>
           </defs>
           <path d={`${areaPath(points)} L ${points.at(-1)?.x ?? 45} 265 L ${points[0]?.x ?? 45} 265 Z`} fill="url(#hospital-dashboard-area)" />
-          <path d={smoothPath(points)} fill="none" stroke="#7c3aed" strokeWidth="4" strokeLinecap="round" />
-          {points.map((point, index) => index % Math.ceil(points.length / 6 || 1) === 0 ? <circle key={index} cx={point.x} cy={point.y} r="4" fill="#7c3aed" className="stroke-white dark:stroke-slate-950" strokeWidth="3" /> : null)}
+          <path d={smoothPath(points)} fill="none" stroke="var(--chart-1)" strokeWidth="4" strokeLinecap="round" />
+          {points.map((point, index) => index % Math.ceil(points.length / 6 || 1) === 0 ? <circle key={index} cx={point.x} cy={point.y} r="4" fill="var(--chart-1)" className="stroke-white dark:stroke-slate-950" strokeWidth="3" /> : null)}
         </svg>
         <div className="absolute inset-x-5 bottom-4 grid grid-cols-4 gap-2 text-[11px] font-bold text-slate-400 dark:text-slate-500 md:grid-cols-6">
-          {(rows.length ? rows : fallbackColumns).slice(0, 6).map((row, index) => <span key={index} className="truncate">{shortLabel(rowLabel(row))}</span>)}
+          {rows.slice(0, 6).map((row, index) => <span key={index} className="truncate">{shortLabel(rowLabel(row))}</span>)}
         </div>
-      </div>
+      </div> : <p className="rounded-lg bg-muted/55 p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
     </section>
   );
 }
@@ -501,10 +491,9 @@ function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: Da
 function SidePanel({ alerts, column, data, locale }: { alerts: DashboardColumn[]; column?: DashboardColumn; data: Record<string, any>; locale: string }) {
   const rows = column ? rowsFromValue(data?.[column.key]).slice(0, 6) : alerts.map((item) => ({ indicateur: displayLabel(item), valeur: data?.[item.key], status: "A surveiller" }));
   return (
-    <section className="rounded-lg border border-border bg-white shadow-[0_12px_28px_rgba(15,23,42,0.045)] dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+    <section className="rounded-lg border border-border bg-white dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
       <div className="flex items-center justify-between border-b border-border px-5 py-4 dark:border-slate-800">
         <h3 className="text-base font-black text-slate-950 dark:text-white">{column ? displayLabel(column) : (locale === "en" ? "Priority items" : "Points prioritaires")}</h3>
-        <span className="text-xs font-black text-violet-700">{locale === "en" ? "View all" : "Tout voir"}</span>
       </div>
       <div className="overflow-hidden">
         <table className="w-full">
@@ -527,10 +516,9 @@ function CompactDataPanel({ title, value, locale = "fr" }: { title: string; valu
   const rows = rowsFromValue(value).slice(0, 5);
   const chartable = rows.filter((row) => Number.isFinite(Number(findNumericValue(row))));
   return (
-    <section className="rounded-lg border border-border bg-card p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
+    <section className="rounded-lg border border-border bg-card p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h3 className="font-black text-slate-950">{title}</h3>
-        <span className="text-xs font-black text-violet-700">{locale === "en" ? "View all" : "Tout voir"}</span>
       </div>
       {title === hospitalMetricLabel("salesLines") ? <SalesLinesTable rows={rowsFromValue(value)} /> : chartable.length >= 2 ? <RankedBars rows={chartable} /> : <KeyValueRows rows={rows} locale={locale} />}
     </section>
@@ -592,19 +580,13 @@ function metricGridClass(count: number) {
   if (count <= 1) return "grid gap-4";
   if (count === 2) return "grid gap-4 md:grid-cols-2";
   if (count === 3) return "grid gap-4 md:grid-cols-3";
-  return "grid gap-4 md:grid-cols-2 2xl:grid-cols-4";
+  return "grid gap-4 md:grid-cols-2 xl:grid-cols-4";
 }
 
 function compactGridClass(count: number) {
   if (count <= 1) return "grid gap-5";
   if (count === 2) return "grid gap-5 xl:grid-cols-2";
   return "grid gap-5 xl:grid-cols-3";
-}
-
-function MiniSparkline({ value, tone, index, negative }: { value: number; tone: Tone; index: number; negative: boolean }) {
-  const points = sparkValues(value, index, negative);
-  const path = points.map((point, pointIndex) => `${pointIndex ? "L" : "M"}${pointIndex * 13},${32 - point}`).join(" ");
-  return <svg viewBox="0 0 78 36" className="h-10 w-20"><path d={path} fill="none" className={toneClass[tone].line} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
 function metricIcon(name: string) {
@@ -669,10 +651,8 @@ function metricNumber(value: any): number | string {
   }
   return 0;
 }
-function trendValue(name: string, numeric: number, index: number) { const base = Math.abs(Math.round((Number.isFinite(numeric) ? numeric : index + 1) * 1.7 + index * 3)); return Math.max(2, Math.min(18, base % 19)); }
-function sparkValues(value: number, index: number, negative: boolean) { const seed = Math.max(1, Math.abs(Math.round(value)) + index * 7); return Array.from({ length: 7 }, (_, item) => { const wave = ((seed + item * 11) % 24) + 5; return negative ? 28 - wave * 0.65 : wave; }); }
 function chartPoints(rows: any[], width: number, height: number) {
-  const values = rows.map((row, index) => Number(findNumericValue(row) ?? index + 1));
+  const values = rows.map((row) => Number(findNumericValue(row)));
   const max = Math.max(...values, 1);
   const min = Math.min(...values, 0);
   const range = Math.max(max - min, 1);

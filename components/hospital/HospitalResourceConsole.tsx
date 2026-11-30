@@ -601,11 +601,11 @@ export default function HospitalResourceConsole() {
           {error && <ProfessionalError message={error} />}
 
           <div className="space-y-6">
-              <section className="rounded-lg overflow-hidden border border-border bg-white dark:border-slate-800 dark:bg-slate-900">
-                <div className="border-b border-border px-6 py-5 dark:border-slate-800">
+              <section className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
+                <div className={isDashboard ? "" : "border-b border-border px-6 py-5"}>
                   <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
                     <div>
-                      <h2 className="text-2xl font-black text-slate-950 dark:text-white">{selected.title}</h2>
+                      <h2 className="text-[27px] font-bold leading-tight tracking-tight text-foreground">{selected.title}</h2>
                       <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{selected.description}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">

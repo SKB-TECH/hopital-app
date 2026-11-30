@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, Bed, CreditCard, Database, FileText, HeartPulse, Loader2, RefreshCcw, Stethoscope, TrendingUp, Users, WalletCards } from "lucide-react";
+import { type LucideIcon, Activity, AlertTriangle, Bed, CreditCard, Database, FileText, HeartPulse, Loader2, RefreshCcw, Stethoscope, TrendingUp, Users, WalletCards } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
@@ -56,17 +56,17 @@ export default function OverviewPage() {
       <DashboardSidebar />
       <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
-        <main className="p-4 sm:p-6 lg:p-8">
-          <div className="mb-6 rounded-lg border border-border bg-card p-5">
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+        <main className="p-4 sm:p-6 lg:p-6">
+          <div className="mb-6">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div className="flex items-center gap-3">
                   <span className="flex size-10 items-center justify-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]"><HeartPulse className="size-5" /></span>
                   <div>
-                    <h1 className="text-2xl font-black text-slate-950 lg:text-3xl">Tableau de bord hôpital</h1>
+                    <h1 className="text-[27px] font-bold leading-tight tracking-tight text-foreground">Tableau de bord hôpital</h1>
                   </div>
                 </div>
-                <p className="mt-3 max-w-4xl text-sm font-medium text-slate-600">Vue consolidée automatique : patients, soins, lits, diagnostics, pharmacie, banque de sang, facturation et ressources humaines.</p>
+                <p className="mt-2 max-w-3xl text-sm text-muted-foreground">Vue consolidée automatique : patients, soins, lits, diagnostics, pharmacie, banque de sang, facturation et ressources humaines.</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <StatusPill health={health} />
@@ -75,11 +75,11 @@ export default function OverviewPage() {
             </div>
           </div>
 
-          <div className="mb-6 grid gap-4 md:grid-cols-2 2xl:grid-cols-6">
+          <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {kpis.map((card) => <KpiCard key={card.label} {...card} loading={loading} />)}
           </div>
 
-          <div className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.75fr)]">
+          <div className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
             <Panel title="Flux patient aujourd’hui" subtitle="Réception, consultations, admissions et urgences." icon={TrendingUp}>
               <BarChart data={flowBars} loading={loading} />
             </Panel>
@@ -131,26 +131,33 @@ function StatusPill({ health }: { health: string }) {
   return <span className="inline-flex h-11 items-center gap-2 border border-amber-300 bg-amber-50 px-4 text-sm font-black text-amber-700"><Activity className="size-4" />API indisponible</span>;
 }
 
-function KpiCard({ label, value, detail, icon: Icon, tone, loading }: any) {
-  const colors: Record<string, string> = { blue: "bg-blue-700", indigo: "bg-indigo-700", emerald: "bg-emerald-700", amber: "bg-amber-600", rose: "bg-rose-700", slate: "bg-slate-800" };
-  return <div className="rounded-lg border border-border bg-card p-4">
-    <div className="flex items-start justify-between gap-4">
-      <div className={`flex size-10 items-center justify-center text-white ${colors[tone] ?? colors.blue}`}><Icon className="size-5" /></div>
-      {loading && <Loader2 className="size-4 animate-spin text-slate-400" />}
+function KpiCard({ label, value, detail, icon: Icon, tone, loading }: { label: string; value: string | number; detail: string; icon: LucideIcon; tone: string; loading: boolean }) {
+  const colors: Record<string, string> = {
+    blue: "bg-[#ff9f43] text-[#212b36]",
+    indigo: "bg-[#092c4c] text-white",
+    emerald: "bg-[#0e766b] text-white",
+    amber: "bg-[#155eef] text-white",
+    rose: "bg-card text-foreground",
+    slate: "bg-card text-foreground",
+  };
+
+  return <article className={`flex min-h-32 min-w-0 items-center gap-3 rounded-lg border border-border p-4 sm:p-5 ${colors[tone] ?? colors.slate}`}>
+    <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[#092c4c]"><Icon aria-hidden="true" className="size-5" /></span>
+    <div className="min-w-0">
+      <h2 className="text-sm font-medium">{label}</h2>
+      <p className="mt-1 break-words text-xl font-bold tracking-tight tabular-nums">{loading ? "…" : value}</p>
+      <p className="mt-1 text-xs">{loading ? "…" : detail}</p>
     </div>
-    <p className="mt-4 text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</p>
-    <p className="mt-2 text-2xl font-black text-slate-950">{loading ? "..." : value}</p>
-    <p className="mt-1 text-xs font-semibold text-muted-foreground">{detail}</p>
-  </div>;
+  </article>;
 }
 
-function Panel({ title, subtitle, icon: Icon, children }: { title: string; subtitle: string; icon: any; children: React.ReactNode }) {
-  return <section className="rounded-lg border border-border bg-card p-5">
-    <div className="mb-5 flex items-start gap-3 border-b border-border pb-4">
-      <span className="flex size-10 items-center justify-center bg-slate-900 text-white"><Icon className="size-5" /></span>
-      <div><h2 className="text-lg font-black text-slate-950">{title}</h2><p className="mt-1 text-sm font-medium text-muted-foreground">{subtitle}</p></div>
+function Panel({ title, subtitle, icon: Icon, children }: { title: string; subtitle: string; icon: LucideIcon; children: React.ReactNode }) {
+  return <section className="min-w-0 rounded-lg border border-border bg-card">
+    <div className="flex min-h-[76px] items-center gap-3 border-b border-border px-5 py-4">
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]"><Icon className="size-5" /></span>
+      <div><h2 className="text-base font-bold tracking-tight text-foreground">{title}</h2><p className="mt-1 text-sm font-medium text-muted-foreground">{subtitle}</p></div>
     </div>
-    {children}
+    <div className="p-5">{children}</div>
   </section>;
 }
 
