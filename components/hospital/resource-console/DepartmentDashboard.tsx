@@ -18,7 +18,7 @@ const toneClass: Record<Tone, string> = {
 export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: { loading: boolean; data: Record<string, any>; columns: DashboardColumn[]; locale?: string }) {
   if (loading) {
     return (
-      <div className="rounded-lg bg-background p-16 text-center text-sm font-semibold text-muted-foreground dark:bg-slate-950 dark:text-slate-300">
+      <div className="rounded-lg bg-background p-16 text-center text-sm font-semibold text-muted-foreground dark:bg-background dark:text-slate-300">
         <Loader2 className="mx-auto mb-3 size-6 animate-spin text-[var(--navigation-active-ink)]" />
         {locale === "en" ? "Loading dashboard..." : "Chargement du tableau de bord..."}
       </div>
@@ -45,7 +45,7 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
   const hasSidePanel = alerts.length > 0 || Boolean(sideColumn && rowsFromValue(data?.[sideColumn.key]).length > 0);
 
   return (
-    <div className="space-y-5 bg-background dark:bg-slate-950 sm:p-0">
+    <div className="space-y-5 bg-background dark:bg-background sm:p-0">
       <section className={metricGridClass(metrics.length)}>
         {metrics.map((column, index) => (
           <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={data?.[column.key]} tone={TONES[index % TONES.length]} />
@@ -261,8 +261,8 @@ function BirthPartogramPanel({ rows }: { rows: any[] }) {
           })}
           <line x1="135" y1="250" x2="610" y2="45" stroke="#f59e0b" strokeWidth="3" strokeDasharray="8 8" />
           <line x1="240" y1="250" x2="715" y2="45" stroke="#dc2626" strokeWidth="3" strokeDasharray="8 8" />
-          <path d={smoothPath(points)} fill="none" stroke="#1d4ed8" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-          {points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r="5" fill="#1d4ed8" stroke="white" strokeWidth="3" />)}
+          <path d={smoothPath(points)} fill="none" stroke="var(--chart-1)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          {points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r="5" fill="var(--chart-1)" stroke="white" strokeWidth="3" />)}
         </svg>
         <div className="absolute bottom-4 left-5 flex gap-4 text-[11px] font-black text-slate-600">
           <span className="text-blue-700">Dilatation</span>
@@ -385,13 +385,13 @@ function SalesChartPanel({ rows, title }: { rows: any[]; title: string }) {
           {[0, 1, 2, 3].map((line) => <line key={line} x1="45" x2="790" y1={56 + line * 58} y2={56 + line * 58} stroke="#e7edf7" strokeWidth="1" />)}
           <defs>
             <linearGradient id="pharmacy-sales-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#1d4ed8" stopOpacity="0.24" />
-              <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--chart-1)" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="var(--chart-1)" stopOpacity="0" />
             </linearGradient>
           </defs>
           <path d={`${areaPath(points)} L ${points.at(-1)?.x ?? 45} 265 L ${points[0]?.x ?? 45} 265 Z`} fill="url(#pharmacy-sales-area)" />
-          <path d={smoothPath(points)} fill="none" stroke="#1d4ed8" strokeWidth="4" strokeLinecap="round" />
-          {points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r="4" fill="#1d4ed8" stroke="white" strokeWidth="3" />)}
+          <path d={smoothPath(points)} fill="none" stroke="var(--chart-1)" strokeWidth="4" strokeLinecap="round" />
+          {points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r="4" fill="var(--chart-1)" stroke="white" strokeWidth="3" />)}
         </svg>
         <div className="absolute inset-x-5 bottom-4 grid grid-cols-4 gap-2 text-[11px] font-bold text-muted-foreground md:grid-cols-6">
           {rows.slice(0, 6).map((row, index) => <span key={index} className="truncate">{shortLabel(rowLabel(row))}</span>)}
@@ -460,7 +460,7 @@ function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: Da
   const title = column ? displayLabel(column) : (locale === "en" ? "Operational overview" : "Vue opérationnelle");
 
   return (
-    <section className="rounded-lg border border-border bg-white p-5 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+    <section className="rounded-lg border border-border bg-white p-5 dark:border-slate-800 dark:bg-card dark:shadow-none">
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
           <h3 className="text-base font-black text-slate-950 dark:text-white">{title}</h3>
@@ -491,13 +491,13 @@ function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: Da
 function SidePanel({ alerts, column, data, locale }: { alerts: DashboardColumn[]; column?: DashboardColumn; data: Record<string, any>; locale: string }) {
   const rows = column ? rowsFromValue(data?.[column.key]).slice(0, 6) : alerts.map((item) => ({ indicateur: displayLabel(item), valeur: data?.[item.key], status: "A surveiller" }));
   return (
-    <section className="rounded-lg border border-border bg-white dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+    <section className="rounded-lg border border-border bg-white dark:border-slate-800 dark:bg-card dark:shadow-none">
       <div className="flex items-center justify-between border-b border-border px-5 py-4 dark:border-slate-800">
         <h3 className="text-base font-black text-slate-950 dark:text-white">{column ? displayLabel(column) : (locale === "en" ? "Priority items" : "Points prioritaires")}</h3>
       </div>
       <div className="overflow-hidden">
         <table className="w-full">
-          <thead className="border-b border-border bg-muted text-left text-[11px] font-black uppercase text-slate-400 dark:bg-slate-950 dark:text-slate-500">
+          <thead className="border-b border-border bg-muted text-left text-[11px] font-black uppercase text-slate-400 dark:bg-background dark:text-slate-500">
             <tr><th className="px-5 py-3">{locale === "en" ? "Item" : "Élément"}</th><th className="px-3 py-3 text-right">Valeur</th><th className="px-5 py-3 text-right">Statut</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">

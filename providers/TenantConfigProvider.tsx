@@ -68,14 +68,16 @@ export function TenantConfigProvider({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--primary", config.branding.colors.primary);
-    root.style.setProperty("--secondary", config.branding.colors.secondary);
-    root.style.setProperty("--accent", config.branding.colors.accent);
-    root.style.setProperty("--ring", config.branding.colors.accent);
+    root.style.setProperty("--tenant-primary", config.branding.colors.primary);
+    root.style.setProperty("--tenant-secondary", config.branding.colors.secondary);
+    root.style.setProperty("--tenant-accent", config.branding.colors.accent);
     if (config.branding.logoUrl) root.style.setProperty("--tenant-logo-url", `url("${config.branding.logoUrl}")`);
     else root.style.removeProperty("--tenant-logo-url");
     Object.entries(config.branding.cssVariables || {}).forEach(([key, value]) => {
-      if (/^--[a-z0-9-]+$/i.test(key)) root.style.setProperty(key, String(value));
+      if (/^--[a-z0-9-]+$/i.test(key)) {
+        const tenantKey = key.startsWith("--tenant-") ? key : `--tenant-${key.slice(2)}`;
+        root.style.setProperty(tenantKey, String(value));
+      }
     });
     window.__DOCLYN_TENANT_CONFIG__ = config;
     window.localStorage.setItem("doclyn-tenant-config", JSON.stringify(config));

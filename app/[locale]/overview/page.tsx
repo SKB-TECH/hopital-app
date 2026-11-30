@@ -133,16 +133,16 @@ function StatusPill({ health }: { health: string }) {
 
 function KpiCard({ label, value, detail, icon: Icon, tone, loading }: { label: string; value: string | number; detail: string; icon: LucideIcon; tone: string; loading: boolean }) {
   const colors: Record<string, string> = {
-    blue: "bg-[#ff9f43] text-[#212b36]",
-    indigo: "bg-[#092c4c] text-white",
+    blue: "bg-primary text-primary-foreground",
+    indigo: "bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]",
     emerald: "bg-[#0e766b] text-white",
-    amber: "bg-[#155eef] text-white",
+    amber: "bg-card text-foreground",
     rose: "bg-card text-foreground",
     slate: "bg-card text-foreground",
   };
 
   return <article className={`flex min-h-32 min-w-0 items-center gap-3 rounded-lg border border-border p-4 sm:p-5 ${colors[tone] ?? colors.slate}`}>
-    <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[#092c4c]"><Icon aria-hidden="true" className="size-5" /></span>
+    <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[var(--navigation-active-ink)]"><Icon aria-hidden="true" className="size-5" /></span>
     <div className="min-w-0">
       <h2 className="text-sm font-medium">{label}</h2>
       <p className="mt-1 break-words text-xl font-bold tracking-tight tabular-nums">{loading ? "…" : value}</p>
