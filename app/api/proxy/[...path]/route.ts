@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || process.env.HOSPITAL_API_URL || "http://localhost:3000").replace(/\/+$/, "");
+const API_BASE_URL = (process.env.HOSPITAL_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
 
 function buildUpstreamUrl(path: string[] | undefined, search: string) {
   const pathString = path?.length ? path.join("/") : "";
@@ -24,6 +24,9 @@ function buildHeaders(req: NextRequest) {
 }
 type ProxyCtx = { params: { path: string[] } } | { params: Promise<{ path: string[] }> };
 async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
+  if (!API_BASE_URL || API_BASE_URL === req.nextUrl.origin) {
+    return NextResponse.json({ message: "Configurez HOSPITAL_API_URL vers le serveur API hôpital." }, { status: 503 });
+  }
   const { path } = await Promise.resolve(ctx.params);
   const init: RequestInit = { method, headers: buildHeaders(req), cache: "no-store" };
   if (method !== "GET" && method !== "HEAD") init.body = await req.arrayBuffer();
@@ -32,7 +35,7 @@ async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
     if (upstream.status === 404 && path?.[0] !== "api") {
       upstream = await fetch(buildUpstreamUrl(["api", "v1", ...path], req.nextUrl.search), init);
     }
-    const body = await upstream.arrayBuffer();
+    const body = [204, 205, 304].includes(upstream.status) ? null : await upstream.arrayBuffer();
     const responseHeaders: Record<string, string> = { "content-type": upstream.headers.get("content-type") || "application/json", "cache-control": "no-store" };
     const contentDisposition = upstream.headers.get("content-disposition");
     if (contentDisposition) responseHeaders["content-disposition"] = contentDisposition;
@@ -40,8 +43,8 @@ async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
     const setCookie = upstream.headers.get("set-cookie");
     if (setCookie) setCookie.split(/,(?=\s*[^;]+?=)/).forEach((c) => res.headers.append("set-cookie", c.trim()));
     return res;
-  } catch (error: any) {
-    return NextResponse.json({ message: "API hôpital indisponible", detail: error?.message ?? "Erreur réseau", upstream: API_BASE_URL }, { status: 502 });
+  } catch {
+    return NextResponse.json({ message: "API hôpital indisponible" }, { status: 502 });
   }
 }
 export async function GET(req: NextRequest, ctx: ProxyCtx) { return proxy("GET", req, ctx); }

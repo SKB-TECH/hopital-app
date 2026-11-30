@@ -50,7 +50,7 @@ export function TenantConfigProvider({ children }: { children: React.ReactNode }
         const query = organizationId
           ? `organizationId=${encodeURIComponent(organizationId)}`
           : `hostname=${encodeURIComponent(hostname)}`;
-        const response = await fetch(`/api/proxy/tenant/config?${query}`, { cache: "no-store" });
+        const response = await fetch(`/api/proxy/api/v1/tenant/config?${query}`, { cache: "no-store" });
         if (!response.ok) throw new Error(`Tenant config ${response.status}`);
         const payload = (await response.json()) as TenantConfig;
         if (!cancelled) setConfig(payload);

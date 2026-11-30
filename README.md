@@ -6,30 +6,28 @@ Frontend Next.js du système hospitalier Doclyn.
 
 ```bash
 pnpm install
-pnpm dev
+pnpm dev --port 3003
 ```
 
 Application :
 
 ```txt
-http://localhost:3000/fr
+http://localhost:3003/fr
 ```
 
 ## Variables d’environnement
 
 ```env
 NEXT_PUBLIC_APP_NAME=Doclyn
-NEXT_PUBLIC_APP_URL=http://localhost:3000
+NEXT_PUBLIC_APP_URL=http://localhost:3003
 NEXT_PUBLIC_API_URL=/api/proxy/api/v1
-NEXT_PUBLIC_API_BASE_URL=http://localhost:3000
-HOSPITAL_API_URL=http://localhost:3000
+HOSPITAL_API_URL=http://127.0.0.1:3000
 ```
 
 En production :
 
 ```env
 NEXT_PUBLIC_API_URL=/api/proxy/api/v1
-NEXT_PUBLIC_API_BASE_URL=https://votre-api.com
 HOSPITAL_API_URL=https://votre-api.com
 NEXT_PUBLIC_APP_NAME=Doclyn
 ```
@@ -40,17 +38,11 @@ Le front appelle l’API via :
 /api/proxy/api/v1/*
 ```
 
-Le proxy Next.js transmet ensuite vers :
+Le proxy Next.js transmet vers `HOSPITAL_API_URL`, à renseigner avec l’origine de `hosto_api`, sans suffixe `/api/v1`.
 
-```txt
-NEXT_PUBLIC_API_BASE_URL
-```
+Pour trois processus locaux, utiliser Minzoto sur le port 3003, `hosto_api` sur 3000 et `hopital-ai` sur 3002. Dans `hosto_api`, définir `DOCLYN_AI_URL=http://127.0.0.1:3002` et `DOCLYN_AI_API_KEY`. Dans `hopital-ai`, définir `PORT=3002`, la même clé serveur et `DOCLYN_API_URL=http://127.0.0.1:3000/api/v1`. Avec des conteneurs, remplacer les adresses de boucle locale par les adresses accessibles entre services.
 
-ou :
-
-```txt
-HOSPITAL_API_URL
-```
+Les actions IA cliniques passent par l’API hôpital. La clé reste dans les environnements serveur. Les points de santé sont `GET /api/v1/health/ready` sur l’API hôpital et `GET /health` sur le service IA.
 
 ## Connexion
 

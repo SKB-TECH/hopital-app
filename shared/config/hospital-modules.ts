@@ -654,7 +654,45 @@ function humanizeHospitalKey(key: string) {
 }
 
 const cols = (...keys: string[]) => keys.map((key) => ({ key, label: hospitalMetricLabel(key) }));
-const resource = (key: string, title: string, endpoint: string, fields: HospitalField[], columns = cols("id", "status", "createdAt"), extra: Partial<HospitalResource> = {}): HospitalResource => ({ key, title, description: extra.description ?? "", endpoint, fields, columns, canCreate: true, canUpdate: true, canDelete: false, ...extra });
+// These resources support creation or dedicated transitions, but have no generic PATCH route.
+const resourcesWithoutDetailUpdate = new Set([
+  "/reception/check-in",
+  "/appointments/book",
+  "/appointments/practitioner-schedules",
+  "/appointments",
+  "/ehr/encounters",
+  "/ehr/allergies",
+  "/ehr/observations",
+  "/ehr/medication-orders",
+  "/prescriptions",
+  "/admissions/wards",
+  "/admissions/rooms",
+  "/admissions/beds",
+  "/admissions",
+  "/surgery/slots",
+  "/surgery/checklists",
+  "/surgery/material-counts",
+  "/surgery/implants",
+  "/surgery/ambulatory-scores",
+  "/diagnostics/requests",
+  "/diagnostics/samples",
+  "/diagnostics/reference-ranges",
+  "/diagnostics/imaging-studies",
+  "/pharmacy/sales",
+  "/pharmacy/dispensations",
+  "/maternity/pregnancy-records",
+  "/maternity/partogram-events",
+  "/maternity/fetal-monitor",
+  "/insurance/coverages",
+  "/pricing/services",
+  "/pricing/price-lists",
+  "/value-documents/registry",
+  "/value-documents/hardware-triggers",
+  "/organizations",
+  "/care-team",
+]);
+
+const resource = (key: string, title: string, endpoint: string, fields: HospitalField[], columns = cols("id", "status", "createdAt"), extra: Partial<HospitalResource> = {}): HospitalResource => ({ key, title, description: extra.description ?? "", endpoint, fields, columns, canCreate: true, canUpdate: true, canEditDetails: !resourcesWithoutDetailUpdate.has(endpoint), canDelete: false, ...extra });
 const dashboard = (key: string, title: string, endpoint: string, columns: string[], description: string): HospitalResource => resource(key, title, endpoint, [], cols(...columns), { canCreate: false, canUpdate: false, description });
 
 const USER_ROLES = ["SUPER_ADMIN", "HOSPITAL_ADMIN", "DIRECTOR", "MEDICAL_DIRECTOR", "DOCTOR", "GENERAL_PRACTITIONER", "GYNECOLOGIST", "OBSTETRICIAN", "PEDIATRICIAN", "SURGEON", "NURSE", "MIDWIFE", "RECEPTIONIST", "LAB_TECHNICIAN", "BIOLOGIST", "RADIOLOGIST", "PHARMACIST", "CASHIER", "ACCOUNTANT", "HR", "STOREKEEPER", "AUDITOR", "MEDICAL_RECORDS_OFFICER", "PATIENT"];
@@ -733,7 +771,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("requests", "Demandes diagnostiques", "/diagnostics/requests", [id("patientId", "Patient"), id("prescriberId", "Prescripteur"), select("requestType", "Type", ["LABORATORY", "IMAGING"], true), select("urgencyLevel", "Urgence", ["ROUTINE", "URGENCE", "VITALE"], true), text("actCode", "Code LOINC / CCAM", true), select("actSystem", "Référentiel", ["LOINC", "CCAM", "SNOMED", "LOCAL"], false, true), text("actLabel", "Acte demandé"), area("clinicalIndication", "Indication clinique"), dt("requestedAt", "Demandé le")], cols("requestNumber", "patientName", "requestType", "urgencyLevel", "actCode", "status", "requestedAt")),
     resource("samples", "Prélèvements et codes-barres", "/diagnostics/samples", [ref("diagnosticRequestId", "Demande diagnostique"), id("patientId", "Patient"), auto("sampleUid", "Code-barres échantillon"), select("sampleType", "Type prélèvement", ["SANG", "URINE", "LCR", "SELLES", "TISSU", "AUTRE"], true), select("status", "Statut", ["PRINTED", "PRELEVE", "ACHEMINE", "EN_ANALYSE", "VALIDE", "ALERTE_VITALE", "REJETE"]), ref("collectedBy", "Prélevé par"), dt("collectedAt", "Prélevé le"), dt("receivedAt", "Reçu le"), text("analyzerCode", "Automate"), text("storageLocation", "Emplacement")], cols("sampleUid", "requestNumber", "patientName", "sampleType", "status", "collectedAt")),
     resource("results", "Résultats biologiques", "/diagnostics/results", [], cols("sampleUid", "patientName", "loincCode", "analyteLabel", "numericValue", "unit", "referenceRangeLabel", "alertStatus", "resultedAt"), { canCreate: false, canUpdate: false }),
-    resource("automate", "Réception automate", "/diagnostics/automate/results", [text("sampleUid", "Code-barres échantillon", true), text("loincCode", "Code LOINC", true), text("analyteLabel", "Analyse"), num("rawValue", "Valeur automate"), text("unit", "Unité"), area("textValue", "Résultat texte")], cols("sampleUid", "loincCode", "rawValue", "alertStatus"), { description: "Interface de réception manuelle/simulée des automates de laboratoire." }),
+    resource("automate", "Réception automate", "/diagnostics/automate/results", [text("sampleUid", "Code-barres échantillon", true), text("loincCode", "Code LOINC", true), text("analyteLabel", "Analyse"), num("rawValue", "Valeur automate"), text("unit", "Unité"), area("textValue", "Résultat texte")], cols("sampleUid", "loincCode", "numericValue", "alertStatus"), { listEndpoint: "/diagnostics/results", canUpdate: false, description: "Interface de réception manuelle/simulée des automates de laboratoire." }),
     resource("reference-ranges", "Valeurs de référence", "/diagnostics/reference-ranges", [text("loincCode", "Code LOINC", true), text("analyteLabel", "Analyse"), select("sex", "Sexe", ["ALL", "M", "F"], true), num("ageMinDays", "Âge min jours"), num("ageMaxDays", "Âge max jours"), text("unit", "Unité"), num("normalLow", "Normal bas"), num("normalHigh", "Normal haut"), num("criticalLow", "Critique bas"), num("criticalHigh", "Critique haut"), text("sourceVersion", "Version source")], cols("loincCode", "analyteLabel", "sex", "normalLow", "normalHigh", "criticalLow", "criticalHigh")),
     resource("imaging-studies", "Études imagerie PACS", "/diagnostics/imaging-studies", [ref("diagnosticRequestId", "Demande imagerie"), id("patientId", "Patient"), auto("studyInstanceUid", "DICOM Study UID"), select("modality", "Modalité", ["SCANNER", "IRM", "RADIO", "ECHO", "MAMMO", "ANGIO"], true), text("pacsViewerUrl", "Lien PACS"), area("finalReport", "Compte rendu"), select("signatureStatus", "Signature", ["DRAFT", "PRELIMINARY", "SIGNED", "AMENDED"]), dt("performedAt", "Réalisé le")], cols("requestNumber", "patientName", "modality", "signatureStatus", "performedAt", "studyInstanceUid")),
     resource("worklist", "Worklist DICOM / HL7", "/diagnostics/worklist", [], cols("requestNumber", "patientName", "modality", "messageType", "status", "createdAt"), { canCreate: false, canUpdate: false }),
