@@ -21,18 +21,18 @@ export default function DashboardNavbar() {
     const { isMobileOpen, openMobileSidebar, closeMobileSidebar } = useSidebar();
     const { isDark, toggleTheme } = useTheme();
 
-    const { data: user, isLoading, isError } = useMe();
+    const { data: user, isLoading, isSuccess } = useMe();
     const logout = useLogout();
-    const { data: notifications = [] } = useQuery({ queryKey: ["notifications", "list"], queryFn: notificationsService.list, enabled: Boolean(user) });
-    const { data: unreadCount = 0 } = useQuery({ queryKey: ["notifications", "unread-count"], queryFn: notificationsService.unreadCount, enabled: Boolean(user), refetchInterval: 60_000 });
+    const { data: notifications = [] } = useQuery({ queryKey: ["notifications", "list", user?.organizationId, user?.id], queryFn: notificationsService.list, enabled: Boolean(user) });
+    const { data: unreadCount = 0 } = useQuery({ queryKey: ["notifications", "unread-count", user?.organizationId, user?.id], queryFn: notificationsService.unreadCount, enabled: Boolean(user), refetchInterval: 60_000 });
     const markAllRead = useMutation({ mutationFn: notificationsService.markAllRead, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["notifications"] }); } });
     const removeNotification = useMutation({ mutationFn: notificationsService.remove, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["notifications"] }); } });
 
     useEffect(() => {
-        if (!isLoading && (!user || isError)) {
+        if (isSuccess && !user) {
             router.replace(`/${locale}`);
         }
-    }, [isError, isLoading, locale, router, user]);
+    }, [isSuccess, locale, router, user]);
 
     const fullName = user?.fullName || [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email || (isEn ? "User" : "Utilisateur");
     const role =

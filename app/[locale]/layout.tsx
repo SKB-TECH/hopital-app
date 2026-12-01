@@ -97,15 +97,14 @@ export default async function LocaleLayout({
       <body className="min-h-full bg-background text-foreground">
       <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       <NextIntlClientProvider messages={messages}>
+        <ReactQueryProvider>
         <TenantConfigProvider>
           <ThemeProvider>
             <SidebarProvider>
               <div className="flex min-h-screen flex-col">
                 <main className="flex-1">
-                  <ReactQueryProvider>
                     <PWARegister />
                     {children}
-                  </ReactQueryProvider>
                   <Toaster
                       position="top-right"
                       richColors
@@ -125,6 +124,7 @@ export default async function LocaleLayout({
             </SidebarProvider>
           </ThemeProvider>
         </TenantConfigProvider>
+        </ReactQueryProvider>
       </NextIntlClientProvider>
       </body>
       </html>

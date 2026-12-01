@@ -1,41 +1,52 @@
 import { api } from "@/shared/lib/http/api";
-import { tokenStore } from "@/shared/lib/tokenStore";
-import type { HospitalLoginPayload, RefreshTokenPayload } from "../types/auth.types";
-
-type HospitalAuthResponse = { accessToken: string; refreshToken: string; user?: unknown };
-function saveAuthTokens(data: HospitalAuthResponse) {
-  if (data?.accessToken) tokenStore.set(data.accessToken);
-  if (data?.refreshToken) tokenStore.setRefresh(data.refreshToken);
-}
+import axios from "axios";
+import { notifySessionChanged, sessionKey, withSessionLock } from "@/shared/lib/auth/session";
+import { isSessionEnded, markSessionEnded, refreshSession, resetRefreshFailure, sessionTransport } from "@/shared/lib/http/refresh";
+import type { HospitalLoginPayload } from "../types/auth.types";
 
 export const authService = {
-  async login(payload: HospitalLoginPayload): Promise<HospitalAuthResponse> {
-    const res = await api.post("/auth/login", payload, { skipAuth: true } as any);
-    saveAuthTokens(res.data);
-    return res.data;
+  async login(payload: HospitalLoginPayload) {
+    return withSessionLock(async () => {
+      const res = await sessionTransport.post("/auth/login", payload);
+      resetRefreshFailure();
+      notifySessionChanged();
+      return res.data;
+    });
   },
-  async refreshToken(payload?: RefreshTokenPayload): Promise<HospitalAuthResponse> {
-    const refreshToken = payload?.refreshToken || tokenStore.getRefresh();
-    const res = await api.post("/auth/refresh", { refreshToken }, { skipAuth: true } as any);
-    saveAuthTokens(res.data);
-    return res.data;
-  },
+  refreshToken: () => refreshSession(),
   async logout(): Promise<void> {
-    try { await api.post("/auth/logout", {}); }
-    finally { tokenStore.clear(); if (typeof window !== "undefined") localStorage.removeItem("auth_user"); }
+    return withSessionLock(async () => {
+      const previous = sessionKey();
+      try { await sessionTransport.post("/auth/logout", {}); }
+      finally {
+        if (!sessionKey() || sessionKey() !== previous) {
+          markSessionEnded();
+          notifySessionChanged();
+        }
+      }
+    });
   },
-  async me(): Promise<any> {
-    if (!tokenStore.get()) return null;
-    const res = await api.get("/auth/me");
-    return res.data;
+  async me(signal?: AbortSignal): Promise<any> {
+    if (isSessionEnded()) return null;
+    try {
+      const res = await api.get("/auth/me", { signal });
+      return res.data;
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 401) return null;
+      throw error;
+    }
   },
   async updateProfile(payload: { email?: string; firstName?: string; lastName?: string; phone?: string; department?: string }): Promise<any> {
     const res = await api.patch("/auth/me", payload);
     return res.data;
   },
   async changePassword(payload: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> {
-    const res = await api.post("/auth/change-password", payload);
-    return res.data;
+    return withSessionLock(async () => {
+      const res = await api.post("/auth/change-password", payload, { doclynEndsSession: true, skipRefresh: true });
+      markSessionEnded();
+      notifySessionChanged();
+      return res.data;
+    });
   },
   async register(_payload?: any): Promise<never> { throw new Error("La création des comptes se fait par Administration > Utilisateurs."); },
   async forgotPassword(_payload?: any): Promise<{ message: string }> { return { message: "Réinitialisation à connecter au service mail hôpital." }; },

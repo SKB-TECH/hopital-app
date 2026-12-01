@@ -1,7 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { authService } from "@/shared/services/auth.service";
+import { createContext, useContext, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
+import { useMe } from "@/shared/hooks/auth.hooks";
+import { useSessionKey } from "@/shared/hooks/session.hooks";
+import { isPublicLocalePath } from "@/shared/lib/auth/public-routes";
+import { tenantQueryKey } from "@/shared/lib/auth/session-query";
+import { api } from "@/shared/lib/http/api";
 
 type TenantConfig = {
   tenant: { id: string | null; name: string; code: string; status: string };
@@ -38,33 +44,28 @@ export function useTenantConfig() {
 }
 
 export function TenantConfigProvider({ children }: { children: React.ReactNode }) {
-  const [config, setConfig] = useState<TenantConfig>(defaultConfig);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function loadTenantConfig() {
-      const hostname = window.location.hostname;
-      try {
-        const me = await authService.me().catch(() => null);
-        const organizationId = typeof me?.organizationId === "string" ? me.organizationId : null;
-        const query = organizationId
-          ? `organizationId=${encodeURIComponent(organizationId)}`
-          : `hostname=${encodeURIComponent(hostname)}`;
-        const response = await fetch(`/api/proxy/api/v1/tenant/config?${query}`, { cache: "no-store" });
-        if (!response.ok) throw new Error(`Tenant config ${response.status}`);
-        const payload = (await response.json()) as TenantConfig;
-        if (!cancelled) setConfig(payload);
-      } catch {
-        if (!cancelled) setConfig({ ...defaultConfig, hostname });
-      }
-    }
-    loadTenantConfig();
-    window.addEventListener("doclyn-auth-changed", loadTenantConfig);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("doclyn-auth-changed", loadTenantConfig);
-    };
-  }, []);
+  const pathname = usePathname();
+  const identity = useSessionKey();
+  const expectUser = Boolean(identity) || !isPublicLocalePath(pathname.split("/").slice(2).join("/"));
+  const profile = useMe(expectUser);
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname;
+  const organizationId = expectUser ? profile.data?.organizationId ?? null : null;
+  const { data: config = defaultConfig } = useQuery({
+    queryKey: tenantQueryKey(hostname, identity, profile.data?.id ?? null, organizationId),
+    enabled: Boolean(hostname) && (!expectUser || profile.isSuccess),
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<TenantConfig>("/tenant/config", {
+        params: organizationId ? { organizationId } : { hostname },
+        signal,
+        skipAuth: true,
+      });
+      return data;
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -73,17 +74,21 @@ export function TenantConfigProvider({ children }: { children: React.ReactNode }
     root.style.setProperty("--tenant-accent", config.branding.colors.accent);
     if (config.branding.logoUrl) root.style.setProperty("--tenant-logo-url", `url("${config.branding.logoUrl}")`);
     else root.style.removeProperty("--tenant-logo-url");
+    const customKeys: string[] = [];
     Object.entries(config.branding.cssVariables || {}).forEach(([key, value]) => {
       if (/^--[a-z0-9-]+$/i.test(key)) {
         const tenantKey = key.startsWith("--tenant-") ? key : `--tenant-${key.slice(2)}`;
         root.style.setProperty(tenantKey, String(value));
+        customKeys.push(tenantKey);
       }
     });
     window.__DOCLYN_TENANT_CONFIG__ = config;
-    window.localStorage.setItem("doclyn-tenant-config", JSON.stringify(config));
     document.title = config.tenant.name || "Doclyn";
+    return () => {
+      for (const key of customKeys) root.style.removeProperty(key);
+      delete window.__DOCLYN_TENANT_CONFIG__;
+    };
   }, [config]);
 
-  const value = useMemo(() => config, [config]);
-  return <TenantConfigContext.Provider value={value}>{children}</TenantConfigContext.Provider>;
+  return <TenantConfigContext.Provider value={config}>{children}</TenantConfigContext.Provider>;
 }

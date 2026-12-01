@@ -2,24 +2,12 @@ import createMiddleware from "next-intl/middleware";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
+import { ACCESS_COOKIE, REFRESH_COOKIE } from "@/shared/lib/auth/session-cookies";
+import { isPublicLocalePath } from "@/shared/lib/auth/public-routes";
 
 const intlMiddleware = createMiddleware(routing);
-const ACCESS_TOKEN_KEY = "accessToken";
 const DEFAULT_LOCALE = routing.defaultLocale;
 const SUPPORTED_LOCALES = new Set<string>(routing.locales);
-
-const PUBLIC_LOCALE_PATHS = new Set([
-  "",
-  "login",
-  "forgot-password",
-  "login-error",
-  "otp-verification",
-  "register",
-  "register-filled",
-  "auth/forgot-password",
-  "auth/reset-password",
-  "auth/verify-otp",
-]);
 
 const PUBLIC_PREFIXES = [
   "/api",
@@ -53,11 +41,6 @@ function isStaticOrApiPath(pathname: string) {
   return PUBLIC_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
-function isPublicLocalePath(pathWithoutLocale: string) {
-  if (PUBLIC_LOCALE_PATHS.has(pathWithoutLocale)) return true;
-  return pathWithoutLocale.startsWith("auth/");
-}
-
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
@@ -66,7 +49,8 @@ export function proxy(request: NextRequest) {
   }
 
   const { locale, pathWithoutLocale, hasLocale } = getLocaleAndPath(pathname);
-  const accessToken = request.cookies.get(ACCESS_TOKEN_KEY)?.value;
+  const accessToken = request.cookies.get(ACCESS_COOKIE)?.value;
+  const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
   const isPublicPath = isPublicLocalePath(pathWithoutLocale);
 
   if (!hasLocale) {
@@ -77,7 +61,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(`/${locale}/overview`, request.url));
   }
 
-  if (!accessToken && !isPublicPath) {
+  if (!accessToken && !refreshToken && !isPublicPath) {
     const loginUrl = new URL(`/${locale}/login`, request.url);
     if (pathWithoutLocale) {
       loginUrl.searchParams.set("next", `${pathname}${search}`);

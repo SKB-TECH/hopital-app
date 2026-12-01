@@ -1040,7 +1040,7 @@ function currentTenantPrintBrand() {
   const rootStyle = window.getComputedStyle(document.documentElement);
   const stored = (() => {
     try {
-      return (window as any).__DOCLYN_TENANT_CONFIG__ ?? JSON.parse(window.localStorage.getItem("doclyn-tenant-config") || "null");
+      return window.__DOCLYN_TENANT_CONFIG__ ?? null;
     } catch {
       return null;
     }

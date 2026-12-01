@@ -9,7 +9,6 @@ import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { useMe } from "@/shared/hooks/auth.hooks";
 import { authService } from "@/shared/services/auth.service";
-import { tokenStore } from "@/shared/lib/tokenStore";
 
 export default function SettingsPage() {
   const params = useParams<{ locale: string }>();
@@ -52,7 +51,6 @@ export default function SettingsPage() {
     setSaving("password");
     try {
       await authService.changePassword({ currentPassword: passwords.currentPassword, newPassword: passwords.newPassword });
-      tokenStore.clear();
       toast.success("Mot de passe modifié. Reconnectez-vous.");
       router.replace(`/${locale}`);
     } catch (error: any) {

@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authService } from "../services/auth.service";
+import { sessionKey } from "@/shared/lib/auth/session";
+import { useSessionKey } from "./session.hooks";
+import { profileQueryKey, profileQueryOptions } from "@/shared/lib/auth/session-query";
 import type {
     ForgotPasswordPayload,
     HospitalLoginPayload,
-    RefreshTokenPayload,
     RegisterPayload,
     ResendSmsPayload,
     ResetPasswordPayload,
@@ -18,33 +20,30 @@ export function useRegister() {
 }
 
 export function useLogin() {
+    const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (payload: HospitalLoginPayload) => authService.login(payload),
+        onSuccess: ({ user }) => { queryClient.setQueryData(profileQueryKey(sessionKey()), user); },
     });
 }
 
 export function useRefreshToken() {
     return useMutation({
-        mutationFn: (payload: RefreshTokenPayload) => authService.refreshToken(payload),
+        mutationFn: () => authService.refreshToken(),
     });
 }
 
 export function useLogout() {
-    const queryClient = useQueryClient();
-
     return useMutation({
         mutationFn: () => authService.logout(),
-        onSuccess: () => {
-            queryClient.clear();
-        },
     });
 }
 
-export function useMe() {
+export function useMe(enabled = true) {
+    const identity = useSessionKey();
     return useQuery({
-        queryKey: ["auth", "me"],
-        queryFn: () => authService.me(),
-        retry: false,
+        ...profileQueryOptions(identity),
+        enabled,
     });
 }
 

@@ -1,44 +1,52 @@
 import axios from "axios";
-import { tokenStore } from "@/shared/lib/tokenStore";
-import { refreshAccessToken } from "@/shared/lib/http/refresh";
-import { authEvents } from "@/shared/lib/auth/authEvents";
+import { renewalKey, sessionKey } from "@/shared/lib/auth/session";
+import { API_PATH, pendingRefresh, refreshSession } from "./refresh";
 
-const DEFAULT_API_URL = "/api/proxy/api/v1";
-
-export const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL,
-  withCredentials: true,
-});
-
-api.interceptors.request.use((config: any) => {
-  if (config.skipAuth) return config;
-  const token = tokenStore.get();
-  if (token) {
-    config.headers = config.headers ?? {};
-    config.headers.Authorization = `Bearer ${token}`;
+declare module "axios" {
+  interface AxiosRequestConfig {
+    skipAuth?: boolean;
+    doclynSession?: string;
+    doclynRenewal?: string;
+    doclynRetried?: boolean;
+    doclynEndsSession?: boolean;
+    skipRefresh?: boolean;
   }
-  return config;
-});
+}
 
-api.interceptors.response.use(
-  (res) => res,
-  async (error) => {
-    const original = error.config;
-    if (!error.response) return Promise.reject(error);
-    if (original?.url?.includes("/auth/refresh")) return Promise.reject(error);
-    if (error.response.status === 401 && original && !original._retry) {
-      original._retry = true;
-      try {
-        const newToken = await refreshAccessToken();
-        original.headers = original.headers ?? {};
-        original.headers.Authorization = `Bearer ${newToken}`;
-        return api(original);
-      } catch {
-        tokenStore.clear();
-        authEvents.emitLogout();
-        return Promise.reject(error);
-      }
+export function createApiClient(baseURL: string) {
+  const client = axios.create({ baseURL, withCredentials: true, allowAbsoluteUrls: false });
+
+  client.interceptors.request.use(async (config) => {
+    if (/^\/?auth\/(login|refresh|logout|revoke)(?:[/?]|$)/i.test(config.url ?? "")) config.skipAuth = true;
+    if (config.skipAuth || typeof window === "undefined") return config;
+    const identity = sessionKey();
+    const renewing = config.doclynEndsSession ? undefined : pendingRefresh();
+    await renewing;
+    if (sessionKey() !== identity && (identity || !renewing)) throw new axios.CanceledError("Session modifiée");
+    config.doclynSession = sessionKey();
+    config.doclynRenewal = renewalKey();
+    return config;
+  });
+
+  client.interceptors.response.use((response) => {
+    const current = sessionKey();
+    if (response.config.doclynSession !== undefined && response.config.doclynSession !== current && !(response.config.doclynEndsSession && !current)) {
+      throw new axios.CanceledError("Réponse d’une ancienne session");
     }
-    return Promise.reject(error);
-  }
-);
+    return response;
+  }, async (error: unknown) => {
+    if (!axios.isAxiosError(error) || error.response?.status !== 401) throw error;
+    const config = error.config;
+    if (!config || config.skipAuth || config.skipRefresh || config.doclynRetried || config.signal?.aborted || config.doclynSession === undefined) throw error;
+    const failedSession = config.doclynSession;
+    if (failedSession !== sessionKey()) throw new axios.CanceledError("Session modifiée");
+    config.doclynRetried = true;
+    await refreshSession(failedSession, config.doclynRenewal);
+    if (config.signal?.aborted || (failedSession && failedSession !== sessionKey())) throw new axios.CanceledError("Session modifiée");
+    return client(config);
+  });
+
+  return client;
+}
+
+export const api = createApiClient(API_PATH);

@@ -20,14 +20,12 @@ http://localhost:3003/fr
 ```env
 NEXT_PUBLIC_APP_NAME=Doclyn
 NEXT_PUBLIC_APP_URL=http://localhost:3003
-NEXT_PUBLIC_API_URL=/api/proxy/api/v1
 HOSPITAL_API_URL=http://127.0.0.1:3000
 ```
 
 En production :
 
 ```env
-NEXT_PUBLIC_API_URL=/api/proxy/api/v1
 HOSPITAL_API_URL=https://votre-api.com
 NEXT_PUBLIC_APP_NAME=Doclyn
 ```
@@ -39,6 +37,8 @@ Le front appelle l’API via :
 ```
 
 Le proxy Next.js transmet vers `HOSPITAL_API_URL`, à renseigner avec l’origine de `hosto_api`, sans suffixe `/api/v1`.
+
+Déployer la version de `hosto_api` qui prend en charge la rotation atomique et `POST /api/v1/auth/revoke` avant cette version du frontend. Le navigateur appelle le proxy sur la même origine. Le proxy écrit les jetons de session dans des cookies HttpOnly, en HTTPS en production.
 
 Pour trois processus locaux, utiliser Minzoto sur le port 3003, `hosto_api` sur 3000 et `hopital-ai` sur 3002. Dans `hosto_api`, définir `DOCLYN_AI_URL=http://127.0.0.1:3002` et `DOCLYN_AI_API_KEY`. Dans `hopital-ai`, définir `PORT=3002`, la même clé serveur et `DOCLYN_API_URL=http://127.0.0.1:3000/api/v1`. Avec des conteneurs, remplacer les adresses de boucle locale par les adresses accessibles entre services.
 
@@ -95,6 +95,9 @@ Si rien n’est configuré, le backend utilise son plan automatique par défaut.
 ## Build
 
 ```bash
+pnpm lint
+pnpm typecheck
+pnpm test
 pnpm build
 pnpm start
 ```
