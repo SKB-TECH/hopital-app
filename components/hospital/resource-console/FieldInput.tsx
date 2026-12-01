@@ -146,7 +146,7 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
   };
 
   return (
-    <label className={field.type === "multiselect" || field.type === "module-permissions" || field.type === "price-list-items" || field.type === "purchase-order-items" || field.type === "dispensation-items" || field.type === "prescription-items" || field.type === "pharmacy-sale-items" ? "block md:col-span-2" : "block"}>
+    <label className={field.type === "multiselect" || field.type === "module-permissions" || field.type === "price-list-items" || field.type === "purchase-order-items" || field.type === "dispensation-items" || field.type === "prescription-items" || field.type === "pharmacy-sale-items" || ["address", "emergencyContact"].includes(field.name) ? "block md:col-span-2" : "block"}>
       <span className="mb-2 block text-sm font-semibold text-foreground">{field.label}{field.required ? <span className="ml-1 text-destructive">*</span> : null}</span>
       {field.type === "module-permissions" ? (
         <ModulePermissionsEditor value={value} roles={form?.roles} onChange={onChange} locale={locale} />

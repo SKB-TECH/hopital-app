@@ -90,6 +90,13 @@ export default function HospitalResourceConsole() {
     }
     setLoading(true);
     setError("");
+    if (fromDate && toDate && fromDate > toDate) {
+      setRows([]);
+      setTotalRows(0);
+      setError("La date de début doit précéder ou être égale à la date de fin.");
+      setLoading(false);
+      return;
+    }
     try {
       const listEndpoint = selected.listEndpoint ?? selected.endpoint;
       const response = await api.get(listEndpoint, { params: resourceQueryParams(listEndpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize) });
@@ -267,7 +274,7 @@ export default function HospitalResourceConsole() {
       setAiDialog({ row, result: response.data, loading: false });
       toast.success("Analyse IA générée. Validation médicale obligatoire.");
     } catch (err: any) {
-      const message = readError(err);
+      const message = friendlyAiError(err);
       setAiDialog({ row, result: { error: message }, loading: false });
       setError(message);
       toast.error(message);
@@ -292,7 +299,7 @@ export default function HospitalResourceConsole() {
       setAiDialog({ row: contextRow, result: response.data, loading: false, title, subtitle: selected.title });
       toast.success("Analyse IA générée. Validation humaine obligatoire.");
     } catch (err: any) {
-      const message = readError(err);
+      const message = friendlyAiError(err);
       setAiDialog({ row: contextRow, result: { error: message }, loading: false, title, subtitle: selected.title });
       setError(message);
       toast.error(message);
@@ -773,7 +780,7 @@ export default function HospitalResourceConsole() {
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-md border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
                     <button disabled={posting || (!editingRow && !canCreateSelected) || (Boolean(editingRow) && !canEditSelected)} onClick={submit} className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
-                      {posting ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-4" /></>} {hospitalUi(locale, "save")}
+                      {posting ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-4" /></>} {editingRow ? (locale === "en" ? "Save changes" : "Enregistrer les modifications") : hospitalUi(locale, "save")}
                     </button>
                   </div>
                 </div>
@@ -795,6 +802,14 @@ function resourceQueryParams(endpoint: string, search: string, from: string, to:
     to: to || undefined,
     status: status || undefined,
   });
+}
+
+function friendlyAiError(error: any) {
+  const status = Number(error?.response?.status ?? 0);
+  if (status === 502 || status === 503 || status === 504 || !error?.response) {
+    return "Le résumé est temporairement indisponible. Réessayez dans quelques instants.";
+  }
+  return readError(error);
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean) {

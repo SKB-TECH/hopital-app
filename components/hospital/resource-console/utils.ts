@@ -38,7 +38,18 @@ export function normalizeRows(data: any): any[] {
 }
 
 export function defaultForm(fields: HospitalField[], row?: Record<string, any>) {
-  return Object.fromEntries(fields.map((field) => [field.name, row?.[field.name] ?? defaultFieldValue(field)]));
+  return Object.fromEntries(fields.map((field) => [field.name, normalizeFormValue(field, row?.[field.name]) ?? defaultFieldValue(field)]));
+}
+
+function normalizeFormValue(field: HospitalField, value: any) {
+  if (value === null || value === undefined) return value;
+  if (field.type === "date" && typeof value === "string") return value.slice(0, 10);
+  if (field.type === "datetime" && typeof value === "string") return value.slice(0, 16);
+  if (field.type === "json" && typeof value === "object") {
+    if (!Object.keys(value).length) return "";
+    return typeof value.content === "string" ? value.content : JSON.stringify(value);
+  }
+  return value;
 }
 
 function defaultFieldValue(field: HospitalField) {
@@ -120,6 +131,7 @@ export function cleanPayload(form: Record<string, any>, fields: HospitalField[])
       continue;
     }
     if (field.name === "password" && String(value).length < 10) throw new Error("Le mot de passe doit contenir au moins 10 caractères.");
+    if (field.name === "phone" && !/^\+?[0-9](?:[0-9 .()-]{5,18}[0-9])?$/.test(String(value).trim())) throw new Error("Le numéro de téléphone est invalide.");
     if (field.type === "number") {
       const numeric = Number(value);
       if (!Number.isFinite(numeric)) throw new Error(`${field.label} doit être un nombre valide`);
