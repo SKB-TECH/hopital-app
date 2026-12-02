@@ -214,6 +214,8 @@ const HOSPITAL_LABELS: Record<string, string> = {
   visitsInCare: "En prise en charge",
   visitsInObservation: "En observation",
   visitsAwaitingResults: "En attente de résultats",
+  startsOn: "Début de période",
+  endsOn: "Fin de période",
   entryCount: "Écritures enregistrées",
   draftEntryCount: "Brouillons",
   submittedEntryCount: "Soumises à validation",
@@ -775,12 +777,12 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
         ["waitingVisits", "priorityWaitingVisits", "visitsInCare", "visitsInObservation", "visitsAwaitingResults"],
         "Répartition des dossiers visibles dans votre périmètre."),
       resource("visits", "File des urgences", "/emergencies", [
-        id("facilityId", "Site"), id("patientId", "Patient identifié"),
+        id("facilityId", "Site"), { name: "unidentifiedPatient", label: "Identité inconnue", type: "checkbox" }, ref("patientId", "Patient identifié"),
         area("chiefComplaint", "Motif d’arrivée", true),
         select("triageLevel", "Priorité de triage", ["1", "2", "3", "4", "5"], true),
         dt("arrivedAt", "Heure d’arrivée"),
-        select("status", "Étape de prise en charge", ["WAITING", "WAITING_CONSULTATION", "IN_CONSULTATION", "IN_TREATMENT", "UNDER_OBSERVATION", "AWAITING_RESULTS", "DISCHARGED"]),
-      ], cols("patientId", "facilityId", "triageLevel", "chiefComplaint", "arrivedAt", "status"), {
+        select("status", "Étape de prise en charge", ["WAITING", "WAITING_CONSULTATION", "IN_CONSULTATION", "IN_TREATMENT", "UNDER_OBSERVATION", "AWAITING_RESULTS"]),
+      ], cols("patientName", "medicalRecordNumber", "facilityId", "triageLevel", "chiefComplaint", "arrivedAt", "status"), {
         description: "Dossiers dans le périmètre autorisé, classés par priorité puis heure d’arrivée. La création du passage est indépendante du paiement.",
       }),
       resource("ambulances", "Missions d’ambulance", "/emergencies/ambulances", [],
@@ -893,6 +895,14 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
         { name: "lines", label: "Lignes débit et crédit", type: "accounting-lines", required: true },
       ], cols("entryNumber", "date", "description", "currency", "status", "lines"), {
         description: "Saisie de brouillons équilibrés. Les écritures déjà comptabilisées sont consultables dans le registre.",
+      }),
+      resource("accounts", "Plan comptable", "/accounting/accounts", [
+        text("code", "Numéro de compte", true), text("name", "Libellé du compte", true),
+      ], cols("code", "name"), { canUpdate: false, description: "Comptes autorisés lors de la comptabilisation." }),
+      resource("periods", "Périodes comptables", "/accounting/periods", [
+        text("name", "Nom de la période", true), date("startsOn", "Début de période", true), date("endsOn", "Fin de période", true),
+      ], cols("name", "startsOn", "endsOn", "status", "closedAt"), {
+        canUpdate: false, description: "Mise en place des périodes, contrôle des chevauchements et clôture des périodes à jour.",
       }),
       resource("ledger", "Grand livre comptable", "/accounting/ledger", [],
         cols("date", "entryNumber", "description", "account", "debit", "credit", "currency"),

@@ -12,10 +12,13 @@ import { hospitalText, hospitalUi, localizeHospitalModule } from "@/shared/confi
 import { api } from "@/shared/lib/http/api";
 import { printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
-import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
+import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, getUserRoles, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
 import type { OperationAction, OperationKind, OperationState } from "@/components/hospital/resource-console/types";
 import { cleanObject, cleanPayload, defaultForm, defaultOperationForm, formatValue, invoiceApiPayload, isTechnicalKey, isUuid, normalizeRows, readError, relationLabel, validateOperation, nextStatuses } from "@/components/hospital/resource-console/utils";
 import { EmergencyTriagePanel } from "@/components/hospital/resource-console/EmergencyTriagePanel";
+import { EmergencyDispositionPanel } from "@/components/hospital/resource-console/EmergencyDispositionPanel";
+import { EmergencyIdentityPanel } from "@/components/hospital/resource-console/EmergencyIdentityPanel";
+import { AccountingPeriodPanel } from "@/components/hospital/resource-console/AccountingPeriodPanel";
 import { AccountingReviewPanel } from "@/components/hospital/resource-console/AccountingReviewPanel";
 import { DepartmentDashboard } from "@/components/hospital/resource-console/DepartmentDashboard";
 import { FieldInput } from "@/components/hospital/resource-console/FieldInput";
@@ -237,7 +240,10 @@ export default function HospitalResourceConsole() {
     setPosting(true);
     setError("");
     try {
-      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id));
+      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true);
+      if (selected.endpoint === "/emergencies" && !editingRow?.id && form.unidentifiedPatient !== true && !form.patientId) {
+        throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
+      }
       const payload = cleanPayload(form, effectiveFields);
       if (editingRow?.id && selected.endpoint === "/users") {
         delete payload.email;
@@ -766,13 +772,35 @@ export default function HospitalResourceConsole() {
               columns={selected.columns}
               referenceLabels={referenceLabels}
               actions={selected.endpoint === "/emergencies" ? (
-                <EmergencyTriagePanel
-                  key={viewRow.id}
-                  visit={viewRow}
-                  canTriage={canUpdateSelected}
-                  locale={locale}
-                  onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
-                />
+                <>
+                  {viewRow.emergencyIdentityPending && canUpdateSelected && (
+                    <EmergencyIdentityPanel
+                      key={`identity-${viewRow.id}`}
+                      visit={viewRow}
+                      locale={locale}
+                      onSave={(row) => {
+                        setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current);
+                        void load();
+                        if (row.billingPending) toast.warning(locale === "en" ? "Identity confirmed. Billing remains pending." : "Identité confirmée. Facturation à régulariser.");
+                      }}
+                    />
+                  )}
+                  <EmergencyTriagePanel
+                    key={`triage-${viewRow.id}`}
+                    visit={viewRow}
+                    canTriage={canUpdateSelected}
+                    locale={locale}
+                    onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                  />
+                  {canUpdateSelected && getUserRoles(user).some((role) => ["MEDICAL_DIRECTOR", "DOCTOR", "GENERAL_PRACTITIONER", "GYNECOLOGIST", "OBSTETRICIAN", "PEDIATRICIAN", "SURGEON"].includes(role)) && (
+                    <EmergencyDispositionPanel
+                      key={`disposition-${viewRow.id}`}
+                      visit={viewRow}
+                      locale={locale}
+                      onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                    />
+                  )}
+                </>
               ) : selected.endpoint === "/accounting/entries" ? (
                 <AccountingReviewPanel
                   key={viewRow.id}
@@ -782,6 +810,13 @@ export default function HospitalResourceConsole() {
                   canValidate={hasHospitalModulePermission(user, module.key, selected.key, "VALIDATE")}
                   locale={locale}
                   onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                />
+              ) : selected.endpoint === "/accounting/periods" && hasHospitalModulePermission(user, module.key, selected.key, "VALIDATE") ? (
+                <AccountingPeriodPanel
+                  key={viewRow.id}
+                  period={viewRow}
+                  locale={locale}
+                  onClosePeriod={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
                 />
               ) : undefined}
               onClose={() => setViewRow(null)}
@@ -799,7 +834,7 @@ export default function HospitalResourceConsole() {
                   <button onClick={() => setFormOpen(false)} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
-                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id)).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
+                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-md border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
@@ -836,9 +871,10 @@ function friendlyAiError(error: any) {
   return readError(error);
 }
 
-function editableFields(fields: any[], endpoint: string, editing: boolean) {
+function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false) {
   if (endpoint === "/emergencies") {
-    return fields.filter((field) => field.name !== (editing ? "triageLevel" : "status"));
+    const hidden = editing ? ["triageLevel", "patientId", "unidentifiedPatient"] : ["status", ...(unidentified ? ["patientId"] : [])];
+    return fields.filter((field) => !hidden.includes(field.name));
   }
   if (endpoint === "/users" && editing) return fields.filter((field) => !["email", "password"].includes(field.name));
   return fields;

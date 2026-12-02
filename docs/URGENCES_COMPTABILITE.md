@@ -29,8 +29,23 @@
 | GET et PATCH /api/v1/accounting/entries/:id | Consultation et modification d’un brouillon |
 | POST /api/v1/accounting/entries/:id/{submit,validate,return} | Soumission, validation indépendante et retour motivé |
 
-## Écarts au cahier des charges
+## Écarts identifiés avant la livraison suivante
 
 - Urgences. Identité provisoire et fusion, orientation et salles, observation détaillée, sorties avec conclusion médicale, orchestration des admissions et transferts, ponts laboratoire/imagerie/pharmacie et gestion complète des ambulances.
 - Comptabilité. Plan comptable de référence, journaux, contrepassations, comptabilisation des écritures validées et autres états financiers, clôtures, comptabilisation automatique, analytique et intégration multidevise. Les nouveaux brouillons portent leur devise USD ou CDF. Les écritures historiques sans devise restent consultables. Le tableau de bord compte les écritures et n’additionne pas leurs montants.
 - Intégration. Un flux Executive cloisonné, les événements temps réel, la reprise durable des échecs de facturation et la recette métier sur PostgreSQL restent à mettre en place.
+
+## Admission provisoire, issue du passage et comptabilisation
+
+- Depuis la file des urgences, **Identité inconnue** crée un dossier provisoire avec une référence unique. Le dossier clinique garde le même identifiant après vérification des noms. Si un autre dossier correspond exactement aux nom, prénom et date de naissance, l’API bloque la régularisation et demande un rapprochement supervisé. La prestation d’urgence est proposée à la facturation après régularisation de l’identité.
+- Un médecin habilité peut enregistrer la conclusion du passage. L’hospitalisation requiert un séjour actif du même patient et du même site. Un transfert réalisé requiert une destination. La conclusion et l’audit sont enregistrés ensemble. Le module documente le transfert réalisé. Son orchestration reste à intégrer.
+- Pour comptabiliser, enregistrer d’abord les comptes dans **Finance → Comptabilité → Plan comptable** et ouvrir la période correspondante. Une personne habilitée distincte du préparateur comptabilise l’écriture déjà validée. La comptabilisation refuse un compte inconnu, une date sans période ouverte et une version obsolète. Le mouvement apparaît alors au grand livre et à la balance.
+- Une clôture refuse les périodes avec brouillons, écritures soumises ou écritures validées en attente. Une période clôturée bloque les nouvelles écritures et les modifications sur ses dates. Les périodes d’une organisation ne peuvent pas se chevaucher.
+- API ajoutées : `PATCH /api/v1/emergencies/:id/identify`, `PATCH /api/v1/emergencies/:id/disposition`, `POST /api/v1/accounting/entries/:id/post`, `GET/POST /api/v1/accounting/accounts`, `GET/POST /api/v1/accounting/periods`, `POST /api/v1/accounting/periods/:id/close`.
+- Migrations de schéma supplémentaires : `1784740000000-AccountingPeriodsAndEmergencyIdentity` et `1784750000000-EmergencyDisposition`. Elles restent à appliquer.
+
+### Écarts restants après cette livraison
+
+- Urgences : fusion supervisée de dossiers, orientation et salles, parcours d’observation détaillé, orchestration des transferts et des admissions, intégrations des examens, pharmacie, ambulances et reprise durable de la facturation.
+- Comptabilité : exercices et journaux spécialisés, numérotation réglementaire, contrepassation, comptabilisation automatique, rapprochements, auxiliaires, états financiers avancés, analytique, budgets, fiscalité et immobilisations.
+- Transverse : événements temps réel, flux Executive et recette sur PostgreSQL.
