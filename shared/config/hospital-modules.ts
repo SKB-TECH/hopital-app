@@ -210,6 +210,8 @@ const HOSPITAL_LABELS: Record<string, string> = {
   movementType: "Mouvement",
   requestType: "Type demande",
   billingState: "Facturation",
+  occurredOn: "Date du registre",
+  actualAmount: "Montant réalisé ou engagé",
   waitingVisits: "Passages en attente",
   priorityWaitingVisits: "Priorités 1 et 2 en attente",
   visitsInCare: "En prise en charge",
@@ -904,6 +906,38 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
         text("name", "Nom de la période", true), date("startsOn", "Début de période", true), date("endsOn", "Fin de période", true),
       ], cols("name", "startsOn", "endsOn", "status", "closedAt"), {
         canUpdate: false, description: "Mise en place des périodes, contrôle des chevauchements et clôture des périodes à jour.",
+      }),
+      resource("depenses", "Registre des dépenses", "/accounting/pilotage/depenses", [
+        text("reference", "Référence", true), text("title", "Libellé", true), ref("facilityId", "Site"),
+        text("category", "Poste de dépense"), text("beneficiary", "Bénéficiaire", true), date("occurredOn", "Date de la dépense", true),
+        select("currency", "Devise", ["USD", "CDF"], true), text("amount", "Montant", true),
+        select("status", "Statut", ["RECORDED", "PAID", "CANCELLED"], true), date("paidOn", "Date du règlement"),
+        text("documentReference", "Référence du justificatif"),
+      ], cols("reference", "title", "facilityId", "amount", "currency", "occurredOn", "status"), {
+        description: "Consigner une dépense réelle. Pour un règlement, renseigner la date et le justificatif. La saisie ne déclenche aucun paiement.",
+      }),
+      resource("budget", "Registre budgétaire", "/accounting/pilotage/budget", [
+        text("reference", "Référence", true), text("title", "Libellé", true), ref("facilityId", "Site"), text("category", "Poste budgétaire"),
+        date("occurredOn", "Début de période", true), date("endsOn", "Fin de période", true),
+        select("currency", "Devise", ["USD", "CDF"], true), text("amount", "Montant prévu", true), text("actualAmount", "Montant réalisé déclaré"),
+        select("status", "Statut", ["DRAFT", "ACTIVE", "CLOSED"], true),
+      ], cols("reference", "title", "facilityId", "amount", "actualAmount", "currency", "status"), {
+        description: "Montants budgétaires et réalisés saisis avec leur devise de référence.",
+      }),
+      resource("investissements", "Registre des investissements", "/accounting/pilotage/investissements", [
+        text("reference", "Référence", true), text("title", "Libellé", true), ref("facilityId", "Site"), text("category", "Catégorie"),
+        date("occurredOn", "Date de début", true), date("endsOn", "Échéance"),
+        select("currency", "Devise", ["USD", "CDF"], true), text("amount", "Montant prévu", true), text("actualAmount", "Montant engagé déclaré"),
+        select("status", "Statut", ["PLANNED", "APPROVED", "IN_PROGRESS", "COMPLETED", "CANCELLED"], true),
+      ], cols("reference", "title", "facilityId", "amount", "actualAmount", "currency", "status"), {
+        description: "Suivi des projets d’investissement et des engagements déclarés.",
+      }),
+      resource("qualite", "Registre qualité", "/accounting/pilotage/qualite", [
+        text("reference", "Référence interne", true), ref("facilityId", "Site"), date("occurredOn", "Date de l’incident", true),
+        select("category", "Catégorie", ["SECURITY", "EQUIPMENT", "PROCESS", "OTHER"], true),
+        select("status", "Statut", ["OPEN", "IN_REVIEW", "RESOLVED"], true),
+      ], cols("reference", "category", "facilityId", "occurredOn", "status"), {
+        description: "Suivi des incidents par référence, catégorie, site et statut. Utilisez une référence sans donnée patient.",
       }),
       resource("ledger", "Grand livre comptable", "/accounting/ledger", [],
         cols("date", "entryNumber", "description", "account", "debit", "credit", "currency"),

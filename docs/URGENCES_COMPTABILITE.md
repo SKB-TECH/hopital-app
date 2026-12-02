@@ -56,3 +56,9 @@
 - Urgences : fusion supervisée de dossiers, orientation et salles, parcours d’observation détaillé, orchestration des transferts et des admissions, intégrations des examens, pharmacie, ambulances et relance automatique de la facturation en arrière-plan.
 - Comptabilité : exercices et journaux spécialisés, numérotation réglementaire, comptabilisation automatique, rapprochements, auxiliaires, états financiers avancés, analytique, budgets, fiscalité et immobilisations.
 - Transverse : événements temps réel, flux Executive et recette sur PostgreSQL.
+
+## Registres de pilotage mobile
+
+Dans **Finance → Comptabilité**, les registres Dépenses, Budget, Investissements et Qualité alimentent les mêmes modules dans Doclyn mobile. La saisie et les modifications sont journalisées. Les dépenses réglées requièrent une date et un justificatif et sont verrouillées. Le registre qualité est accessible aux administrateurs hospitaliers et n’accepte que des catégories structurées. Ces registres consignent des données déclarées. Ils ne déclenchent ni paiement ni écriture comptable.
+
+Routes web : `GET/POST /api/v1/accounting/pilotage/:kind` et `GET/PATCH /api/v1/accounting/pilotage/:kind/:id`. Modification conditionnée à la version en cours. Appliquer la migration `1784780000000-ExecutiveRegisters` avant d’activer ces écrans.
