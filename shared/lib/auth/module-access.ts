@@ -58,7 +58,7 @@ const ROLE_ALIASES: Record<string, HospitalRole> = {
 export const ROLE_MODULE_ACCESS: Record<HospitalRole, string[]> = {
   SUPER_ADMIN: ALL_MODULES,
   HOSPITAL_ADMIN: ALL_MODULES,
-  DIRECTOR: ["reports", "patients", "admissions", "billing", "hr", "inventory", "logistics", "procurement"],
+  DIRECTOR: ["reports", "patients", "admissions", "billing", "accounting", "hr", "inventory", "logistics", "procurement"],
   MEDICAL_DIRECTOR: ["reports", "patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "pharmacy", "maternity", "pediatrics"],
   DOCTOR: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "pharmacy", "maternity", "pediatrics"],
   GENERAL_PRACTITIONER: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "pharmacy"],
@@ -74,10 +74,10 @@ export const ROLE_MODULE_ACCESS: Record<HospitalRole, string[]> = {
   RADIOLOGIST: ["patients", "technical-platform", "imaging"],
   PHARMACIST: ["patients", "pharmacy", "inventory"],
   CASHIER: ["patients", "billing", "insurance"],
-  ACCOUNTANT: ["billing", "insurance", "reports"],
+  ACCOUNTANT: ["billing", "insurance", "accounting", "reports"],
   HR: ["hr", "reports"],
   STOREKEEPER: ["inventory", "logistics", "procurement", "pharmacy"],
-  AUDITOR: ["reports", "billing", "inventory", "logistics", "administration"],
+  AUDITOR: ["reports", "billing", "accounting", "inventory", "logistics", "administration"],
   MEDICAL_RECORDS_OFFICER: ["patients", "emr", "reports"],
   PATIENT: [],
 };
@@ -153,6 +153,9 @@ export function hasHospitalModulePermission(user: any, moduleKey?: string, resou
 
   const hasRoleAccess = roles.some((role) => ROLE_MODULE_ACCESS[role]?.includes(moduleKey));
   if (!hasRoleAccess) return false;
+  if (moduleKey === "accounting" && ["CREATE", "UPDATE", "VALIDATE"].includes(action)) {
+    return roles.includes("ACCOUNTANT");
+  }
   if (action === "DELETE") return roles.some((role) => ["DIRECTOR", "MEDICAL_DIRECTOR", "SUPER_ADMIN", "HOSPITAL_ADMIN"].includes(role));
   if (action === "ADMIN") return false;
   return true;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Activity, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, UploadCloud, UserRound, X } from "lucide-react";
@@ -15,6 +15,8 @@ import { useMe } from "@/shared/hooks/auth.hooks";
 import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
 import type { OperationAction, OperationKind, OperationState } from "@/components/hospital/resource-console/types";
 import { cleanObject, cleanPayload, defaultForm, defaultOperationForm, formatValue, invoiceApiPayload, isTechnicalKey, isUuid, normalizeRows, readError, relationLabel, validateOperation, nextStatuses } from "@/components/hospital/resource-console/utils";
+import { EmergencyTriagePanel } from "@/components/hospital/resource-console/EmergencyTriagePanel";
+import { AccountingReviewPanel } from "@/components/hospital/resource-console/AccountingReviewPanel";
 import { DepartmentDashboard } from "@/components/hospital/resource-console/DepartmentDashboard";
 import { FieldInput } from "@/components/hospital/resource-console/FieldInput";
 import { ProfessionalError } from "@/components/hospital/resource-console/ProfessionalError";
@@ -166,7 +168,7 @@ export default function HospitalResourceConsole() {
   };
 
   const openEdit = (row: any) => {
-    if (!canEditSelected) return;
+    if (!canEditSelected || (selected.endpoint === "/accounting/entries" && row.status !== "DRAFT")) return;
     setEditingRow(row);
     setForm(defaultForm(selected?.fields ?? [], row));
     setFormOpen(true);
@@ -235,7 +237,7 @@ export default function HospitalResourceConsole() {
     setPosting(true);
     setError("");
     try {
-      const effectiveFields = editingRow?.id && selected.endpoint === "/users" ? selected.fields.filter((field) => !["email", "password"].includes(field.name)) : selected.fields;
+      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id));
       const payload = cleanPayload(form, effectiveFields);
       if (editingRow?.id && selected.endpoint === "/users") {
         delete payload.email;
@@ -253,6 +255,9 @@ export default function HospitalResourceConsole() {
       setFormOpen(false);
       setEditingRow(null);
       toast.success(editingRow?.id ? "Enregistrement modifié avec succès." : "Enregistrement créé avec succès.");
+      if (selected.endpoint === "/emergencies" && savedRow?.billingPending) {
+        toast.warning(locale === "en" ? "Visit saved. Billing must be regularized separately." : "Passage enregistré. La facturation doit être régularisée séparément.");
+      }
       await load();
       if (selected.endpoint === "/prescriptions" && savedRow?.id) setPrintDialog({ row: savedRow });
     } catch (err: any) {
@@ -568,7 +573,7 @@ export default function HospitalResourceConsole() {
   };
 
   const moduleActions = getModuleActions(selected.endpoint).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected));
-  const isDashboard = selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0);
+  const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
 
   useEffect(() => {
@@ -684,7 +689,7 @@ export default function HospitalResourceConsole() {
                     </thead>
                     <tbody>
                       {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && (selected.endpoint !== "/accounting/entries" || row.status === "DRAFT") && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
                       <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
@@ -760,6 +765,25 @@ export default function HospitalResourceConsole() {
               row={viewRow}
               columns={selected.columns}
               referenceLabels={referenceLabels}
+              actions={selected.endpoint === "/emergencies" ? (
+                <EmergencyTriagePanel
+                  key={viewRow.id}
+                  visit={viewRow}
+                  canTriage={canUpdateSelected}
+                  locale={locale}
+                  onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                />
+              ) : selected.endpoint === "/accounting/entries" ? (
+                <AccountingReviewPanel
+                  key={viewRow.id}
+                  entry={viewRow}
+                  actor={user?.id ?? ""}
+                  canSubmit={canUpdateSelected}
+                  canValidate={hasHospitalModulePermission(user, module.key, selected.key, "VALIDATE")}
+                  locale={locale}
+                  onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                />
+              ) : undefined}
               onClose={() => setViewRow(null)}
             />
           )}
@@ -813,8 +837,11 @@ function friendlyAiError(error: any) {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean) {
-  if (endpoint !== "/users" || !editing) return fields;
-  return fields.filter((field) => !["email", "password"].includes(field.name));
+  if (endpoint === "/emergencies") {
+    return fields.filter((field) => field.name !== (editing ? "triageLevel" : "status"));
+  }
+  if (endpoint === "/users" && editing) return fields.filter((field) => !["email", "password"].includes(field.name));
+  return fields;
 }
 
 function readTotalRows(responseData: any, fallback: number) {
@@ -1700,7 +1727,7 @@ function whoDecisionText(value: any) {
 }
 
 
-function RecordDetailsDrawer({ title, row, columns, referenceLabels, onClose }: { title: string; row: any; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>>; onClose: () => void }) {
+function RecordDetailsDrawer({ title, row, columns, referenceLabels, actions, onClose }: { title: string; row: any; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>>; actions?: ReactNode; onClose: () => void }) {
   const labels = new Map(columns.map((column) => [column.key, column.label]));
   const keys = Array.from(new Set([
     ...columns.map((column) => column.key).filter((key) => !isTechnicalDetailKey(key)),
@@ -1718,6 +1745,7 @@ function RecordDetailsDrawer({ title, row, columns, referenceLabels, onClose }: 
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
         </div>
 
+        {actions}
         <div className="grid gap-4 p-7 md:grid-cols-2">
           {keys.map((key) => {
             const value = key in row ? row[key] : undefined;

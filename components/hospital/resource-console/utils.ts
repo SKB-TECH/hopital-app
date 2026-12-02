@@ -54,6 +54,7 @@ function normalizeFormValue(field: HospitalField, value: any) {
 
 function defaultFieldValue(field: HospitalField) {
   if (field.type === "module-permissions" || field.type === "price-list-items" || field.type === "purchase-order-items" || field.type === "dispensation-items" || field.type === "prescription-items" || field.type === "pharmacy-sale-items") return [];
+  if (field.type === "accounting-lines") return [{ account: "", debit: "", credit: "" }, { account: "", debit: "", credit: "" }];
   if (field.type === "json") return "";
   if (field.type === "number") return 0;
   if (field.type === "checkbox") return false;
@@ -81,6 +82,13 @@ export function cleanPayload(form: Record<string, any>, fields: HospitalField[])
     if (value === "" || value === undefined || value === null) continue;
     if (field.type === "multiselect") {
       out[field.name] = Array.isArray(value) ? value : String(value).split(",").map((item) => item.trim()).filter(Boolean);
+      continue;
+    }
+    if (field.type === "accounting-lines") {
+      if (!Array.isArray(value) || value.length < 2 || value.some((line) => !String(line?.account ?? "").trim())) {
+        throw new Error("Renseignez au moins deux lignes avec un numéro de compte");
+      }
+      out[field.name] = value;
       continue;
     }
     if (field.type === "module-permissions") {
