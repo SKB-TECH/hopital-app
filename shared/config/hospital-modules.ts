@@ -939,6 +939,25 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
       ], cols("reference", "category", "facilityId", "occurredOn", "status"), {
         description: "Suivi des incidents par référence, catégorie, site et statut. Utilisez une référence sans donnée patient.",
       }),
+      resource("factures-fournisseurs", "Factures fournisseurs", "/accounting/pilotage/factures-fournisseurs", [
+        { ...ref("supplierId", "Fournisseur"), required: true }, ref("facilityId", "Site"),
+        text("reference", "N° de facture", true), text("title", "Libellé", true),
+        date("occurredOn", "Date d’émission", true), date("endsOn", "Échéance", true),
+        select("currency", "Devise", ["USD", "CDF"], true), num("amount", "Montant facturé", true),
+        num("actualAmount", "Total des règlements déclarés"), text("documentReference", "Pièce justificative"),
+        text("accountingEntryNumber", "N° d’écriture comptable"),
+      ], cols("reference", "title", "supplierId", "endsOn", "amount", "actualAmount", "currency", "status", "accountingEntryNumber"), {
+        description: "Suivi des échéances et des règlements déclarés. Renseignez le numéro d’une écriture comptabilisée dont le crédit net fournisseur correspond au montant facturé.",
+      }),
+      resource("maintenance", "Inventaire de maintenance", "/accounting/pilotage/maintenance", [
+        text("reference", "Référence d’inventaire", true), text("title", "Équipement", true),
+        { ...ref("facilityId", "Site"), required: true }, text("category", "Catégorie", true),
+        text("documentReference", "Numéro de série"), text("beneficiary", "Responsable"),
+        date("occurredOn", "Dernier contrôle", true), date("endsOn", "Prochain contrôle"),
+        select("status", "État", ["OPERATIONAL", "MAINTENANCE", "OUT_OF_SERVICE", "RETIRED"], true),
+      ], cols("reference", "title", "facilityId", "category", "occurredOn", "endsOn", "status"), {
+        description: "Inventaire des équipements par site et suivi des dates de contrôle.",
+      }),
       resource("ledger", "Grand livre comptable", "/accounting/ledger", [],
         cols("date", "entryNumber", "description", "account", "debit", "credit", "currency"),
         { canCreate: false, canUpdate: false, view: "table", description: "Lignes comptabilisées avec montants numériques et devise connue. Recherche par numéro de compte." }),
