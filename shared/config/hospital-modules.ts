@@ -890,6 +890,16 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
   { key: "administration", title: "Administration & Sécurité", description: "Sites, configuration système, documents de valeur et audit.", group: "admin", resources: [
     resource("organizations", "Hôpitaux", "/organizations", [text("name", "Nom hôpital", true), auto("code", "Code hôpital"), logo("logoUrl", "Logo officiel"), color("primaryColor", "Couleur principale", "#1d4ed8"), color("secondaryColor", "Couleur secondaire", "#0f172a"), color("accentColor", "Couleur accent", "#0284c7")], cols("name", "code", "tenantStatus")),
     resource("facilities", "Sites / établissements", "/organizations/facilities", [id("organizationId", "Hôpital"), text("name", "Nom du site", true), auto("code", "Code site"), text("address", "Adresse"), text("timezone", "Fuseau horaire")], cols("name", "code", "organizationName", "address", "timezone"), { canUpdate: false, description: "Sites physiques rattachés à un hôpital: site principal, annexe, maternité, clinique." }),
+    resource("users", "Utilisateurs", "/users", [
+      text("email", "Email", true),
+      text("firstName", "Prénom", true),
+      text("lastName", "Nom", true),
+      text("phone", "Téléphone"),
+      text("department", "Département"),
+      multi("roles", "Rôles", ["HOSPITAL_ADMIN", "DIRECTOR", "MEDICAL_DIRECTOR", "DOCTOR", "GENERAL_PRACTITIONER", "GYNECOLOGIST", "OBSTETRICIAN", "PEDIATRICIAN", "SURGEON", "NURSE", "MIDWIFE", "RECEPTIONIST", "LAB_TECHNICIAN", "BIOLOGIST", "RADIOLOGIST", "PHARMACIST", "CASHIER", "ACCOUNTANT", "HR", "STOREKEEPER", "AUDITOR", "MEDICAL_RECORDS_OFFICER", "PATIENT"], true),
+      modulePermissions(),
+      select("active", "Actif", ["true", "false"]),
+    ], cols("firstName", "lastName", "email", "department", "roles", "active", "lastLoginAt")),
     resource("branding", "Configuration visuelle", "/organizations/branding", [id("organizationId", "Hôpital"), logo("logoUrl", "Logo officiel"), color("primaryColor", "Couleur principale", "#1d4ed8"), color("secondaryColor", "Couleur secondaire", "#0f172a"), color("accentColor", "Couleur accent", "#0284c7")], cols("organizationName", "organizationCode", "logoUrl", "primaryColor", "secondaryColor", "accentColor", "tenantStatus")),
     resource("backups", "Sauvegardes", "/backups", [select("scope", "Périmètre", ["DATABASE"], true)], cols("createdAt", "trigger", "scope", "status", "storageProvider", "fileName", "fileSizeBytes", "startedAt", "completedAt", "errorMessage"), { canUpdate: false, description: "Sauvegardes manuelles et automatiques de la base PostgreSQL vers Cloudinary." }),
     resource("care-team", "Équipe de soins", "/care-team", [id("patientId", "Patient"), id("practitionerId", "Soignant"), select("responsibility", "Responsabilité", ["PRIMARY", "CONSULTING", "NURSING", "EMERGENCY"], true)], cols("patientName", "medicalRecordNumber", "practitionerName", "responsibility")),
