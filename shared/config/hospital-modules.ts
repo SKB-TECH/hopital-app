@@ -209,6 +209,7 @@ const HOSPITAL_LABELS: Record<string, string> = {
   operatorId: "Opérateur",
   movementType: "Mouvement",
   requestType: "Type demande",
+  billingState: "Facturation",
   waitingVisits: "Passages en attente",
   priorityWaitingVisits: "Priorités 1 et 2 en attente",
   visitsInCare: "En prise en charge",
@@ -782,7 +783,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
         select("triageLevel", "Priorité de triage", ["1", "2", "3", "4", "5"], true),
         dt("arrivedAt", "Heure d’arrivée"),
         select("status", "Étape de prise en charge", ["WAITING", "WAITING_CONSULTATION", "IN_CONSULTATION", "IN_TREATMENT", "UNDER_OBSERVATION", "AWAITING_RESULTS"]),
-      ], cols("patientName", "medicalRecordNumber", "facilityId", "triageLevel", "chiefComplaint", "arrivedAt", "status"), {
+      ], cols("patientName", "medicalRecordNumber", "facilityId", "triageLevel", "chiefComplaint", "arrivedAt", "status", "billingState"), {
         description: "Dossiers dans le périmètre autorisé, classés par priorité puis heure d’arrivée. La création du passage est indépendante du paiement.",
       }),
       resource("ambulances", "Missions d’ambulance", "/emergencies/ambulances", [],

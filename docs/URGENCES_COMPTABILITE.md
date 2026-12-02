@@ -44,8 +44,15 @@
 - API ajoutées : `PATCH /api/v1/emergencies/:id/identify`, `PATCH /api/v1/emergencies/:id/disposition`, `POST /api/v1/accounting/entries/:id/post`, `GET/POST /api/v1/accounting/accounts`, `GET/POST /api/v1/accounting/periods`, `POST /api/v1/accounting/periods/:id/close`.
 - Migrations de schéma supplémentaires : `1784740000000-AccountingPeriodsAndEmergencyIdentity` et `1784750000000-EmergencyDisposition`. Elles restent à appliquer.
 
+### Contrepassation et reprise de la facturation
+
+- Dans le détail d’une écriture comptabilisée, **Préparer une contrepassation** crée un brouillon lié à l’original, dans la même devise et avec débit et crédit inversés. Il faut fournir un motif et une date de période ouverte. Une contrainte garantit un seul brouillon lié, y compris en cas de requête répétée. Le brouillon suit la validation indépendante avant comptabilisation.
+- Dans la file des urgences, **Facturation** affiche l’état dérivé des données enregistrées. Une prestation manquante reste détectable après actualisation et peut être relancée depuis la fiche. L’identifiant du passage sert de référence unique de facturation. Une prestation existante sans tarif se régularise dans la facturation.
+- API ajoutées : `POST /api/v1/accounting/entries/:id/reversal` et `PATCH /api/v1/emergencies/:id/retry-billing`.
+- Migration supplémentaire : `1784760000000-AccountingReversalLink`, à appliquer avant d’activer la contrepassation.
+
 ### Écarts restants après cette livraison
 
-- Urgences : fusion supervisée de dossiers, orientation et salles, parcours d’observation détaillé, orchestration des transferts et des admissions, intégrations des examens, pharmacie, ambulances et reprise durable de la facturation.
-- Comptabilité : exercices et journaux spécialisés, numérotation réglementaire, contrepassation, comptabilisation automatique, rapprochements, auxiliaires, états financiers avancés, analytique, budgets, fiscalité et immobilisations.
+- Urgences : fusion supervisée de dossiers, orientation et salles, parcours d’observation détaillé, orchestration des transferts et des admissions, intégrations des examens, pharmacie, ambulances et relance automatique de la facturation en arrière-plan.
+- Comptabilité : exercices et journaux spécialisés, numérotation réglementaire, comptabilisation automatique, rapprochements, auxiliaires, états financiers avancés, analytique, budgets, fiscalité et immobilisations.
 - Transverse : événements temps réel, flux Executive et recette sur PostgreSQL.

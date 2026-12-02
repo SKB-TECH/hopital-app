@@ -17,6 +17,8 @@ import type { OperationAction, OperationKind, OperationState } from "@/component
 import { cleanObject, cleanPayload, defaultForm, defaultOperationForm, formatValue, invoiceApiPayload, isTechnicalKey, isUuid, normalizeRows, readError, relationLabel, validateOperation, nextStatuses } from "@/components/hospital/resource-console/utils";
 import { EmergencyTriagePanel } from "@/components/hospital/resource-console/EmergencyTriagePanel";
 import { EmergencyDispositionPanel } from "@/components/hospital/resource-console/EmergencyDispositionPanel";
+import { EmergencyBillingPanel, emergencyBillingLabel } from "@/components/hospital/resource-console/EmergencyBillingPanel";
+import { AccountingReversalPanel } from "@/components/hospital/resource-console/AccountingReversalPanel";
 import { EmergencyIdentityPanel } from "@/components/hospital/resource-console/EmergencyIdentityPanel";
 import { AccountingPeriodPanel } from "@/components/hospital/resource-console/AccountingPeriodPanel";
 import { AccountingReviewPanel } from "@/components/hospital/resource-console/AccountingReviewPanel";
@@ -240,7 +242,7 @@ export default function HospitalResourceConsole() {
     setPosting(true);
     setError("");
     try {
-      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true);
+      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf));
       if (selected.endpoint === "/emergencies" && !editingRow?.id && form.unidentifiedPatient !== true && !form.patientId) {
         throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
       }
@@ -785,6 +787,13 @@ export default function HospitalResourceConsole() {
                       }}
                     />
                   )}
+                  <EmergencyBillingPanel
+                    key={`billing-${viewRow.id}`}
+                    visit={viewRow}
+                    canRetry={canUpdateSelected}
+                    locale={locale}
+                    onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                  />
                   <EmergencyTriagePanel
                     key={`triage-${viewRow.id}`}
                     visit={viewRow}
@@ -802,15 +811,25 @@ export default function HospitalResourceConsole() {
                   )}
                 </>
               ) : selected.endpoint === "/accounting/entries" ? (
-                <AccountingReviewPanel
-                  key={viewRow.id}
-                  entry={viewRow}
-                  actor={user?.id ?? ""}
-                  canSubmit={canUpdateSelected}
-                  canValidate={hasHospitalModulePermission(user, module.key, selected.key, "VALIDATE")}
-                  locale={locale}
-                  onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
-                />
+                <>
+                  <AccountingReviewPanel
+                    key={viewRow.id}
+                    entry={viewRow}
+                    actor={user?.id ?? ""}
+                    canSubmit={canUpdateSelected}
+                    canValidate={hasHospitalModulePermission(user, module.key, selected.key, "VALIDATE")}
+                    locale={locale}
+                    onSave={(row) => { setViewRow((current: Record<string, unknown> | null) => current?.id === row.id ? { ...current, ...row } : current); void load(); }}
+                  />
+                  {viewRow.status === "POSTED" && !viewRow.reversalOf && canCreateSelected && (
+                    <AccountingReversalPanel
+                      key={`reversal-${viewRow.id}`}
+                      entryId={viewRow.id}
+                      locale={locale}
+                      onOpen={(row) => { setViewRow(row); void load(); }}
+                    />
+                  )}
+                </>
               ) : selected.endpoint === "/accounting/periods" && hasHospitalModulePermission(user, module.key, selected.key, "VALIDATE") ? (
                 <AccountingPeriodPanel
                   key={viewRow.id}
@@ -834,7 +853,7 @@ export default function HospitalResourceConsole() {
                   <button onClick={() => setFormOpen(false)} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
-                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
+                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf)).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-md border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
@@ -871,11 +890,12 @@ function friendlyAiError(error: any) {
   return readError(error);
 }
 
-function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false) {
+function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false) {
   if (endpoint === "/emergencies") {
     const hidden = editing ? ["triageLevel", "patientId", "unidentifiedPatient"] : ["status", ...(unidentified ? ["patientId"] : [])];
     return fields.filter((field) => !hidden.includes(field.name));
   }
+  if (endpoint === "/accounting/entries" && reversal) return fields.filter((field) => !["lines", "currency"].includes(field.name));
   if (endpoint === "/users" && editing) return fields.filter((field) => !["email", "password"].includes(field.name));
   return fields;
 }
@@ -1676,6 +1696,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   if (key === "id") return recordReference(row);
   if (key === "status" && row?.chargeCount !== undefined) return billingQueueStatusLabel(row?.status);
   if (key === "status" && row?.invoiceNumber) return invoiceStatusLabel(row?.status);
+  if (key === "billingState") return emergencyBillingLabel(row?.billingState);
   if (key === "services") return cleanServicesText(String(row?.services ?? ""));
   if (key === "patientId" && row?.patientName) return [row.patientName, row.medicalRecordNumber].filter(Boolean).join(" · ");
   if (key === "practitionerId" && row?.practitionerName) return row.practitionerName;
