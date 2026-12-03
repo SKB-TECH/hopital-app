@@ -570,7 +570,7 @@ export default function HospitalResourceConsole() {
     setPosting(true);
     setError("");
     try {
-      const { rows: fetchedRows, total } = await fetchPrintableRows(selected.endpoint, debouncedQuery, fromDate, toDate, statusFilter);
+      const { rows: fetchedRows, total } = await fetchPrintableRows(selected.listEndpoint ?? selected.endpoint, debouncedQuery, fromDate, toDate, statusFilter);
       let printableRows = fetchedRows;
       if (selected.endpoint === "/hr/attendance-events") {
         const employees = await fetchPrintableRows("/hr/employees", "", "", "", "");
@@ -586,7 +586,7 @@ export default function HospitalResourceConsole() {
       ].filter(Boolean);
       printListDocument({
         title: selected.title,
-        description: selected.description,
+        endpoint: selected.endpoint,
         locale,
         filters,
         total: printableTotal,
@@ -691,7 +691,7 @@ export default function HospitalResourceConsole() {
                   {!isDashboard && <div className={`mt-5 grid gap-3 ${statusOptions.length ? "lg:grid-cols-[minmax(260px,1fr)_170px_170px_180px_auto]" : "lg:grid-cols-[minmax(260px,1fr)_170px_170px_auto]"}`}>
                     <label className="flex h-12 items-center gap-3 border border-border bg-muted/55 px-4 focus-within:border-blue-700 focus-within:bg-white">
                       <Search className="size-5 shrink-0 text-slate-400" />
-                      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Recherche globale: patient, dossier, médicament, référence..." className="w-full min-w-0 bg-transparent text-sm font-semibold outline-none" />
+                      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={selected.endpoint === "/billing/daily-summary" ? "Date (AAAA-MM-JJ) ou devise" : "Recherche globale: patient, dossier, médicament, référence..."} className="w-full min-w-0 bg-transparent text-sm font-semibold outline-none" />
                     </label>
                     <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
                       <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Du</span>
@@ -1097,12 +1097,15 @@ async function fetchPrintableRows(endpoint: string, search: string, from: string
   return { rows: rows.slice(0, maxRows), total };
 }
 
-function printListDocument({ title, description, locale, filters, total, rows, columns, referenceLabels }: { title: string; description: string; locale: string; filters: string[]; total: number; rows: any[]; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>> }) {
+function printListDocument({ title, endpoint, locale, filters, total, rows, columns, referenceLabels }: { title: string; endpoint: string; locale: string; filters: string[]; total: number; rows: any[]; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>> }) {
   const brand = currentTenantPrintBrand();
   const printedAt = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
-  const visibleColumns = printableColumns(columns, rows).slice(0, 10);
-  const bodyRows = rows.map((row) => visibleColumns.map((column) => escapeHtml(safeCellText(displayCell(row, column.key, referenceLabels)))));
-  const totalLabel = `${escapeHtml(String(total || rows.length))} ligne${(total || rows.length) > 1 ? "s" : ""}`;
+  const visibleColumns = printableColumns(endpoint, columns, rows);
+  const bodyRows = rows.map((row) => visibleColumns.map((column) => {
+    const text = safeCellText(displayCell(row, column.key, referenceLabels));
+    return escapeHtml(reportMoneyColumns.has(column.key) && row.currency && text !== "-" ? `${text} ${row.currency}` : text);
+  }));
+  const totalLabel = total > rows.length ? `${rows.length} lignes sur ${total}` : `${rows.length} ligne${rows.length === 1 ? "" : "s"}`;
   const filtersLabel = filters.length ? filters.map(escapeHtml).join(" · ") : "";
   const reportContext = [totalLabel, filtersLabel].filter(Boolean).join(" · ");
   const html = `<!doctype html>
@@ -1111,25 +1114,27 @@ function printListDocument({ title, description, locale, filters, total, rows, c
   <meta charset="utf-8" />
   <title>${escapeHtml(title)}</title>
   <style>
-    @page { size: A4 landscape; margin: 12mm; }
+    @page { size: A4 portrait; margin: 14mm; }
     * { box-sizing: border-box; }
     body { margin: 0; color: #0f172a; font-family: Arial, Helvetica, sans-serif; background: white; }
-    .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; border-bottom: 3px solid ${brand.primary}; padding-bottom: 16px; }
+    .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; border-bottom: 1px solid ${brand.primary}; padding-bottom: 12px; }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand img { width: 48px; height: 48px; object-fit: contain; }
-    .brand h1 { margin: 0; color: ${brand.primary}; font-size: 24px; line-height: 1; }
-    .brand p { margin: 5px 0 0; color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .brand h1 { margin: 0; color: ${brand.primary}; font-size: 17px; line-height: 1.2; }
     .meta { text-align: right; font-size: 11px; color: #475569; font-weight: 700; line-height: 1.7; }
     .title { margin: 18px 0 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
-    .title h2 { margin: 0; font-size: 26px; color: #020617; }
-    .title p { margin: 6px 0 0; color: #64748b; font-size: 12px; font-weight: 700; }
+    .title h2 { margin: 0; font-size: 22px; color: #020617; }
     .context { margin: 10px 0 14px; color: #334155; font-size: 11px; font-weight: 800; }
     table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 12px; }
     th { background: ${brand.primary}; color: white; border: 1px solid ${brand.secondary}; padding: 8px 7px; text-align: left; font-size: 10px; line-height: 1.25; text-transform: uppercase; }
     td { border: 1px solid #dbe3ef; padding: 7px; vertical-align: top; font-size: 10.5px; line-height: 1.35; word-break: break-word; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; }
+    th, td { overflow-wrap: anywhere; }
+    td.amount, th.amount { text-align: right; }
     tr:nth-child(even) td { background: #f8fafc; }
+    table { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     .empty { margin-top: 28px; border: 1px solid #dbe3ef; background: #f8fafc; padding: 24px; text-align: center; color: #64748b; font-weight: 800; }
-    .footer { position: fixed; bottom: 0; left: 0; right: 0; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 7px; font-size: 10px; display: flex; justify-content: space-between; }
     @media print { button { display: none; } }
   </style>
 </head>
@@ -1139,24 +1144,19 @@ function printListDocument({ title, description, locale, filters, total, rows, c
       <img src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.name)}" />
       <div>
         <h1>${escapeHtml(brand.name)}</h1>
-        <p>Système d'information hospitalier</p>
       </div>
     </div>
     <div class="meta">
-      <div>Document: ${escapeHtml(title)}</div>
       <div>Généré le: ${escapeHtml(printedAt)}</div>
-      <div>Source: données filtrées de l'application</div>
     </div>
   </section>
   <section class="title">
     <div>
       <h2>${escapeHtml(title)}</h2>
-      <p>${escapeHtml(description || "Liste imprimable")}</p>
     </div>
   </section>
   ${reportContext ? `<section class="context">${reportContext}</section>` : ""}
-  ${bodyRows.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th>${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée à imprimer.</div>`}
-  <section class="footer"><span>${escapeHtml(brand.name)}</span><span>Page imprimée depuis le navigateur</span></section>
+  ${bodyRows.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th scope="col" class="${reportMoneyColumns.has(column.key) ? "amount" : ""}">${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell, index) => `<td class="${reportMoneyColumns.has(visibleColumns[index].key) ? "amount" : ""}">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée à imprimer.</div>`}
 </body>
 </html>`;
   printHtmlInFrame(html);
@@ -1186,45 +1186,28 @@ function currentTenantPrintBrand() {
   };
 }
 
-function printableColumns(columns: { key: string; label: string }[], rows: any[]) {
-  const configured = new Map(columns.map((column) => [column.key, column.label]));
-  const existingKeys = new Set(rows.flatMap((row) => Object.keys(row ?? {})));
-  const preferred = [
-    ["id", "Référence"],
-    ["displayReference", "Référence"],
-    ["invoiceNumber", "N° facture"],
-    ["saleNumber", "N° vente"],
-    ["queueNumber", "Ticket"],
-    ["medicalRecordNumber", "N° dossier"],
-    ["patientName", "Patient"],
-    ["patientId", "Patient"],
-    ["practitionerName", "Médecin"],
-    ["practitionerId", "Médecin"],
-    ["prescriberName", "Prescripteur"],
-    ["prescriberId", "Prescripteur"],
-    ["attendingPractitionerName", "Médecin responsable"],
-    ["attendingPractitionerId", "Médecin responsable"],
-    ["serviceName", "Service"],
-    ["department", "Service"],
-    ["billingServiceCode", "Prestation"],
-    ["chiefComplaint", "Motif"],
-    ["assessment", "Diagnostic"],
-    ["status", "Statut"],
-    ["createdAt", "Créé le"],
-    ["consultedAt", "Consulté le"],
-  ] as const;
-  const result: { key: string; label: string }[] = [];
-  const push = (key: string, label: string) => {
-    if (result.some((column) => column.key === key)) return;
-    if (existingKeys.has(key) || configured.has(key) || key === "id") result.push({ key, label: configured.get(key) ?? label });
-  };
-  preferred.forEach(([key, label]) => push(key, label));
-  columns.forEach((column) => {
-    if (result.some((item) => item.key === column.key)) return;
-    if (isTechnicalKey(column.key)) return;
-    result.push(column);
-  });
-  return result.length ? result : columns.slice(0, 10);
+const reportMoneyColumns = new Set(["total", "paidAmount", "balanceDue", "amount", "debit", "credit", "totalAmount", "estimatedAmount"]);
+
+const reportColumnOrder: Record<string, string[]> = {
+  "/billing/invoices": ["invoiceNumber", "patientName", "status", "total", "paidAmount", "balanceDue"],
+  "/billing/payments": ["paidAt", "documentNumber", "patientName", "sourceType", "method", "amount"],
+  "/billing/ledger": ["paidAt", "documentNumber", "sourceType", "method", "debit", "credit"],
+  "/billing/daily-summary": ["cashDate", "totalAmount", "paymentCount", "sourceBreakdown"],
+  "/billing/cash-closings": ["closingDate", "cashierName", "sourceScope", "totalAmount", "paymentCount", "closedAt"],
+};
+
+function printableColumns(endpoint: string, columns: { key: string; label: string }[], rows: any[]) {
+  const order = reportColumnOrder[endpoint];
+  const configured = new Map(columns.map((column) => [column.key, column]));
+  const ordered = order ? order.flatMap((key) => configured.get(key) ?? []) : columns;
+  const visible = ordered.filter(({ key }) =>
+    !isTechnicalKey(key) && !/(hash|uuid|token|barcode|qrCode|metadata|version)/i.test(key) &&
+    (!rows.length || rows.some((row) => {
+      const value = row?.[key];
+      return value != null && value !== "" && (!Array.isArray(value) || value.length > 0);
+    })),
+  ).slice(0, 6);
+  return visible.length ? visible : [{ key: "id", label: "Référence" }];
 }
 
 function printHtmlInFrame(html: string) {
@@ -1733,6 +1716,13 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   if (key === "prescriberId" && row?.prescriberName) return row.prescriberName;
   if (key === "attendingPractitionerId" && row?.attendingPractitionerName) return row.attendingPractitionerName;
   const value = row?.[key];
+  if (key === "cashDate" && typeof value === "string") return value;
+  if (key === "sourceBreakdown" && Array.isArray(value) && value.length) {
+    return value.map(({ sourceType, amount, payments }) => {
+      const source = sourceType === "HOPITAL" ? "Hôpital" : sourceType === "PHARMACIE" ? "Pharmacie" : sourceType;
+      return `${source} · ${amount} ${row.currency} · ${payments} paiement${payments === 1 ? "" : "s"}`;
+    }).join(" / ");
+  }
   if (key === "percentiles") return whoDecisionText(value);
   const mapped = value !== undefined && value !== null ? referenceLabels[key]?.[String(value)] : undefined;
   if (mapped) return mapped;
@@ -1754,7 +1744,7 @@ function TableCellValue({ row, columnKey, referenceLabels }: { row: any; columnK
       </div>
     );
   }
-  return <span className="block truncate">{safeCellText(displayCell(row, columnKey, referenceLabels))}</span>;
+  return <span className={columnKey === "sourceBreakdown" ? "block whitespace-normal" : "block truncate"}>{safeCellText(displayCell(row, columnKey, referenceLabels))}</span>;
 }
 
 function invoiceStatusLabel(value: any) {
