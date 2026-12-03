@@ -12,7 +12,7 @@ import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
-import { hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
+import { hospitalBooleanLabel, hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
 import { printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -1795,6 +1795,9 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   if (key === "prescriberId" && row?.prescriberName) return row.prescriberName;
   if (key === "attendingPractitionerId" && row?.attendingPractitionerName) return row.attendingPractitionerName;
   const value = row?.[key];
+  if (typeof value === "boolean" || (key === "active" && (value === "true" || value === "false"))) {
+    return hospitalBooleanLabel(value === true || value === "true", key, locale);
+  }
   if (key === "cashDate" && typeof value === "string") return value;
   if (key === "sourceBreakdown" && Array.isArray(value) && value.length) {
     return value.map(({ sourceType, amount, payments }) => {

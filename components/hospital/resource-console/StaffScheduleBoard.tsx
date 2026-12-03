@@ -1,3 +1,5 @@
+import { hospitalBooleanLabel } from "@/shared/config/hospital-i18n";
+
 const dayColors = [
   "border-indigo-500 bg-indigo-100 text-indigo-950 dark:bg-indigo-950 dark:text-indigo-100",
   "border-sky-500 bg-sky-100 text-sky-950 dark:bg-sky-950 dark:text-sky-100",
@@ -77,7 +79,7 @@ export function StaffScheduleBoard({ rows, locale, loading, onOpen }: {
                     const status = row.status === "VALIDATED" ? "Validée"
                       : row.status === "PROVISIONAL" ? "Provisoire"
                       : row.status === "CANCELLED" ? "Annulée"
-                      : row.active === false ? "Inactif" : "";
+                      : typeof row.active === "boolean" ? hospitalBooleanLabel(row.active, "active", locale) : "";
                     return (
                       <button key={row.id} type="button" onClick={() => onOpen(row)}
                         className={`mb-1.5 block w-full break-words rounded-md border-l-4 p-2 text-left last:mb-0 hover:underline focus-visible:ring-2 focus-visible:ring-ring ${dayColors[day]}`}>

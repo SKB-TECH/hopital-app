@@ -513,6 +513,11 @@ const frenchValues: Record<string, string> = {
   WFL: "Poids pour la longueur", WFH: "Poids pour la taille",
 };
 
+export function hospitalBooleanLabel(value: boolean, field: string, locale: HospitalLocale = "fr") {
+  if (field === "active") return locale === "en" ? (value ? "Active" : "Inactive") : (value ? "Actif" : "Inactif");
+  return locale === "en" ? (value ? "Yes" : "No") : (value ? "Oui" : "Non");
+}
+
 export function hospitalValueLabel(value: string, locale: HospitalLocale = "fr") {
   return locale === "en" || !Object.hasOwn(frenchValues, value) ? value : frenchValues[value];
 }
@@ -542,7 +547,9 @@ function localizeField(field: HospitalField, locale: HospitalLocale): HospitalFi
     ...field,
     label: hospitalText(field.label, locale),
     placeholder: localizeDescription(field.placeholder, locale),
-    options: field.options?.map((option) => ({ ...option, label: hospitalValueLabel(hospitalText(option.label, locale), locale) })),
+    options: field.options?.map((option) => ({ ...option, label: option.value === "true" || option.value === "false"
+      ? hospitalBooleanLabel(option.value === "true", field.name, locale)
+      : hospitalValueLabel(hospitalText(option.label, locale), locale) })),
   };
 }
 
