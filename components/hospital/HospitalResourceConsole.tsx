@@ -19,6 +19,7 @@ import { useMe } from "@/shared/hooks/auth.hooks";
 import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, getUserRoles, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
 import type { OperationAction, OperationKind, OperationState } from "@/components/hospital/resource-console/types";
 import { cleanObject, cleanPayload, defaultForm, defaultOperationForm, formatValue, invoiceApiPayload, isTechnicalKey, isUuid, invoiceBalance, moneyNumber, normalizeRows, readError, relationLabel, validateOperation, nextStatuses } from "@/components/hospital/resource-console/utils";
+import { StaffScheduleBoard } from "@/components/hospital/resource-console/StaffScheduleBoard";
 import { EmergencyTriagePanel } from "@/components/hospital/resource-console/EmergencyTriagePanel";
 import { EmergencyDispositionPanel } from "@/components/hospital/resource-console/EmergencyDispositionPanel";
 import { EmergencyBillingPanel, emergencyBillingLabel } from "@/components/hospital/resource-console/EmergencyBillingPanel";
@@ -99,6 +100,7 @@ export default function HospitalResourceConsole() {
   const [printDialog, setPrintDialog] = useState<{ row?: any } | null>(null);
   const [badgeDialog, setBadgeDialog] = useState<{ row: any } | null>(null);
   const [aiDialog, setAiDialog] = useState<{ row: any; result?: any; loading: boolean; title?: string; subtitle?: string } | null>(null);
+  const [scheduleView, setScheduleView] = useState<"board" | "list">("board");
   const [referenceLabels, setReferenceLabels] = useState<Record<string, Record<string, string>>>({});
   const [importingWho, setImportingWho] = useState(false);
 
@@ -663,6 +665,7 @@ export default function HospitalResourceConsole() {
   };
 
   const moduleActions = getModuleActions(selected.endpoint).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions));
+  const isStaffSchedule = ["/hr/shifts", "/appointments/practitioner-schedules"].includes(selected.endpoint);
   const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
 
@@ -732,6 +735,10 @@ export default function HospitalResourceConsole() {
                       <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{selected.description}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      {isStaffSchedule && <button type="button" onClick={() => setScheduleView(scheduleView === "board" ? "list" : "board")}
+                        className="h-11 rounded-md border border-border bg-card px-4 text-sm font-semibold">
+                        {scheduleView === "board" ? "Vue liste" : "Vue planning"}
+                      </button>}
                       {canCreateSelected && <button onClick={openCreate} className="inline-flex h-11 items-center gap-2 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
                       {selected.endpoint === "/pediatrics/who-growth-standards" && canCreateSelected && <label className="inline-flex h-11 cursor-pointer items-center gap-2 border border-emerald-600 bg-emerald-50 px-4 text-sm font-black text-emerald-800 hover:bg-emerald-100">
                         {importingWho ? <Loader2 className="size-4 animate-spin" /> : <UploadCloud className="size-4" />}
@@ -773,7 +780,7 @@ export default function HospitalResourceConsole() {
                   </div>}
                 </div>
                 {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
-                  <div className="overflow-x-auto">
+                  {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto">
                     <table className="w-full min-w-[960px]">
                     <thead className="border-b border-border bg-muted">
                       <tr>{selected.columns.map((column) => <th key={column.key} className="border-b border-border px-5 py-4 text-left text-xs font-black uppercase tracking-wide text-muted-foreground">{column.label}</th>)}<th className="border-b border-border px-5 py-4 text-right text-xs font-black uppercase tracking-wide text-muted-foreground">{hospitalUi(locale, "actions")}</th></tr>
@@ -784,7 +791,7 @@ export default function HospitalResourceConsole() {
                       <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
-                  </div>
+                  </div>}
                   <div className="flex flex-col gap-3 border-t border-border bg-card px-5 py-4 md:flex-row md:items-center md:justify-between">
                     <div className="text-sm font-semibold text-muted-foreground">
                       {totalRows ? `${((page - 1) * pageSize) + 1}-${Math.min(page * pageSize, totalRows)} sur ${totalRows}` : `${filtered.length} ligne${filtered.length > 1 ? "s" : ""}`}
@@ -1771,6 +1778,12 @@ function cleanMissingDescription(description: string, code: string) {
 }
 
 function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {
+  if (key === "weekday" && Number.isInteger(Number(row?.weekday))) {
+    const day = Number(row.weekday);
+    if (day >= 1 && day <= 7) {
+      return new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, day)));
+    }
+  }
   if (key === "id") return recordReference(row);
   if (key === "status" && row?.chargeCount !== undefined) return billingQueueStatusLabel(row?.status);
   if (key === "status" && row?.invoiceNumber) return invoiceStatusLabel(row?.status);
