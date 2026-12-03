@@ -1101,12 +1101,15 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
   const brand = currentTenantPrintBrand();
   const printedAt = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
   const visibleColumns = printableColumns(endpoint, columns, rows);
+  const withoutPrintIds = (text: string) => text
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "—")
+    .replace(/\bREF-\d{4}-[0-9A-F]{8}\b/g, "—");
   const bodyRows = rows.map((row) => visibleColumns.map((column) => {
-    const text = safeCellText(displayCell(row, column.key, referenceLabels));
+    const text = withoutPrintIds(safeCellText(displayCell(row, column.key, referenceLabels)));
     return escapeHtml(reportMoneyColumns.has(column.key) && row.currency && text !== "-" ? `${text} ${row.currency}` : text);
   }));
   const totalLabel = total > rows.length ? `${rows.length} lignes sur ${total}` : `${rows.length} ligne${rows.length === 1 ? "" : "s"}`;
-  const filtersLabel = filters.length ? filters.map(escapeHtml).join(" · ") : "";
+  const filtersLabel = filters.length ? filters.map((filter) => escapeHtml(withoutPrintIds(filter))).join(" · ") : "";
   const reportContext = [totalLabel, filtersLabel].filter(Boolean).join(" · ");
   const html = `<!doctype html>
 <html lang="${escapeHtml(locale)}">
@@ -1156,7 +1159,7 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
     </div>
   </section>
   ${reportContext ? `<section class="context">${reportContext}</section>` : ""}
-  ${bodyRows.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th scope="col" class="${reportMoneyColumns.has(column.key) ? "amount" : ""}">${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell, index) => `<td class="${reportMoneyColumns.has(visibleColumns[index].key) ? "amount" : ""}">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée à imprimer.</div>`}
+  ${bodyRows.length && visibleColumns.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th scope="col" class="${reportMoneyColumns.has(column.key) ? "amount" : ""}">${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell, index) => `<td class="${reportMoneyColumns.has(visibleColumns[index].key) ? "amount" : ""}">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée métier à imprimer.</div>`}
 </body>
 </html>`;
   printHtmlInFrame(html);
@@ -1204,10 +1207,11 @@ function printableColumns(endpoint: string, columns: { key: string; label: strin
     !isTechnicalKey(key) && !/(hash|uuid|token|barcode|qrCode|metadata|version)/i.test(key) &&
     (!rows.length || rows.some((row) => {
       const value = row?.[key];
-      return value != null && value !== "" && (!Array.isArray(value) || value.length > 0);
+      return value != null && value !== "" && (!Array.isArray(value) || value.length > 0)
+        && !(typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.trim()));
     })),
   ).slice(0, 6);
-  return visible.length ? visible : [{ key: "id", label: "Référence" }];
+  return visible;
 }
 
 function printHtmlInFrame(html: string) {
