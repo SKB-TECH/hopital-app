@@ -13,6 +13,7 @@ export type AutocompleteOption = {
 type AutocompleteProps = {
   value: string;
   options: AutocompleteOption[];
+  onSearchChange?: (query: string) => void;
   onSelect: (option: AutocompleteOption) => void;
   placeholder?: string;
   searchPlaceholder?: string;
@@ -21,12 +22,14 @@ type AutocompleteProps = {
   disabled?: boolean;
   maxItems?: number;
   showIdFallback?: boolean;
+  selectedLabel?: string;
 };
 
 export default function Autocomplete({
   value,
   options,
   onSelect,
+  onSearchChange,
   placeholder = "Selectionner",
   searchPlaceholder = "Rechercher...",
   emptyText = "Aucun resultat.",
@@ -34,6 +37,7 @@ export default function Autocomplete({
   disabled = false,
   maxItems = 8,
   showIdFallback = true,
+  selectedLabel,
 }: AutocompleteProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
@@ -46,7 +50,7 @@ export default function Autocomplete({
 
   const filteredOptions = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return options.slice(0, maxItems);
+    if (!query || onSearchChange) return options.slice(0, maxItems);
 
     return options
       .filter(
@@ -56,7 +60,7 @@ export default function Autocomplete({
           option.description?.toLowerCase().includes(query)
       )
       .slice(0, maxItems);
-  }, [options, search, maxItems]);
+  }, [options, search, maxItems, onSearchChange]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -83,8 +87,8 @@ export default function Autocomplete({
         aria-expanded={isOpen}
         className="flex h-11 w-full rounded-md items-center justify-between border border-border bg-card px-3 text-sm text-slate-700 transition-colors hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
       >
-        <span className={selectedOption ? "truncate text-slate-900" : "truncate text-slate-400"}>
-          {selectedOption?.label ?? placeholder}
+        <span className={selectedOption || selectedLabel ? "truncate text-slate-900" : "truncate text-slate-400"}>
+          {selectedOption?.label ?? selectedLabel ?? placeholder}
         </span>
         <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
       </button>
@@ -95,7 +99,10 @@ export default function Autocomplete({
             <Search className="size-4 text-slate-400" />
             <Input
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                onSearchChange?.(event.target.value);
+              }}
               placeholder={searchPlaceholder}
               className="h-9 border-0 px-0 shadow-none focus-visible:ring-0"
             />
@@ -118,6 +125,7 @@ export default function Autocomplete({
                     onClick={() => {
                       onSelect(option);
                       setSearch("");
+                      onSearchChange?.("");
                       setIsOpen(false);
                     }}
                     className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-muted"

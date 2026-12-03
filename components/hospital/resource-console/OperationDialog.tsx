@@ -18,6 +18,7 @@ const PAYMENT_CURRENCIES = ["CDF", "USD", "EUR"];
 export function OperationDialog({ operation, form, setForm, posting, locale = "fr", onClose, onSubmit }: { operation: OperationState; form: Record<string, any>; setForm: (form: Record<string, any>) => void; posting: boolean; locale?: string; onClose: () => void; onSubmit: () => void }) {
   const title = hospitalText(operationTitle(operation.kind), locale);
   const isInvoiceFlow = operation.kind === "preview-invoice" || operation.kind === "generate-invoice";
+  const isRoutedInvoice = isInvoiceFlow && operation.endpoint === "/billing/invoices/route";
   const isPharmacySale = isInvoiceFlow && form.sourceType === "DISPENSATION" && form.sourceId;
   const isPharmacyPayment = operation.kind === "pay-invoice" && operation.endpoint === "/pharmacy/sales";
   const paymentDocumentNumber = operation.row?.invoiceNumber ?? operation.row?.saleNumber ?? operation.row?.documentNumber ?? "Document caisse";
@@ -33,7 +34,8 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"><X className="size-5" /></button>
         </div>
         <div className="space-y-5 p-4 sm:p-6 lg:p-7">
-          {isInvoiceFlow ? <InvoiceWorkflow operationKind={operation.kind} form={form} setForm={setForm} /> : null}
+          {isRoutedInvoice ? <RoutedInvoicePreview form={form} row={operation.row} setForm={setForm} /> :
+            isInvoiceFlow ? <InvoiceWorkflow operationKind={operation.kind} form={form} setForm={setForm} /> : null}
           {operation.kind === "close-cash-session" ? <>
             <p className="text-sm text-muted-foreground">Confirmez la fermeture de la caisse de {operation.row?.cashierName} pour le {formatValue(operation.row?.businessDate)}.</p>
             <TextAreaField label="Note de clôture (facultative)" value={form.closingNote ?? ""} onChange={(value) => setForm({ ...form, closingNote: value })} />
@@ -151,7 +153,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </div>}
           <div className="flex justify-end gap-3 border-t border-border pt-5 dark:border-slate-700">
             <button onClick={onClose} className="h-12 border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800">Annuler</button>
-            <button disabled={posting} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
+            <button disabled={posting || (isRoutedInvoice && !form.preview)} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
           </div>
         </div>
       </div>
@@ -244,6 +246,50 @@ function BirthConfirmationWorkflow({ form, setForm, row }: { form: Record<string
       <div className="border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">
         Après confirmation, le dossier obstétrique sera verrouillé comme accouché et le constat de naissance sera imprimé automatiquement.
       </div>
+    </div>
+  );
+}
+
+function RoutedInvoicePreview({ form, row, setForm }: {
+  form: Record<string, any>;
+  row: OperationState["row"];
+  setForm: (form: Record<string, any>) => void;
+}) {
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const { patientId, admissionId, encounterId } = form;
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    api.post("/billing/invoices/route", { patientId, admissionId: admissionId || undefined, encounterId, previewOnly: true }, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setForm({ ...form, preview: data });
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(userErrorMessage(failure, { fallback: "Impossible de calculer la facture." }));
+      });
+    return () => controller.abort();
+  }, [patientId, admissionId, encounterId, attempt]);
+
+  return (
+    <div className="space-y-4">
+      <InvoicePanel icon={<UserRound className="size-5" />} title="Patient à facturer" subtitle={row?.medicalRecordNumber || "Dossier patient"}>
+        <p className="font-semibold">{row?.patientName || "Identité indisponible"}</p>
+      </InvoicePanel>
+      {error ? (
+        <div role="alert" className="rounded-md border border-border p-4">
+          <p>{error}</p>
+          <button type="button" className="mt-2 font-semibold underline" onClick={() => setAttempt(attempt + 1)}>Réessayer</button>
+        </div>
+      ) : form.preview ? (
+        <>
+          <InvoicePreview value={form.preview} />
+          <dl className="grid gap-3 rounded-md border border-border p-4 sm:grid-cols-2">
+            <div><dt>Part patient</dt><dd className="font-semibold">{formatMoney(form.preview.patientAmount, form.preview.currency)}</dd></div>
+            <div><dt>Part assurance</dt><dd className="font-semibold">{formatMoney(form.preview.insuranceAmount, form.preview.currency)}</dd></div>
+          </dl>
+        </>
+      ) : <p role="status">Calcul de la facture…</p>}
     </div>
   );
 }
@@ -498,7 +544,7 @@ function InvoicePreview({ value }: { value: any }) {
         {unpriced.length ? <span className="bg-amber-100 px-3 py-1 text-xs font-black text-amber-800">Tarifs à compléter</span> : null}
       </div>
       <div className="divide-y divide-slate-100 dark:divide-slate-800">
-        {charges.slice(0, 12).map((charge: any, index: number) => (
+        {charges.map((charge: any, index: number) => (
           <div key={index} className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[1fr_90px_120px]">
             <div className="font-bold text-slate-800 dark:text-slate-100">{charge.description ?? charge.serviceCode ?? "Prestation"}</div>
             <div className="font-semibold text-muted-foreground dark:text-slate-300">Qté {formatValue(charge.quantity)}</div>

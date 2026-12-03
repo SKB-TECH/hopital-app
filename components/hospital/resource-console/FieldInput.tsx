@@ -24,23 +24,44 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastAutoPaymentRef = useRef("");
 
+  const reference = field.reference;
+  const searchesServer = reference?.endpoint === "/users" || reference?.endpoint === "/pharmacy/medicines";
+  const [referenceSearch, setReferenceSearch] = useState("");
+  const [selectedReference, setSelectedReference] = useState<AutocompleteOption>();
+  const [referenceError, setReferenceError] = useState(false);
+
   useEffect(() => {
-    if (!field.reference) return;
-    let mounted = true;
+    if (!reference) return;
+    const controller = new AbortController();
     setLoading(true);
-    api.get(field.reference.endpoint)
-      .then((response) => {
-        if (!mounted) return;
-        setOptions(normalizeRows(response.data).map((row) => ({
-          id: String(row[field.reference?.valueKey ?? "id"] ?? row.id ?? ""),
-          label: relationLabel(row, field.reference?.labelKeys ?? []),
-          description: relationLabel(row, field.reference?.descriptionKeys ?? []),
+    setReferenceError(false);
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await api.get(reference.endpoint, {
+          signal: controller.signal,
+          params: searchesServer ? { page: 1, limit: 25, search: referenceSearch.trim() || undefined } : undefined,
+        });
+        if (controller.signal.aborted) return;
+        const rows = normalizeRows(response.data);
+        setOptions((reference.filter ? rows.filter(reference.filter) : rows).map((row) => ({
+          id: String(row[reference.valueKey ?? "id"] ?? ""),
+          label: relationLabel(row, reference.labelKeys),
+          description: relationLabel(row, reference.descriptionKeys ?? []),
         })).filter((option) => option.id));
-      })
-      .catch(() => mounted && setOptions([]))
-      .finally(() => mounted && setLoading(false));
-    return () => { mounted = false; };
-  }, [field.reference?.endpoint]);
+      } catch {
+        if (!controller.signal.aborted) {
+          setOptions([]);
+          setReferenceError(true);
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, searchesServer && referenceSearch.trim() ? 250 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [reference, referenceSearch, searchesServer]);
 
   const [customChoice, setCustomChoice] = useState(false);
   const isCustomValue = customChoice || (Boolean(value) && !(field.options ?? []).some((option) => option.value === value));
@@ -176,7 +197,7 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
       ) : field.type === "pharmacy-sale-items" ? (
         <PharmacySaleItemsField value={value} onChange={onChange} locale={locale} currency={String(form?.currency || "CDF")} />
       ) : field.reference ? (
-        <Autocomplete value={String(value ?? "")} options={options} isLoading={loading} placeholder={field.placeholder || `${locale === "en" ? "Select" : "Sélectionner"} ${field.label.toLowerCase()}`} searchPlaceholder={`${locale === "en" ? "Search" : "Rechercher"} ${field.label.toLowerCase()}`} emptyText={locale === "en" ? "No result" : "Aucun résultat"} onSelect={(option) => onChange(option.id)} showIdFallback={false} />
+        <Autocomplete value={String(value ?? "")} options={options} isLoading={loading} placeholder={field.placeholder || `${locale === "en" ? "Select" : "Sélectionner"} ${field.label.toLowerCase()}`} searchPlaceholder={`${locale === "en" ? "Search" : "Rechercher"} ${field.label.toLowerCase()}`} emptyText={referenceError ? (locale === "en" ? "Options unavailable" : "Liste indisponible") : (locale === "en" ? "No result" : "Aucun résultat")} onSearchChange={searchesServer ? setReferenceSearch : undefined} selectedLabel={selectedReference?.id === String(value ?? "") ? selectedReference.label : undefined} onSelect={(option) => { setSelectedReference(option); onChange(option.id); }} showIdFallback={false} />
       ) : field.type === "multiselect" ? (
         <div className="grid gap-2 border border-border bg-muted/55 p-3 md:grid-cols-2">
           {(field.options ?? []).map((option) => {
