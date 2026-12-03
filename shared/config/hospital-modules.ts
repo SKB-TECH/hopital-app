@@ -36,6 +36,7 @@ export const hospitalReferences: Record<string, HospitalField["reference"]> = {
   maternityCaseId: { endpoint: "/maternity/cases", labelKeys: ["patientName", "medicalRecordNumber", "status", "createdAt"], descriptionKeys: ["expectedDeliveryDate"] },
   providerId: { endpoint: "/insurance/providers", labelKeys: ["name", "code"], descriptionKeys: ["active"] },
   supplierId: { endpoint: "/procurement/suppliers", labelKeys: ["name", "phone"], descriptionKeys: ["email"] },
+  cashierId: { endpoint: "/billing/cash-closings/cashiers", labelKeys: ["firstName", "lastName"] },
   employeeId: { endpoint: "/hr/employees", labelKeys: ["employeeNumber", "firstName", "lastName"], descriptionKeys: ["position"] },
   supervisorId: { endpoint: "/hr/employees", labelKeys: ["employeeNumber", "firstName", "lastName"], descriptionKeys: ["position"] },
   hrApproverId: { endpoint: "/hr/employees", labelKeys: ["employeeNumber", "firstName", "lastName"], descriptionKeys: ["position"] },
