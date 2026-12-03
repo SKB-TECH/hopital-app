@@ -1,6 +1,7 @@
 export type OperationKind =
   | "preview-invoice"
   | "generate-invoice"
+  | "close-cash-session"
   | "pay-invoice"
   | "validate-lab"
   | "discharge"

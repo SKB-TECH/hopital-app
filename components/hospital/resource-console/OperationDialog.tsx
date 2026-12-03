@@ -5,7 +5,7 @@ import { Activity, Baby, CalendarRange, CheckCircle2, CreditCard, Loader2, Pill,
 import { hospitalText } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
 import type { OperationState } from "./types";
-import { formatValue, invoiceApiPayload, isTechnicalKey, isUuid, nextStatuses, normalizeRows } from "./utils";
+import { formatValue, invoiceApiPayload, invoiceBalance, isTechnicalKey, isUuid, nextStatuses, normalizeRows } from "./utils";
 import { operationTitle } from "./operation-utils";
 import { ReferenceField, SelectField, TextAreaField, TextField } from "./ResourceFields";
 
@@ -30,10 +30,14 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
         </div>
         <div className="space-y-5 p-4 sm:p-6 lg:p-7">
           {isInvoiceFlow ? <InvoiceWorkflow operationKind={operation.kind} form={form} setForm={setForm} /> : null}
+          {operation.kind === "close-cash-session" ? <>
+            <p className="text-sm text-muted-foreground">Confirmez la fermeture de la caisse de {operation.row?.cashierName} pour le {formatValue(operation.row?.businessDate)}.</p>
+            <TextAreaField label="Note de clôture (facultative)" value={form.closingNote ?? ""} onChange={(value) => setForm({ ...form, closingNote: value })} />
+          </> : null}
           {operation.kind === "pay-invoice" ? <>
             <div className="border border-border bg-slate-950 p-5 text-white">
               <p className="text-xs font-black uppercase tracking-wide text-blue-200">{isPharmacyPayment ? "Vente pharmacie à encaisser" : "Facture à encaisser"}</p>
-              <p className="mt-2 text-2xl font-black">{formatMoney(Number(operation.row?.balanceDue ?? form.amount ?? 0), operation.row?.currency ?? "USD")}</p>
+              <p className="mt-2 text-2xl font-black">{formatMoney(invoiceBalance(operation.row), operation.row?.currency ?? "USD")}</p>
               <p className="mt-1 text-sm font-semibold text-slate-300">{paymentDocumentNumber}</p>
             </div>
             <div className="grid gap-4 md:grid-cols-3">

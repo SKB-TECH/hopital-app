@@ -14,7 +14,7 @@ import { printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
 import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, getUserRoles, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
 import type { OperationAction, OperationKind, OperationState } from "@/components/hospital/resource-console/types";
-import { cleanObject, cleanPayload, defaultForm, defaultOperationForm, formatValue, invoiceApiPayload, isTechnicalKey, isUuid, normalizeRows, readError, relationLabel, validateOperation, nextStatuses } from "@/components/hospital/resource-console/utils";
+import { cleanObject, cleanPayload, defaultForm, defaultOperationForm, formatValue, invoiceApiPayload, isTechnicalKey, isUuid, invoiceBalance, moneyNumber, normalizeRows, readError, relationLabel, validateOperation, nextStatuses } from "@/components/hospital/resource-console/utils";
 import { EmergencyTriagePanel } from "@/components/hospital/resource-console/EmergencyTriagePanel";
 import { EmergencyDispositionPanel } from "@/components/hospital/resource-console/EmergencyDispositionPanel";
 import { EmergencyBillingPanel, emergencyBillingLabel } from "@/components/hospital/resource-console/EmergencyBillingPanel";
@@ -63,6 +63,11 @@ export default function HospitalResourceConsole() {
   const canUpdateSelected = selected?.canUpdate !== false && hasHospitalModulePermission(user, module.key, selected?.key, "UPDATE");
   const canEditSelected = canUpdateSelected && selected?.canEditDetails !== false;
   const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
+
+  const canCloseCashSession = (row: any) =>
+    selected?.endpoint === "/billing/cash-sessions" &&
+    Boolean(row?.id && user?.id && row.cashierId === user.id && row.status === "OPEN") &&
+    hasHospitalModulePermission(user, module.key, selected.key, "UPDATE");
 
   const [rows, setRows] = useState<any[]>([]);
   const [query, setQuery] = useState("");
@@ -154,12 +159,21 @@ export default function HospitalResourceConsole() {
   const filtered = rows;
   const pageCount = Math.max(1, Math.ceil(Math.max(totalRows, filtered.length) / pageSize));
   const statusOptions = useMemo(() => {
+    if (selected?.endpoint === "/billing/invoices") {
+      return [
+        { value: "DRAFT", label: locale === "en" ? "Draft" : "Brouillon" },
+        { value: "ISSUED", label: locale === "en" ? "Issued" : "Émise" },
+        { value: "PARTIALLY_PAID", label: locale === "en" ? "Partially paid" : "Partiellement payée" },
+        { value: "PAID", label: locale === "en" ? "Paid" : "Payée" },
+        { value: "VOID", label: locale === "en" ? "Void" : "Annulée" },
+      ];
+    }
     const statusField = selected?.fields?.find((field: any) => field.name === "status" && Array.isArray(field.options));
     return (statusField?.options ?? []).map((option: any) => ({
       value: String(option?.value ?? option),
       label: String(option?.label ?? option?.value ?? option),
     })).filter((option: any) => option.value);
-  }, [selected?.fields]);
+  }, [selected?.endpoint, selected?.fields, locale]);
 
   useEffect(() => {
     if (statusFilter && !statusOptions.some((option) => option.value === statusFilter)) setStatusFilter("");
@@ -324,7 +338,9 @@ export default function HospitalResourceConsole() {
     }
   };
   const openOperation = (kind: OperationKind, row?: any) => {
-    if (!canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected)) return;
+    if (kind === "close-cash-session"
+      ? !canCloseCashSession(row)
+      : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected)) return;
     setOperation({ kind, row, endpoint: selected.endpoint });
     setOperationForm(defaultOperationForm(kind, row, selected.endpoint));
   };
@@ -335,6 +351,11 @@ export default function HospitalResourceConsole() {
     setError("");
     try {
       validateOperation(operation.kind, operationForm);
+      if (operation.kind === "close-cash-session") {
+        if (!canCloseCashSession(operation.row)) return;
+        await api.patch(`/billing/cash-sessions/${operation.row.id}/close`, cleanObject(operationForm));
+        toast.success("Session de caisse clôturée.");
+      }
       if (operation.kind === "generate-invoice") {
         const { collectNow, paymentMethod, paymentAmount, paymentReference, paymentCurrency } = operationForm;
         const invoiceEndpoint = operation.endpoint === "/billing/invoices/route" ? "/billing/invoices/route" : "/billing/invoices";
@@ -342,7 +363,7 @@ export default function HospitalResourceConsole() {
         const invoice = response.data;
         if (!invoice?.id) throw new Error("L’API n’a pas renvoyé la référence de la facture.");
         let paymentRecorded = false;
-        const balance = Number(invoice.balanceDue ?? invoice.balance_due ?? invoice.total ?? 0);
+        const balance = invoiceBalance(invoice);
         if (collectNow && balance > 0) {
           try {
             if (!paymentAmount && paymentCurrency !== invoice.currency) {
@@ -700,7 +721,7 @@ export default function HospitalResourceConsole() {
                     </thead>
                     <tbody>
                       {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsAccountingEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsAccountingEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex items-center gap-2 border-l border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-accent"><CheckCircle2 className="size-4" />Clôturer</button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
                       <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
@@ -2082,9 +2103,7 @@ function aiActionTitle(endpoint: string, fallback: string) {
 
 function canPayInvoice(row: any) {
   const status = String(row?.status ?? "").toUpperCase();
-  if (["PAID", "VOID", "CANCELLED"].includes(status)) return false;
-  if (payableBalance(row) > 0) return true;
-  return ["ISSUED", "PARTIALLY_PAID", "PARTIAL"].includes(status) && moneyNumber(row?.total ?? row?.patientAmount ?? row?.patient_amount) > 0;
+  return ["ISSUED", "PARTIALLY_PAID", "PARTIAL"].includes(status) && invoiceBalance(row) > 0;
 }
 
 function canBillDispensation(row: any) {
@@ -2097,23 +2116,7 @@ function canBillDispensation(row: any) {
 function canPayPharmacySale(row: any) {
   const status = String(row?.status ?? "").toUpperCase();
   if (["PAID", "VOID", "CANCELLED"].includes(status)) return false;
-  return payableBalance(row) > 0;
-}
-
-function payableBalance(row: any) {
-  const explicit = moneyNumber(row?.balanceDue ?? row?.balance_due ?? row?.remainingAmount ?? row?.remaining_amount);
-  if (explicit > 0) return explicit;
-  const total = moneyNumber(row?.total ?? row?.patientAmount ?? row?.patient_amount ?? row?.amount);
-  const paid = moneyNumber(row?.paidAmount ?? row?.paid_amount ?? row?.paid);
-  return Math.max(total - paid, 0);
-}
-
-function moneyNumber(value: any) {
-  if (value === null || value === undefined || value === "") return 0;
-  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
-  const normalized = String(value).replace(/\s/g, "").replace(",", ".");
-  const numeric = Number(normalized);
-  return Number.isFinite(numeric) ? numeric : 0;
+  return invoiceBalance(row) > 0;
 }
 
 function autoPaymentReference(method: string) {

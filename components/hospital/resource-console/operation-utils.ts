@@ -4,6 +4,7 @@ export function operationTitle(kind: OperationKind) {
   return ({
     "preview-invoice": "Aperçu de facture",
     "generate-invoice": "Générer une facture",
+    "close-cash-session": "Clôturer la session de caisse",
     "pay-invoice": "Encaissement",
     "validate-lab": "Validation laboratoire",
     discharge: "Sortie hospitalisation",

@@ -359,16 +359,16 @@ export function validateOperation(kind: OperationKind, form: Record<string, any>
   if (kind === "change-status" && form.status === "ADMINISTERED" && "administeredAt" in form && !String(form.administeredAt ?? "").trim()) throw new Error("La date d’administration est obligatoire.");
 }
 
-function invoiceBalance(row: any) {
-  const explicit = moneyNumber(row?.balanceDue ?? row?.balance_due ?? row?.remainingAmount ?? row?.remaining_amount);
-  if (explicit > 0) return explicit;
-  const total = moneyNumber(row?.total ?? row?.patientAmount ?? row?.patient_amount ?? row?.amount);
+export function invoiceBalance(row: any) {
+  const explicit = row?.balanceDue ?? row?.balance_due ?? row?.remainingAmount ?? row?.remaining_amount;
+  if (explicit != null && explicit !== "") return Math.max(moneyNumber(explicit), 0);
+  const total = moneyNumber(row?.patientAmount ?? row?.patient_amount ?? row?.total ?? row?.amount);
   const paid = moneyNumber(row?.paidAmount ?? row?.paid_amount ?? row?.paid);
   return Math.max(total - paid, 0);
 }
 
 
-function moneyNumber(value: any) {
+export function moneyNumber(value: any) {
   if (value === null || value === undefined || value === "") return 0;
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   const normalized = String(value).replace(/\s/g, "").replace(",", ".");
