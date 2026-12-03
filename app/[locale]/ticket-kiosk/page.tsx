@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
@@ -173,23 +175,23 @@ export default function TicketKioskPage() {
           <div className="grid gap-4 border border-border bg-card p-5 shadow-sm lg:grid-cols-[1fr_1.2fr_1.2fr]">
             <label className="grid gap-2">
               <span className="text-xs font-black uppercase text-muted-foreground">Site</span>
-              <select value={facilityId} onChange={(event) => setFacilityId(event.target.value)} className="rounded-md h-14 border border-slate-300 bg-card px-4 text-lg font-black outline-none focus:border-ring">
-                <option value="">Site principal</option>
-                {facilities.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-              </select>
+              <Select value={facilityId} onValueChange={(selection) => setFacilityId(selection)} className="rounded-md h-14 border border-slate-300 bg-card px-4 text-lg font-black outline-none focus:border-ring">
+                <SelectOption value="">Site principal</SelectOption>
+                {facilities.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+              </Select>
             </label>
             <label className="grid gap-2">
               <span className="text-xs font-black uppercase text-muted-foreground">Service / motif</span>
-              <select value={service} onChange={(event) => setService(event.target.value)} className="rounded-md h-14 border border-slate-300 bg-card px-4 text-lg font-black outline-none focus:border-ring">
-                {services.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-              </select>
+              <Select value={service} onValueChange={(selection) => setService(selection)} className="rounded-md h-14 border border-slate-300 bg-card px-4 text-lg font-black outline-none focus:border-ring">
+                {services.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+              </Select>
             </label>
             <label className="grid gap-2">
               <span className="text-xs font-black uppercase text-muted-foreground">Médecin précis</span>
-              <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="rounded-md h-14 border border-slate-300 bg-card px-4 text-lg font-black outline-none focus:border-ring">
-                <option value="">Sans médecin précis</option>
-                {practitioners.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-              </select>
+              <Select value={practitionerId} onValueChange={(selection) => setPractitionerId(selection)} className="rounded-md h-14 border border-slate-300 bg-card px-4 text-lg font-black outline-none focus:border-ring">
+                <SelectOption value="">Sans médecin précis</SelectOption>
+                {practitioners.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+              </Select>
             </label>
           </div>
 

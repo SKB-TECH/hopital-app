@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/shared/lib/http/api";
@@ -50,9 +52,14 @@ export function EmergencyTriagePanel({ visit, canTriage, locale, onSave }: {
     if (busy) return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const priority = Number(data.get("priority"));
+    if (!Number.isInteger(priority) || priority < 1 || priority > 5) {
+      setError(english ? "Select a priority." : "Sélectionnez une priorité.");
+      return;
+    }
     const payload: Record<string, string | number> = {
       expectedVersion: visit.version,
-      priority: Number(data.get("priority")),
+      priority,
     };
     for (const [name] of measures) {
       const value = String(data.get(name) ?? "").trim();
@@ -85,9 +92,9 @@ export function EmergencyTriagePanel({ visit, canTriage, locale, onSave }: {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="grid gap-1 text-sm">
               {english ? "Assigned priority" : "Priorité attribuée"}
-              <select name="priority" defaultValue={visit.triageLevel} required className={input}>
-                {[1, 2, 3, 4, 5].map((level) => <option key={level} value={level}>{level}</option>)}
-              </select>
+              <Select key={visit.triageLevel} name="priority" defaultValue={visit.triageLevel ?? ""} required className={input}>
+                {[1, 2, 3, 4, 5].map((level) => <SelectOption key={level} value={level}>{level}</SelectOption>)}
+              </Select>
             </label>
             {measures.map(([key, fr, en, step]) => (
               <label key={key} className="grid gap-1 text-sm">

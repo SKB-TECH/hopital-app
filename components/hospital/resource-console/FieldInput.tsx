@@ -1,4 +1,6 @@
 "use client";
+
+import { Select, SelectOption } from "@/components/ui/select";
 import { AccountingLinesField } from "./AccountingLinesField";
 
 import { useEffect, useRef, useState } from "react";
@@ -40,7 +42,8 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
     return () => { mounted = false; };
   }, [field.reference?.endpoint]);
 
-  const datalistId = `list-${field.name}`;
+  const [customChoice, setCustomChoice] = useState(false);
+  const isCustomValue = customChoice || (Boolean(value) && !(field.options ?? []).some((option) => option.value === value));
   const selectedValues = Array.isArray(value) ? value : typeof value === "string" && value ? [value] : [];
 
   useEffect(() => {
@@ -187,15 +190,24 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
           })}
         </div>
       ) : field.type === "select" && field.allowCustom ? (
-        <>
-          <input list={datalistId} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)} placeholder={locale === "en" ? "Select or create..." : "Sélectionner ou créer..."} className={base} />
-          <datalist id={datalistId}>{(field.options ?? []).map((option) => <option key={option.value} value={option.value} />)}</datalist>
-        </>
+        <div className="space-y-2">
+          <Select aria-label={field.label} value={isCustomValue ? "__custom__" : String(value ?? "")}
+            onValueChange={(selection) => {
+              setCustomChoice(selection === "__custom__");
+              onChange(selection === "__custom__" ? "" : selection);
+            }} className={base}>
+            <SelectOption value="">{locale === "en" ? "Select an option" : "Sélectionner une option"}</SelectOption>
+            {(field.options ?? []).map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}
+            <SelectOption value="__custom__">{locale === "en" ? "Custom entry" : "Saisie libre"}</SelectOption>
+          </Select>
+          {isCustomValue && <input aria-label={field.label} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)}
+            placeholder={locale === "en" ? "Enter a value" : "Saisir une valeur"} className={base} />}
+        </div>
       ) : field.type === "select" ? (
-        <select value={String(value ?? "")} onChange={(event) => onChange(event.target.value)} className={base}>
-          <option value="">-</option>
-          {(field.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+        <Select aria-label={field.label} value={String(value ?? "")} onValueChange={onChange} className={base}>
+          <SelectOption value="" disabled={field.required}>{locale === "en" ? "Select an option" : "Sélectionner une option"}</SelectOption>
+          {(field.options ?? []).map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}
+        </Select>
       ) : field.type === "json" ? (
         <RichTextEditor value={jsonValueToEditor(value)} onChange={onChange} minHeight="min-h-32" />
       ) : field.type === "file" || field.type === "image" ? (
@@ -366,14 +378,14 @@ function DispensationItemsField({ value, onChange, locale }: { value: any; onCha
             const availableBatches = batches.filter((batch) => batch.medicineId === row.medicineId);
             return (
               <div key={index} className="grid grid-cols-[minmax(220px,1.3fr)_minmax(180px,1fr)_110px_44px] gap-2 p-3">
-                <select value={row.medicineId ?? ""} onChange={(event) => updateRow(index, { medicineId: event.target.value, batchId: "" })} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card">
-                  <option value="">{loading ? "Chargement..." : "Choisir le médicament"}</option>
-                  {medicines.map((medicine) => <option key={medicine.id} value={medicine.id}>{medicine.label}</option>)}
-                </select>
-                <select value={row.batchId ?? ""} onChange={(event) => updateRow(index, { batchId: event.target.value })} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card">
-                  <option value="">Choisir le lot</option>
-                  {availableBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.label}</option>)}
-                </select>
+                <Select value={row.medicineId ?? ""} onValueChange={(selection) => updateRow(index, { medicineId: selection, batchId: "" })} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card">
+                  <SelectOption value="">{loading ? "Chargement..." : "Choisir le médicament"}</SelectOption>
+                  {medicines.map((medicine) => <SelectOption key={medicine.id} value={medicine.id}>{medicine.label}</SelectOption>)}
+                </Select>
+                <Select value={row.batchId ?? ""} onValueChange={(selection) => updateRow(index, { batchId: selection })} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card">
+                  <SelectOption value="">Choisir le lot</SelectOption>
+                  {availableBatches.map((batch) => <SelectOption key={batch.id} value={batch.id}>{batch.label}</SelectOption>)}
+                </Select>
                 <input type="number" min="1" step="1" value={row.quantity ?? ""} onChange={(event) => updateRow(index, { quantity: event.target.value })} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
                 <button type="button" onClick={() => removeRow(index)} className="border border-border text-sm font-black text-muted-foreground hover:bg-rose-50 hover:text-rose-700">×</button>
               </div>
@@ -444,17 +456,17 @@ function PharmacySaleItemsField({ value, onChange, locale, currency }: { value: 
             return (
               <div key={index} className="grid grid-cols-[minmax(340px,1.6fr)_140px_180px_170px_56px] gap-3 p-4">
                 <div>
-                  <select
+                  <Select
                     value={row.medicineId ?? ""}
-                    onChange={(event) => {
-                      const medicineItem = selectedMedicine(event.target.value);
-                      updateRow(index, { medicineId: event.target.value, unitPrice: medicineItem?.unitPrice || "" });
+                    onValueChange={(selection) => {
+                      const medicineItem = selectedMedicine(selection);
+                      updateRow(index, { medicineId: selection, unitPrice: medicineItem?.unitPrice || "" });
                     }}
                     className="h-12 w-full border border-border bg-muted/55 px-3 text-sm font-black outline-none focus:border-blue-700 focus:bg-white dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-blue-500"
                   >
-                    <option value="">{loading ? "Chargement..." : "Choisir le médicament vendu"}</option>
-                    {medicines.map((medicineItem) => <option key={medicineItem.id} value={medicineItem.id}>{medicineItem.label}</option>)}
-                  </select>
+                    <SelectOption value="">{loading ? "Chargement..." : "Choisir le médicament vendu"}</SelectOption>
+                    {medicines.map((medicineItem) => <SelectOption key={medicineItem.id} value={medicineItem.id}>{medicineItem.label}</SelectOption>)}
+                  </Select>
                   {medicine ? (
                     <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-black uppercase tracking-wide">
                       {medicine.code ? <span className="bg-slate-950 px-2 py-1 text-white dark:bg-slate-800">{medicine.code}</span> : null}
@@ -651,10 +663,10 @@ function PriceListItemsField({ value, onChange, locale, form }: { value: any; on
             return (
               <div key={index} className="grid grid-cols-[minmax(300px,1.7fr)_160px_170px_44px] gap-3 p-4">
                 <div>
-                  <select value={row.serviceId ?? ""} onChange={(event) => updateRow(index, { serviceId: event.target.value })} className="rounded-md w-full border border-input bg-card px-3 py-3 text-sm font-semibold outline-none focus:border-ring focus:bg-card">
-                    <option value="">{loading ? "Chargement..." : "Choisir la prestation"}</option>
-                    {services.map((item) => <option key={item.id} value={item.id}>{item.label}{item.description ? ` (${item.description})` : ""}</option>)}
-                  </select>
+                  <Select value={row.serviceId ?? ""} onValueChange={(selection) => updateRow(index, { serviceId: selection })} className="rounded-md w-full border border-input bg-card px-3 py-3 text-sm font-semibold outline-none focus:border-ring focus:bg-card">
+                    <SelectOption value="">{loading ? "Chargement..." : "Choisir la prestation"}</SelectOption>
+                    {services.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}{item.description ? ` (${item.description})` : ""}</SelectOption>)}
+                  </Select>
                   {service && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-black uppercase tracking-wide">
                       <span className="bg-slate-950 px-2 py-1 text-white">{service.code}</span>

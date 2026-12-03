@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { useEffect, useState } from "react";
 import { hospitalReferences } from "@/shared/config/hospital-modules";
 import { api } from "@/shared/lib/http/api";
@@ -28,10 +30,10 @@ export function SelectField({ label, value, onChange, options }: { label: string
   return (
     <label className="block">
       <span className="mb-2 block text-sm font-semibold text-foreground">{label}</span>
-      <select value={value ?? ""} onChange={(event) => onChange(event.target.value)} className="rounded-md w-full border border-input bg-card px-3 py-3 text-sm font-semibold text-slate-950 outline-none focus:border-ring focus:bg-card dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400 dark:focus:bg-slate-950">
-        <option value="" disabled>Sélectionner</option>
-        {options.map((option) => <option key={option} value={option}>{option}</option>)}
-      </select>
+      <Select aria-label={label} value={value ?? ""} onValueChange={onChange} className="rounded-md w-full border border-input bg-card px-3 py-3 text-sm font-semibold text-slate-950 outline-none focus:border-ring focus:bg-card dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400 dark:focus:bg-slate-950">
+        <SelectOption value="" disabled>Sélectionner</SelectOption>
+        {options.map((option) => <SelectOption key={option} value={option}>{option}</SelectOption>)}
+      </Select>
     </label>
   );
 }

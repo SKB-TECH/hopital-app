@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -626,15 +628,15 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
           return (
             <div key={index} className="grid gap-3 p-4 lg:grid-cols-[minmax(420px,1fr)_96px_150px_170px_48px] lg:items-start">
               <div className="space-y-2">
-                <select
+                <Select
                   value={isManual ? "__manual__" : row.serviceCode ?? ""}
-                  onChange={(event) => {
-                    if (event.target.value === "__manual__") updateRow(index, { mode: "manual", serviceCode: "", description: row.description ?? "", unitPrice: row.unitPrice ?? 0 });
+                  onValueChange={(selection) => {
+                    if (selection === "__manual__") updateRow(index, { mode: "manual", serviceCode: "", description: row.description ?? "", unitPrice: row.unitPrice ?? 0 });
                     else {
-                      const service = serviceByCode.get(event.target.value);
+                      const service = serviceByCode.get(selection);
                       updateRow(index, {
                         mode: "tariff",
-                        serviceCode: event.target.value,
+                        serviceCode: selection,
                         description: "",
                         unitPrice: service?.unitPrice,
                         currency: service?.currency,
@@ -643,10 +645,10 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
                   }}
                   className="h-11 w-full min-w-0 border border-border bg-white px-3 text-sm font-black text-slate-900 outline-none focus:border-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
                 >
-                  <option value="">{loading ? "Chargement..." : "Choisir une prestation tarifée"}</option>
-                  {services.map((service) => <option key={service.code} value={service.code}>{service.label}</option>)}
-                  <option value="__manual__">Service non configuré / ligne libre</option>
-                </select>
+                  <SelectOption value="">{loading ? "Chargement..." : "Choisir une prestation tarifée"}</SelectOption>
+                  {services.map((service) => <SelectOption key={service.code} value={service.code}>{service.label}</SelectOption>)}
+                  <SelectOption value="__manual__">Service non configuré / ligne libre</SelectOption>
+                </Select>
                 {isManual ? (
                   <input
                     value={row.description ?? ""}

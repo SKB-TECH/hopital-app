@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { useEffect, useMemo, useState } from "react";
 import { Download, Eye, Loader2, Mail, Printer, X } from "lucide-react";
 import { printService, type PrintTemplate } from "@/shared/services/print.service";
@@ -85,9 +87,9 @@ export function PrintDialog({ moduleEndpoint, moduleTitle, locale, row, data, on
           {loading ? <div className="border border-border p-8 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-5 animate-spin text-blue-700" />Chargement des modèles...</div> : <>
             <section className="rounded-lg border border-border bg-muted/55 p-5">
               <p className="text-xs font-black uppercase tracking-wide text-blue-700">Modèle professionnel</p>
-              <select value={selectedTemplate} onChange={(event) => setSelectedTemplate(event.target.value)} className="rounded-md mt-3 w-full border border-slate-300 bg-card px-3 py-3 text-sm font-black text-slate-900 outline-none focus:border-blue-700">
-                {relevantTemplates.map((template) => <option key={template.key} value={template.key}>{template.title} · {template.category}</option>)}
-              </select>
+              <Select value={selectedTemplate} onValueChange={(selection) => setSelectedTemplate(selection)} className="rounded-md mt-3 w-full border border-slate-300 bg-card px-3 py-3 text-sm font-black text-slate-900 outline-none focus:border-blue-700">
+                {relevantTemplates.map((template) => <SelectOption key={template.key} value={template.key}>{template.title}</SelectOption>)}
+              </Select>
               <p className="mt-2 text-xs font-semibold text-muted-foreground">{relevantTemplates.find((template) => template.key === selectedTemplate)?.description}</p>
             </section>
 

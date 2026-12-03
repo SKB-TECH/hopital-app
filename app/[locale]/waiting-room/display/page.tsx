@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -278,14 +280,14 @@ export default function WaitingRoomDisplayPage() {
             </div>
           </div>
           <div className="grid gap-4 border border-white/10 bg-white/5 p-6">
-            <select value={facilityId} onChange={(event) => setFacilityId(event.target.value)} className="h-14 bg-card px-4 text-lg font-bold text-slate-950">
-              <option value="">Choisir un site</option>
-              {facilities.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-            <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="h-14 bg-card px-4 text-lg font-bold text-slate-950">
-              <option value="">Tous les médecins du site</option>
-              {practitioners.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
+            <Select value={facilityId} onValueChange={(selection) => setFacilityId(selection)} className="h-14 bg-card px-4 text-lg font-bold text-slate-950">
+              <SelectOption value="">Choisir un site</SelectOption>
+              {facilities.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+            </Select>
+            <Select value={practitionerId} onValueChange={(selection) => setPractitionerId(selection)} className="h-14 bg-card px-4 text-lg font-bold text-slate-950">
+              <SelectOption value="">Tous les médecins du site</SelectOption>
+              {practitioners.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+            </Select>
             <button onClick={startDisplay} className="flex h-14 items-center justify-center gap-3 bg-blue-600 px-5 text-lg font-black">
               <Maximize2 className="h-5 w-5" />
               Lancer en plein écran

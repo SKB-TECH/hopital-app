@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useState } from "react";
@@ -143,14 +145,14 @@ export default function DoctorWaitingRoomPage() {
             <label className="grid gap-2">
               <span className="text-xs font-black uppercase text-muted-foreground">{queueMode === "service" ? "Service à appeler" : "Médecin à appeler"}</span>
               {queueMode === "service" ? (
-                <select value={service} onChange={(event) => setService(event.target.value)} className="rounded-md h-12 border border-slate-300 bg-card px-4 font-bold outline-none focus:border-blue-700">
-                  {services.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </select>
+                <Select value={service} onValueChange={(selection) => setService(selection)} className="rounded-md h-12 border border-slate-300 bg-card px-4 font-bold outline-none focus:border-blue-700">
+                  {services.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+                </Select>
               ) : (
-                <select value={practitionerId} onChange={(event) => setPractitionerId(event.target.value)} className="rounded-md h-12 border border-slate-300 bg-card px-4 font-bold outline-none focus:border-blue-700">
-                  <option value="">Mon compte</option>
-                  {practitioners.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </select>
+                <Select value={practitionerId} onValueChange={(selection) => setPractitionerId(selection)} className="rounded-md h-12 border border-slate-300 bg-card px-4 font-bold outline-none focus:border-blue-700">
+                  <SelectOption value="">Mon compte</SelectOption>
+                  {practitioners.map((item) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
+                </Select>
               )}
             </label>
             <button onClick={callNext} disabled={loading || (queueMode === "service" && !service)} className="mt-5 flex h-14 w-full items-center justify-center gap-3 bg-blue-700 text-lg font-black text-white disabled:opacity-60">

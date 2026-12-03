@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/HospitalPrintIdentity";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -738,10 +740,10 @@ export default function HospitalResourceConsole() {
                     {statusOptions.length ? (
                       <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
                         <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Statut</span>
-                        <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none">
-                          <option value="">Tous</option>
-                          {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                        </select>
+                        <Select value={statusFilter} onValueChange={(selection) => setStatusFilter(selection)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none">
+                          <SelectOption value="">Tous</SelectOption>
+                          {statusOptions.map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}
+                        </Select>
                       </label>
                     ) : null}
                     <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50">Effacer</button>
@@ -765,9 +767,9 @@ export default function HospitalResourceConsole() {
                       {totalRows ? `${((page - 1) * pageSize) + 1}-${Math.min(page * pageSize, totalRows)} sur ${totalRows}` : `${filtered.length} ligne${filtered.length > 1 ? "s" : ""}`}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="rounded-md h-10 border border-slate-300 bg-card px-3 text-sm font-black text-slate-700 outline-none focus:border-blue-700">
-                        {[25, 50, 100].map((size) => <option key={size} value={size}>{size} / page</option>)}
-                      </select>
+                      <Select value={pageSize} onValueChange={(selection) => setPageSize(Number(selection))} className="rounded-md h-10 border border-slate-300 bg-card px-3 text-sm font-black text-slate-700 outline-none focus:border-blue-700">
+                        {[25, 50, 100].map((size) => <SelectOption key={size} value={size}>{size} / page</SelectOption>)}
+                      </Select>
                       <button disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))} className="h-10 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Précédent</button>
                       <span className="h-10 border border-border bg-muted/55 px-4 py-2 text-sm font-black text-slate-700">Page {page} / {pageCount}</span>
                       <button disabled={page >= pageCount || loading || !filtered.length} onClick={() => setPage((current) => current + 1)} className="h-10 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Suivant</button>
@@ -1418,10 +1420,10 @@ function MissingPricingDialog({ state, posting, locale, onChange, onClose, onSub
             </label>
             <label className="block">
               <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Devise</span>
-              <select value={state.currency} onChange={(event) => onChange({ ...state, currency: event.target.value })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700">
-                <option value="" disabled>Sélectionner</option>
-                {["CDF", "USD", "EUR"].map((currency) => <option key={currency} value={currency}>{currency}</option>)}
-              </select>
+              <Select value={state.currency} onValueChange={(selection) => onChange({ ...state, currency: selection })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700">
+                <SelectOption value="" disabled>Sélectionner</SelectOption>
+                {["CDF", "USD", "EUR"].map((currency) => <SelectOption key={currency} value={currency}>{currency}</SelectOption>)}
+              </Select>
             </label>
             <label className="block">
               <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Valable à partir du</span>

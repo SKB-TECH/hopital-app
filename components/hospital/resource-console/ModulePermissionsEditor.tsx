@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -86,29 +88,29 @@ export function ModulePermissionsEditor({ value, roles, organizationId, onChange
   };
 
   const siteSelector = (assignment: ModulePermissionAssignment, resourceKey: string | null, label: string) => (
-    <select
+    <Select
       aria-label={`Site pour ${label}`}
       value={assignment.facilityId ?? ""}
       disabled={sites.isLoading || !targetOrganization}
-      onChange={(event) => setAssignment({ ...assignment, resourceKey, facilityId: event.target.value || null })}
+      onValueChange={(selection) => setAssignment({ ...assignment, resourceKey, facilityId: selection || null })}
       className="min-w-40 rounded-md h-9 border border-border bg-card px-2 text-xs text-foreground"
     >
-      <option value="">{sites.isLoading ? "Chargement…" : sites.isError ? "Sites indisponibles" : "Choisir un site"}</option>
-      {(sites.data ?? []).map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
-    </select>
+      <SelectOption value="">{sites.isLoading ? "Chargement…" : sites.isError ? "Sites indisponibles" : "Choisir un site"}</SelectOption>
+      {(sites.data ?? []).map((site) => <SelectOption key={site.id} value={site.id}>{site.name}</SelectOption>)}
+    </Select>
   );
 
   const departmentSelector = (assignment: ModulePermissionAssignment, label: string) => (
-    <select
+    <Select
       aria-label={`Département pour ${label}`}
       value={assignment.departmentId ?? ""}
       disabled={departments.isLoading || !targetOrganization}
-      onChange={(event) => setAssignment({ ...assignment, departmentId: event.target.value || null })}
+      onValueChange={(selection) => setAssignment({ ...assignment, departmentId: selection || null })}
       className="w-full min-w-40 rounded-md h-9 border border-border bg-card px-2 text-xs text-foreground"
     >
-      <option value="">{departments.isLoading ? "Chargement…" : departments.isError ? "Départements indisponibles" : "Choisir un département"}</option>
-      {(departments.data ?? []).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-    </select>
+      <SelectOption value="">{departments.isLoading ? "Chargement…" : departments.isError ? "Départements indisponibles" : "Choisir un département"}</SelectOption>
+      {(departments.data ?? []).map(({ id, name }) => <SelectOption key={id} value={id}>{name}</SelectOption>)}
+    </Select>
   );
 
   const toggleAllForResource = (moduleKey: string, resourceKey: string | null) => {
@@ -151,11 +153,11 @@ export function ModulePermissionsEditor({ value, roles, organizationId, onChange
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {moduleAssignment && (
-                              <select aria-label={`Portée pour ${module.title}`} value={moduleAssignment.scope}
-                                onChange={(event) => setScope(module.key, null, event.target.value as ModulePermissionScope)}
+                              <Select aria-label={`Portée pour ${module.title}`} value={moduleAssignment.scope}
+                                onValueChange={(selection) => setScope(module.key, null, selection as ModulePermissionScope)}
                                 className="h-9 rounded-md border border-border bg-card px-2 text-xs font-semibold text-foreground">
-                                {SCOPES.map((scope) => <option key={scope} value={scope} disabled={["FACILITY", "TEAM", "DEPARTMENT"].includes(scope)}>{SCOPE_LABELS[scope]}</option>)}
-                              </select>
+                                {SCOPES.map((scope) => <SelectOption key={scope} value={scope} disabled={["FACILITY", "TEAM", "DEPARTMENT"].includes(scope)}>{SCOPE_LABELS[scope]}</SelectOption>)}
+                              </Select>
                             )}
                             {moduleAssignment?.scope === "FACILITY" && siteSelector(moduleAssignment, null, module.title)}
                             <button type="button" aria-pressed={Boolean(moduleAssignment)}
@@ -200,9 +202,9 @@ export function ModulePermissionsEditor({ value, roles, organizationId, onChange
                                   </div>
                                   <div className="space-y-1">
                                     <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-400">Portée</span>
-                                    <select aria-label={`Portée pour ${resource.title}`} value={assignment?.scope ?? "OWN"} onChange={(event) => setScope(module.key, resource.key, event.target.value as ModulePermissionScope)} className="rounded-md h-10 w-full border border-border bg-card px-2 text-xs font-black text-slate-700 outline-none focus:border-blue-700">
-                                      {SCOPES.map((scope) => <option key={scope} value={scope} disabled={!supportsResourceScope(scope, module.key, resource.key)}>{SCOPE_LABELS[scope]}</option>)}
-                                    </select>
+                                    <Select aria-label={`Portée pour ${resource.title}`} value={assignment?.scope ?? "OWN"} onValueChange={(selection) => setScope(module.key, resource.key, selection as ModulePermissionScope)} className="rounded-md h-10 w-full border border-border bg-card px-2 text-xs font-black text-slate-700 outline-none focus:border-blue-700">
+                                      {SCOPES.map((scope) => <SelectOption key={scope} value={scope} disabled={!supportsResourceScope(scope, module.key, resource.key)}>{SCOPE_LABELS[scope]}</SelectOption>)}
+                                    </Select>
                                     {override?.scope === "FACILITY" && siteSelector(override, resource.key, resource.title)}
                                     {override?.scope === "DEPARTMENT" && departmentSelector(override, resource.title)}
                                     {(override?.scope === "TEAM" || override?.scope === "DEPARTMENT") &&

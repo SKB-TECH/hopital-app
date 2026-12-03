@@ -1,5 +1,7 @@
 "use client";
 
+import { Select, SelectOption } from "@/components/ui/select";
+
 import { useState, type FormEvent } from "react";
 import { api } from "@/shared/lib/http/api";
 import { readError } from "./utils";
@@ -59,9 +61,9 @@ export function EmergencyDispositionPanel({ visit, locale, onSave }: {
       {expanded && (
         <form onSubmit={save} className="grid gap-3">
           <label className="grid gap-1 text-sm">{english ? "Outcome" : "Issue du passage"}
-            <select value={outcome} onChange={(event) => setOutcome(event.target.value as Outcome)} className={field}>
-              {outcomes.map(([value, fr, en]) => <option key={value} value={value}>{english ? en : fr}</option>)}
-            </select>
+            <Select value={outcome} onValueChange={(selection) => setOutcome(selection as Outcome)} className={field}>
+              {outcomes.map(([value, fr, en]) => <SelectOption key={value} value={value}>{english ? en : fr}</SelectOption>)}
+            </Select>
           </label>
           {outcome === "ADMITTED" && <label className="grid gap-1 text-sm">{english ? "Existing active admission ID" : "Identifiant du séjour hospitalier actif"}<input required name="admissionId" className={field} /></label>}
           {outcome === "TRANSFERRED" && <label className="grid gap-1 text-sm">{english ? "Receiving facility" : "Établissement de destination"}<input required maxLength={200} name="destination" className={field} /></label>}
