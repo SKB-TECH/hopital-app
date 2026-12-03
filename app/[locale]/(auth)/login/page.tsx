@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { FormEvent, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -41,8 +43,8 @@ export default function LoginPage() {
           router.replace(overviewPath);
         },
         onError: (error: any) => {
-          const message = error?.response?.data?.message || error?.response?.data?.error || error?.message || "Une erreur est survenue. Veuillez réessayer.";
-          toast.error("Connexion échouée", { description: Array.isArray(message) ? message.join(", ") : message });
+          const message = userErrorMessage(error, { login: true });
+          toast.error("Connexion échouée", { description: message });
         },
       },
     );

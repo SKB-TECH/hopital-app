@@ -127,7 +127,6 @@ export default function HospitalResourceConsole() {
       setTotalRows(0);
       setReferenceLabels({});
       setError(message);
-      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -256,11 +255,17 @@ export default function HospitalResourceConsole() {
     setPosting(true);
     setError("");
     try {
-      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf));
+      const effectiveFields = editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN"));
       if (selected.endpoint === "/emergencies" && !editingRow?.id && form.unidentifiedPatient !== true && !form.patientId) {
         throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
       }
       const payload = cleanPayload(form, effectiveFields);
+      if (selected.endpoint === "/pharmacy/sales" && !editingRow?.id && payload.paymentMethod) {
+        if (!payload.paymentCurrency) throw new Error("Sélectionnez la devise reçue pour enregistrer cet encaissement.");
+        if (payload.paymentCurrency !== payload.currency && Number(payload.paidAmount ?? 0) <= 0) {
+          throw new Error("Renseignez le montant remis si la devise reçue diffère de celle de la vente.");
+        }
+      }
       if (editingRow?.id && selected.endpoint.startsWith("/accounting/pilotage/")) {
         payload.expectedVersion = editingRow.version;
       }
@@ -279,7 +284,11 @@ export default function HospitalResourceConsole() {
       setForm(defaultForm(selected.fields));
       setFormOpen(false);
       setEditingRow(null);
-      toast.success(editingRow?.id ? "Enregistrement modifié avec succès." : "Enregistrement créé avec succès.");
+      if (selected.endpoint === "/users" && !editingRow?.id && savedRow?.invitationEmailStatus !== "SENT") {
+        toast.warning("Compte créé. L’invitation n’a pas été envoyée.");
+      } else {
+        toast.success(editingRow?.id ? "Enregistrement modifié avec succès." : "Enregistrement créé avec succès.");
+      }
       if (selected.endpoint === "/emergencies" && savedRow?.billingPending) {
         toast.warning(locale === "en" ? "Visit saved. Billing must be regularized separately." : "Passage enregistré. La facturation doit être régularisée séparément.");
       }
@@ -361,7 +370,7 @@ export default function HospitalResourceConsole() {
         const invoiceEndpoint = operation.endpoint === "/billing/invoices/route" ? "/billing/invoices/route" : "/billing/invoices";
         const response = await api.post(invoiceEndpoint, invoiceApiPayload(operationForm));
         const invoice = response.data;
-        if (!invoice?.id) throw new Error("L’API n’a pas renvoyé la référence de la facture.");
+        if (!invoice?.id) throw new Error("Impossible de confirmer la création. Vérifiez la liste des factures avant de réessayer.");
         let paymentRecorded = false;
         const balance = invoiceBalance(invoice);
         if (collectNow && balance > 0) {
@@ -405,6 +414,19 @@ export default function HospitalResourceConsole() {
         await api.post(paymentEndpoint, cleanObject(operationForm));
         toast.success("Paiement enregistré avec succès.");
       }
+      if (operation.kind === "recycle-claim" || operation.kind === "transfer-claim-to-patient") {
+        const action = operation.kind === "recycle-claim" ? "recycle" : "transfer-to-patient";
+        await api.patch(`/insurance/claims/${operation.row.id}/${action}`);
+        toast.success(operation.kind === "recycle-claim" ? "Dossier prêt pour une nouvelle télétransmission." : "Part assurance transférée au reste à charge du patient.");
+      }
+      if (operation.kind === "ack-diagnostic-alert" && operation.row?.id) {
+        await api.patch(`/diagnostics/critical-alerts/${operation.row.id}/acknowledge`);
+        toast.success("Alerte critique acquittée.");
+      }
+      if (operation.kind === "sign-imaging-study" && operation.row?.id) {
+        await api.patch(`/diagnostics/imaging-studies/${operation.row.id}/sign`, { finalReport: operationForm.finalReport.trim() });
+        toast.success("Compte rendu d’imagerie signé.");
+      }
       if (operation.kind === "validate-lab" && operation.row?.id) {
         await api.patch(`/laboratory/results/${operation.row.id}/validate`, {});
         toast.success("Résultat laboratoire validé.");
@@ -436,10 +458,14 @@ export default function HospitalResourceConsole() {
         });
         const response = await api.post("/maternity/births/confirm", payload);
         const documentId = normalizeRows(response.data?.documents)[0]?.id;
-        if (documentId) {
-          await printService.print({ template: "birth-statement", module: "maternity/birth-documents", recordId: documentId, locale: printLocale, includeQr: true, includeBarcode: true });
-        }
         toast.success("Naissance confirmée, dossier nouveau-né créé et constat généré.");
+        if (documentId) {
+          try {
+            await printService.print({ template: "birth-statement", module: "maternity/birth-documents", recordId: documentId, locale: printLocale, includeQr: true, includeBarcode: true });
+          } catch {
+            toast.warning("Relancez l’impression depuis les constats de naissance.");
+          }
+        }
       }
       if (operation.kind === "send-to-surgery" && operation.row?.id) {
         await api.post(`/maternity/pregnancy-records/${operation.row.id}/send-to-surgery`, cleanObject(operationForm));
@@ -472,7 +498,8 @@ export default function HospitalResourceConsole() {
       if (operation.kind === "resend-user-invitation" && operation.row?.id) {
         const response = await api.post(`/users/${operation.row.id}/resend-invitation`, {});
         const status = response.data?.invitationEmailStatus;
-        toast.success(status === "SENT" ? "Invitation envoyée par email." : `Invitation traitée: ${status ?? "statut inconnu"}.`);
+        if (status === "SENT") toast.success("Invitation envoyée par email.");
+        else toast.warning("L’invitation n’a pas été envoyée.");
       }
       if (operation.kind === "change-status" && operation.row?.id && operation.endpoint) {
         const payload: Record<string, any> = { status: operationForm.status };
@@ -877,7 +904,7 @@ export default function HospitalResourceConsole() {
                   <button onClick={() => setFormOpen(false)} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
-                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf)).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
+                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-md border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
@@ -920,13 +947,17 @@ function allowsAccountingEdit(endpoint: string, status: unknown) {
   return true;
 }
 
-function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false) {
+function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
+  if (endpoint === "/organizations") return fields.filter((field) => editing ? ["name", "active"].includes(field.name) : field.name !== "active");
+  if (endpoint === "/care-team" && editing) return fields.filter((field) => field.name === "responsibility");
   if (endpoint === "/emergencies") {
     const hidden = editing ? ["triageLevel", "patientId", "unidentifiedPatient"] : ["status", ...(unidentified ? ["patientId"] : [])];
     return fields.filter((field) => !hidden.includes(field.name));
   }
   if (endpoint === "/accounting/entries" && reversal) return fields.filter((field) => !["lines", "currency"].includes(field.name));
-  if (endpoint === "/users" && editing) return fields.filter((field) => !["email", "password"].includes(field.name));
+  if (endpoint === "/users") return fields.filter((field) =>
+    (platformAdmin || field.name !== "organizationId") && (!editing || !["email", "password"].includes(field.name)),
+  );
   return fields;
 }
 
@@ -1714,6 +1745,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   if (key === "status" && row?.chargeCount !== undefined) return billingQueueStatusLabel(row?.status);
   if (key === "status" && row?.invoiceNumber) return invoiceStatusLabel(row?.status);
   if (key === "billingState") return emergencyBillingLabel(row?.billingState);
+  if (key === "alertStatus" && row?.alertStatus === "NON_INTERPRETE") return "Sans plage de référence applicable";
   if (key === "services") return cleanServicesText(String(row?.services ?? ""));
   if (key === "patientId" && row?.patientName) return [row.patientName, row.medicalRecordNumber].filter(Boolean).join(" · ");
   if (key === "practitionerId" && row?.practitionerName) return row.practitionerName;
@@ -2064,21 +2096,33 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/backups" && String(row?.status ?? "").toUpperCase() === "COMPLETED") actions.push({ kind: "download-backup", label: "Télécharger", icon: Download });
   if (row?.patientId && endpoint !== "/patients") actions.push({ kind: "patient-record", label: "Dossier patient", icon: UserRound });
   if (endpoint === "/pharmacy/dispensations" && row?.patientId && canBillDispensation(row)) actions.push({ kind: "generate-invoice", label: "Facturer / encaisser", icon: Receipt });
+  if (endpoint === "/insurance/rejections" && ["REJECTED", "REJETEE"].includes(row?.status)) {
+    actions.push(
+      { kind: "recycle-claim", label: "Préparer une nouvelle télétransmission", icon: RefreshCcw },
+      { kind: "transfer-claim-to-patient", label: "Transférer la part au patient", icon: Receipt },
+    );
+  }
+  if (endpoint === "/diagnostics/critical-alerts" && !row?.acknowledgedAt) {
+    actions.push({ kind: "ack-diagnostic-alert", label: "Acquitter l’alerte", icon: CheckCircle2 });
+  }
+  if (endpoint === "/diagnostics/imaging-studies" && ["DRAFT", "PRELIMINARY"].includes(row?.signatureStatus)) {
+    actions.push({ kind: "sign-imaging-study", label: "Signer le compte rendu", icon: CheckCircle2 });
+  }
   if (endpoint === "/laboratory/results" && !row?.validatedAt) actions.push({ kind: "validate-lab", label: "Valider résultat", icon: CheckCircle2 });
   if (["/patients", "/prescriptions", "/pharmacy/sales", "/billing/invoices", "/pediatrics/growth", "/logistics/items", "/logistics/inventories", "/logistics/requests", "/logistics/lines", "/logistics/movements"].includes(endpoint)) actions.push({ kind: "resource-ai", label: aiActionTitle(endpoint, ""), icon: BrainCircuit });
   if (endpoint === "/consultations") actions.push({ kind: "consultation-ai", label: "Assistant IA", icon: BrainCircuit });
-  if (endpoint === "/consultations" && row?.status !== "COMPLETED") actions.push({ kind: "complete-consultation", label: "Terminer consultation", icon: CheckCircle2 });
+  if (endpoint === "/consultations" && row?.status === "OPEN") actions.push({ kind: "complete-consultation", label: "Terminer consultation", icon: CheckCircle2 });
   if (endpoint === "/maternity/pregnancy-records" && String(row?.status ?? "").toUpperCase() === "ACTIVE") {
     if (!row?.surgerySlotId && !row?.surgery_slot_id) actions.push({ kind: "send-to-surgery", label: "Envoyer au bloc", icon: Activity });
     actions.push({ kind: "confirm-birth", label: "Confirmer naissance", icon: Baby });
   }
   if (endpoint === "/surgery/slots" && !["COMPLETED", "CANCELLED"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "surgery-status", label: "Statut salle", icon: Activity });
-  if (endpoint === "/surgery/slots") actions.push({ kind: "validate-material-count", label: "Valider comptage", icon: CheckCircle2 });
+  if (endpoint === "/surgery/slots" && !["COMPLETED", "CANCELLED"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "validate-material-count", label: "Valider comptage", icon: CheckCircle2 });
   if (endpoint === "/surgery/checklists") actions.push({ kind: "validate-oms-step", label: "Valider OMS", icon: CheckCircle2 });
-  if (endpoint === "/nursing/medications" && !["ADMINISTERED", "REFUSED", "PATIENT_ABSENT", "CANCELLED"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "administer-medication", label: "Administrer", icon: Smartphone });
-  if (endpoint === "/nursing/tasks" && !["DONE", "FAIT", "CANCELLED", "ANNULE"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "complete-nursing-task", label: "Clôturer soin", icon: CheckCircle2 });
-  if (endpoint === "/users" && row?.email) actions.push({ kind: "resend-user-invitation", label: "Renvoyer invitation", icon: Send });
-  if (endpoint === "/admissions" && row?.status !== "DISCHARGED") actions.push({ kind: "discharge", label: "Sortie patient", icon: FileText });
+  if (endpoint === "/nursing/medications" && String(row?.status ?? "").toUpperCase() === "SCHEDULED") actions.push({ kind: "administer-medication", label: "Administrer", icon: Smartphone });
+  if (endpoint === "/nursing/tasks" && !["DONE", "FAIT", "MISSED", "CANCELLED", "ANNULE"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "complete-nursing-task", label: "Clôturer soin", icon: CheckCircle2 });
+  if (endpoint === "/users" && row?.email && row.active && row.mustChangePassword && row.organizationId) actions.push({ kind: "resend-user-invitation", label: "Renvoyer invitation", icon: Send });
+  if (endpoint === "/admissions" && row?.status === "ADMITTED") actions.push({ kind: "discharge", label: "Sortie patient", icon: FileText });
   if ((endpoint === "/reception/check-in" || endpoint === "/reception/walk-in-ticket") && String(row?.status ?? "").toUpperCase() === "IN_PROGRESS") actions.push({ kind: "close-queue", label: "Clôturer le passage", icon: CheckCircle2 });
   if (row?.status && !["/nursing/medications", "/nursing/tasks"].includes(endpoint) && nextStatuses(endpoint, row.status).length) actions.push({ kind: "change-status", label: "Changer statut", icon: CheckCircle2 });
   return actions;
@@ -2224,29 +2268,14 @@ async function waitForBackupCompletion(id: string) {
     const rows = Array.isArray(response.data?.data) ? response.data.data : [];
     const row = rows.find((item: any) => item.id === id);
     if (row?.status === "COMPLETED") return row;
-    if (row?.status === "FAILED") throw new Error(row.errorMessage || "La sauvegarde a échoué.");
+    if (row?.status === "FAILED") throw new Error("La sauvegarde a échoué. Veuillez réessayer.");
   }
   throw new Error("La sauvegarde prend trop de temps. Réessayez dans quelques secondes.");
 }
 
-async function readDownloadError(err: any) {
-  const data = err?.response?.data;
-  if (data instanceof Blob) {
-    const text = await data.text().catch(() => "");
-    if (text) {
-      try {
-        const parsed = JSON.parse(text);
-        const msg = parsed?.message ?? parsed?.detail ?? text;
-        const message = Array.isArray(msg) ? msg.join(", ") : String(msg);
-        const status = err?.response?.status;
-        const method = err?.config?.method ? String(err.config.method).toUpperCase() : "";
-        const url = err?.config?.url ? String(err.config.url) : "";
-        const context = [status ? `HTTP ${status}` : "", method, url].filter(Boolean).join(" · ");
-        return context ? `${context} — ${message}` : message;
-      } catch {
-        return text;
-      }
-    }
-  }
-  return readError(err);
+async function readDownloadError(error: any) {
+  const response = error?.response;
+  if (!(response?.data instanceof Blob)) return readError(error);
+  const data: unknown = await response.data.text().then(JSON.parse).catch(() => undefined);
+  return readError({ response: { status: response.status, data } });
 }

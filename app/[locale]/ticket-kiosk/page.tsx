@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { BellRing, CalendarCheck, CreditCard, Printer, Search, TicketCheck, UserPlus } from "lucide-react";
 import { api } from "@/shared/lib/http/api";
@@ -134,7 +136,7 @@ export default function TicketKioskPage() {
       printTicket(payload);
       await loadRecent();
     } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || "Impossible de générer le ticket.");
+      setError(userErrorMessage(err, { fallback: "Impossible de générer le ticket." }));
     } finally {
       setLoading(false);
     }

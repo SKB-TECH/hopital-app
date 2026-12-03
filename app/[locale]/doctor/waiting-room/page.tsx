@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { useEffect, useState } from "react";
 import { ArrowRight, BellRing, CheckCircle2, RefreshCw, Stethoscope } from "lucide-react";
 import { toast } from "sonner";
@@ -44,7 +46,7 @@ export default function DoctorWaitingRoomPage() {
       setRows(response.data?.data || []);
       setError("");
     } catch (err: any) {
-      setError(err?.response?.data?.message || "Salle d’attente indisponible");
+      setError(userErrorMessage(err, { fallback: "La salle d’attente est indisponible." }));
     } finally {
       setLoading(false);
     }
@@ -87,7 +89,7 @@ export default function DoctorWaitingRoomPage() {
       }
       await load();
     } catch (err: any) {
-      setError(err?.response?.data?.message || "Aucun patient à appeler");
+      setError(userErrorMessage(err, { fallback: "Impossible d’appeler le prochain patient." }));
     } finally {
       setLoading(false);
     }

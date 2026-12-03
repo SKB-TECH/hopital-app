@@ -1,3 +1,4 @@
+import { userErrorMessage } from "@/shared/lib/http/user-error";
 import type { HospitalField } from "@/shared/types/hospital.types";
 import type { OperationKind } from "./types";
 
@@ -232,14 +233,8 @@ function formatDateTime(date: Date) {
   return new Intl.DateTimeFormat("fr-FR", hasTime ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "medium" }).format(date);
 }
 
-export function readError(err: any) {
-  const msg = err?.response?.data?.message ?? err?.response?.data?.detail ?? err?.message;
-  const message = Array.isArray(msg) ? msg.join(", ") : String(msg || "Erreur inconnue");
-  const status = err?.response?.status;
-  const method = err?.config?.method ? String(err.config.method).toUpperCase() : "";
-  const url = err?.config?.url ? String(err.config.url) : "";
-  const context = [status ? `HTTP ${status}` : "", method, url].filter(Boolean).join(" · ");
-  return context ? `${context} — ${message}` : message;
+export function readError(error: unknown) {
+  return userErrorMessage(error);
 }
 
 export function relationLabel(row: Record<string, any>, keys: string[]) {
@@ -267,6 +262,7 @@ function isReadableReferencePart(value: any) {
 }
 
 export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = "") {
+  if (kind === "sign-imaging-study") return { finalReport: row?.finalReport ?? "" };
   if (kind === "preview-invoice" || kind === "generate-invoice") {
     const isPharmacyDispensation = endpoint === "/pharmacy/dispensations";
     const isBillingQueue = endpoint === "/billing/invoices/route";
@@ -333,6 +329,7 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
 }
 
 export function validateOperation(kind: OperationKind, form: Record<string, any>) {
+  if (kind === "sign-imaging-study" && !String(form.finalReport ?? "").trim()) throw new Error("Saisissez le compte rendu avant de le signer.");
   if ((kind === "preview-invoice" || kind === "generate-invoice") && !form.patientId) throw new Error("Sélectionnez le patient pour calculer la facture.");
   if ((kind === "preview-invoice" || kind === "generate-invoice") && form.from && form.to && new Date(form.to).getTime() < new Date(form.from).getTime()) throw new Error("La date de fin de facture doit être après la date de début.");
   if (kind === "generate-invoice" && form.collectNow && form.paymentAmount && (!Number.isFinite(Number(form.paymentAmount)) || Number(form.paymentAmount) <= 0)) throw new Error("Le montant encaissé doit être supérieur à 0.");
@@ -376,7 +373,7 @@ export function moneyNumber(value: any) {
   return Number.isFinite(numeric) ? numeric : 0;
 }
 
-function nextSurgeryStatuses(current?: string) {
+export function nextSurgeryStatuses(current?: string) {
   const transitions: Record<string, string[]> = {
     SCHEDULED: ["INDUCTION", "CANCELLED"],
     INDUCTION: ["INCISION", "CANCELLED"],
@@ -385,7 +382,7 @@ function nextSurgeryStatuses(current?: string) {
     RECOVERY_ROOM: ["CLEANING", "COMPLETED"],
     CLEANING: ["COMPLETED"],
   };
-  return transitions[String(current ?? "SCHEDULED").toUpperCase()] ?? ["INDUCTION", "INCISION", "SUTURE", "RECOVERY_ROOM", "CLEANING", "COMPLETED"];
+  return transitions[String(current ?? "SCHEDULED").toUpperCase()] ?? [];
 }
 
 export function nextStatuses(endpoint: string, current?: string) {

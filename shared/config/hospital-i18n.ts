@@ -443,8 +443,6 @@ export function hospitalUi(locale: HospitalLocale, key: string) {
     save: { fr: "Enregistrer", en: "Save" },
     view: { fr: "Voir", en: "View" },
     serverUnavailable: { fr: "Connexion au serveur indisponible", en: "Server connection unavailable" },
-    railwayBadUrl: { fr: "L’adresse du backend configurée dans le front ne correspond pas à une application Railway active.", en: "The backend URL configured in the frontend does not match an active Railway app." },
-    fixApiUrl: { fr: "Corriger NEXT_PUBLIC_API_BASE_URL / HOSPITAL_API_URL avec l’URL réelle du service API.", en: "Fix NEXT_PUBLIC_API_BASE_URL / HOSPITAL_API_URL with the real API service URL." },
   };
   return values[key]?.[locale === "en" ? "en" : "fr"] ?? key;
 }

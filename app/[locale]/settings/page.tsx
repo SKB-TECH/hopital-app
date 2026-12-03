@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { BadgeCheck, Building2, Loader2, LockKeyhole, Mail, Phone, Save, type LucideIcon, UserRound } from "lucide-react";
@@ -39,7 +41,7 @@ export default function SettingsPage() {
       await refetch();
       toast.success("Profil mis à jour.");
     } catch (error: any) {
-      toast.error(error?.response?.data?.message ?? "Impossible de modifier le profil.");
+      toast.error(userErrorMessage(error, { fallback: "Impossible de modifier le profil." }));
     } finally {
       setSaving("");
     }
@@ -54,7 +56,7 @@ export default function SettingsPage() {
       toast.success("Mot de passe modifié. Reconnectez-vous.");
       router.replace(`/${locale}`);
     } catch (error: any) {
-      toast.error(error?.response?.data?.message ?? "Impossible de modifier le mot de passe.");
+      toast.error(userErrorMessage(error, { fallback: "Impossible de modifier le mot de passe." }));
     } finally {
       setSaving("");
     }

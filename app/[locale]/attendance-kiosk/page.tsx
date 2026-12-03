@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -84,7 +86,7 @@ export default function AttendanceKioskPage() {
       setEmployees(normalizeRows(response.data));
     } catch (error: any) {
       setEmployees([]);
-      toast.error(error?.response?.data?.message || "Recherche employé indisponible.");
+      toast.error(userErrorMessage(error, { fallback: "La recherche d’employés est indisponible." }));
     } finally {
       setLoadingEmployees(false);
     }
@@ -125,7 +127,7 @@ export default function AttendanceKioskPage() {
       setSelectedEmployee(null);
       setBadgeUid("");
     } catch (error: any) {
-      toast.error(error?.response?.data?.message || "Impossible d'enregistrer le pointage.");
+      toast.error(userErrorMessage(error, { fallback: "Impossible d’enregistrer le pointage." }));
     } finally {
       setPosting(false);
     }

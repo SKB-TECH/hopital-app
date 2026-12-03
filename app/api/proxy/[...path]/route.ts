@@ -27,6 +27,10 @@ function buildHeaders(req: NextRequest) {
 type ProxyCtx = { params: { path: string[] } } | { params: Promise<{ path: string[] }> };
 const privateHeaders = { "cache-control": "private, no-store" };
 
+function serviceUnavailable(status: number) {
+  return NextResponse.json({ message: "Le service est momentanément indisponible." }, { status, headers: privateHeaders });
+}
+
 function cookieOptions(req: NextRequest, httpOnly: boolean) {
   return { path: "/", sameSite: "lax" as const, secure: process.env.NODE_ENV === "production" || req.nextUrl.protocol === "https:", httpOnly };
 }
@@ -91,6 +95,7 @@ async function proxyAuth(req: NextRequest, action: string) {
     method: "POST", headers, body, cache: "no-store", redirect: "error",
   });
   if (!upstream.ok) {
+    if (upstream.status >= 500) return serviceUnavailable(upstream.status);
     const error = await upstream.json().catch(() => null);
     return NextResponse.json({ message: error?.message ?? "Authentification indisponible" }, { status: upstream.status, headers: privateHeaders });
   }
@@ -109,7 +114,7 @@ async function proxyAuth(req: NextRequest, action: string) {
 
 async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
   if (!API_BASE_URL || API_BASE_URL === req.nextUrl.origin) {
-    return NextResponse.json({ message: "Configurez HOSPITAL_API_URL vers le serveur API hôpital." }, { status: 503 });
+    return serviceUnavailable(503);
   }
   const { path } = await Promise.resolve(ctx.params);
   if (path.some((part) => part === "." || part === ".." || part.includes("/") || part.includes("\\"))) {
@@ -133,6 +138,7 @@ async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
     if (upstream.status === 404 && path?.[0] !== "api") {
       upstream = await fetch(buildUpstreamUrl(["api", "v1", ...path], req.nextUrl.search), init);
     }
+    if (upstream.status >= 500) return serviceUnavailable(upstream.status);
     const body = [204, 205, 304].includes(upstream.status) ? null : await upstream.arrayBuffer();
     const responseHeaders: Record<string, string> = { "content-type": upstream.headers.get("content-type") || "application/json", ...privateHeaders };
     const contentDisposition = upstream.headers.get("content-disposition");
@@ -141,7 +147,7 @@ async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
     if (namespace === "auth" && action === "change-password" && upstream.ok) clearSession(req, res);
     return res;
   } catch {
-    return NextResponse.json({ message: "API hôpital indisponible" }, { status: 502, headers: privateHeaders });
+    return serviceUnavailable(502);
   }
 }
 export async function GET(req: NextRequest, ctx: ProxyCtx) { return proxy("GET", req, ctx); }

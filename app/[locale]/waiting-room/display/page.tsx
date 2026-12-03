@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, CheckCircle2, Clock, Maximize2, Monitor, Plus, Settings, Trash2, Volume2 } from "lucide-react";
 
@@ -77,12 +79,15 @@ export default function WaitingRoomDisplayPage() {
     if (!query) return;
     try {
       const response = await fetch(`/api/proxy/api/v1/reception/public-queue?${query}`, { cache: "no-store" });
+      if (!response.ok) {
+        setError(userErrorMessage({ response }, { fallback: "La file d’attente est indisponible." }));
+        return;
+      }
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload?.message || "File indisponible");
       setData(payload);
       setError("");
-    } catch (err: any) {
-      setError(err?.message || "File indisponible");
+    } catch {
+      setError("La file d’attente est momentanément indisponible.");
     }
   }
 

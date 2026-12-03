@@ -1,5 +1,7 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
@@ -124,5 +126,5 @@ async function loadPatientRecord(patientId: string, locale: string) {
 }
 
 function readPatientRecordError(err: any, locale: string) {
-  return err?.response?.data?.message ?? err?.message ?? (locale === "en" ? "Patient record unavailable" : "Dossier patient indisponible");
+  return userErrorMessage(err, { locale, fallback: locale === "en" ? "Patient record unavailable." : "Dossier patient indisponible." });
 }

@@ -1,11 +1,13 @@
 "use client";
 
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, Baby, CalendarRange, CheckCircle2, CreditCard, Loader2, Pill, Plus, Receipt, Send, Trash2, UserRound, WalletCards, X } from "lucide-react";
 import { hospitalText } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
 import type { OperationState } from "./types";
-import { formatValue, invoiceApiPayload, invoiceBalance, isTechnicalKey, isUuid, nextStatuses, normalizeRows } from "./utils";
+import { formatValue, invoiceApiPayload, invoiceBalance, isTechnicalKey, isUuid, nextStatuses, nextSurgeryStatuses, normalizeRows } from "./utils";
 import { operationTitle } from "./operation-utils";
 import { ReferenceField, SelectField, TextAreaField, TextField } from "./ResourceFields";
 
@@ -42,7 +44,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             </div>
             <div className="grid gap-4 md:grid-cols-3">
               <TextField type="number" label="Montant encaissé" value={form.amount} onChange={(value) => setForm({ ...form, amount: Number(value) })} />
-              <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={(value) => setForm({ ...form, paymentCurrency: value })} options={PAYMENT_CURRENCIES} />
+              <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={(value) => setForm({ ...form, paymentCurrency: value, amount: value === operation.row?.currency ? invoiceBalance(operation.row) : "" })} options={PAYMENT_CURRENCIES} />
               <SelectField label="Méthode" value={form.method} onChange={(value) => setForm({ ...form, method: value })} options={["CASH", "CARD", "MOBILE_MONEY", "BANK_TRANSFER"]} />
             </div>
             <div className="border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-900 dark:border-slate-700 dark:bg-slate-950 dark:text-blue-100">
@@ -63,8 +65,8 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.procedureName ?? operation.row?.roomName ?? "Bloc opératoire"}</p>
               <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {operation.row?.status ?? "-"}</p>
             </div>
-            <SelectField label="Nouveau statut de salle" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["INDUCTION", "INCISION", "SUTURE", "RECOVERY_ROOM", "CLEANING", "COMPLETED", "CANCELLED"]} />
-            <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">Le passage à INCISION est bloqué tant que la check-list avant induction n’est pas validée. Le passage à COMPLETED est bloqué si le comptage matériel n’est pas conforme.</p>
+            <SelectField label="Nouveau statut de salle" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextSurgeryStatuses(operation.row?.status)} />
+            <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">Validez la check-list OMS à chaque étape requise. La clôture exige aussi un comptage matériel conforme.</p>
           </> : null}
           {operation.kind === "validate-oms-step" ? <>
             <div className="border border-blue-200 bg-blue-50 p-4 text-sm font-bold text-blue-900">Validation nominative et horodatée de la check-list OMS. L’incision ne sera autorisée qu’après validation de l’induction.</div>
@@ -87,7 +89,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.description ?? operation.row?.type ?? "Tâche infirmière"}</p>
               <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {operation.row?.status ?? "-"}</p>
             </div>
-            <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["DONE", "IN_PROGRESS", "POSTPONED", "CANCELLED"]} />
+            <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["DONE", "IN_PROGRESS", "POSTPONED", "MISSED", "CANCELLED"]} />
             <TextField type="datetime-local" label="Exécuté le" value={form.executedAt} onChange={(value) => setForm({ ...form, executedAt: value })} />
             <TextAreaField label="Transmission / note" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
@@ -112,6 +114,20 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             {operation.endpoint === "/nursing/medications" && form.status === "ADMINISTERED" ? <TextField type="datetime-local" label="Administré le" value={form.administeredAt} onChange={(value) => setForm({ ...form, administeredAt: value })} /> : null}
             <TextAreaField label="Notes / justification" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
+          {operation.kind === "recycle-claim" || operation.kind === "transfer-claim-to-patient" ? (
+            <div className="rounded border border-border p-4">
+              <p className="font-semibold">{operation.row?.claimNumber} · {operation.row?.invoiceNumber}</p>
+              <p className="mt-2 text-sm">{operation.kind === "recycle-claim"
+                ? "Confirmez la remise du dossier dans la file de télétransmission."
+                : "Confirmez le transfert de la part rejetée vers le solde de la facture patient."}</p>
+            </div>
+          ) : null}
+          {operation.kind === "ack-diagnostic-alert" ? <div className="rounded border border-border p-4">
+            <p className="font-semibold">{operation.row?.patientName}</p>
+            <p className="mt-2 text-sm">{operation.row?.message}</p>
+            <p className="mt-3 text-sm text-muted-foreground">Confirmez que vous avez pris connaissance de cette alerte.</p>
+          </div> : null}
+          {operation.kind === "sign-imaging-study" ? <TextAreaField label="Compte rendu à signer" value={form.finalReport} onChange={(value) => setForm({ ...form, finalReport: value })} /> : null}
           {operation.kind === "validate-lab" ? <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800">Confirmer la validation biologique de ce résultat. Cette action engage le validateur.</p> : null}
           {operation.kind === "receive-purchase-order" && <div className="space-y-3">
             <p className="text-sm text-muted-foreground">Saisissez les quantités livrées aujourd’hui. Laissez les lignes non livrées vides.</p>
@@ -254,7 +270,7 @@ function InvoiceWorkflow({ operationKind, form, setForm }: { operationKind: stri
           paymentAmount: form.paymentAmount || (total > 0 ? String(total) : ""),
         });
       })
-      .catch((error) => mounted && setPreviewError(error?.response?.data?.message || error?.message || "Impossible de charger les médicaments délivrés."))
+      .catch((error) => mounted && setPreviewError(userErrorMessage(error, { fallback: "Impossible de charger les médicaments délivrés." })))
       .finally(() => mounted && setPreviewLoading(false));
     return () => { mounted = false; };
   }, [isPharmacyDispensation, form.patientId, form.sourceId]);
@@ -277,7 +293,7 @@ function InvoiceWorkflow({ operationKind, form, setForm }: { operationKind: stri
         const total = Number(response.data?.subtotal ?? 0);
         setForm({ ...form, preview: response.data, paymentAmount: form.paymentAmount || (total > 0 ? String(total) : "") });
       })
-      .catch((error) => mounted && setPreviewError(error?.response?.data?.message || error?.message || "Impossible de calculer les frais à encaisser."))
+      .catch((error) => mounted && setPreviewError(userErrorMessage(error, { fallback: "Impossible de calculer les frais à encaisser." })))
       .finally(() => mounted && setPreviewLoading(false));
     return () => { mounted = false; };
   }, [isPharmacyDispensation, operationKind, form.collectNow, form.patientId, form.admissionId, form.from, form.to, estimatedManualTotal]);
