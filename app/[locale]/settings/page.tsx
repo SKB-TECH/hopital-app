@@ -4,10 +4,11 @@ import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { BadgeCheck, Building2, Loader2, LockKeyhole, Mail, Phone, Save, type LucideIcon, UserRound } from "lucide-react";
+import { Loader2, LockKeyhole, Moon, Save, Sun, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
+import { useTheme } from "@/contexts/ThemeContext";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { useMe } from "@/shared/hooks/auth.hooks";
 import { authService } from "@/shared/services/auth.service";
@@ -16,6 +17,8 @@ export default function SettingsPage() {
   const params = useParams<{ locale: string }>();
   const locale = params?.locale ?? "fr";
   const router = useRouter();
+  const { isDark, toggleTheme } = useTheme();
+  const [section, setSection] = useState<"profile" | "password" | "appearance">("profile");
   const { isCollapsed } = useSidebar();
   const { data: user, isLoading, refetch } = useMe();
   const [profile, setProfile] = useState({ firstName: "", lastName: "", email: "", phone: "", department: "" });
@@ -34,6 +37,7 @@ export default function SettingsPage() {
   }, [user]);
 
   const saveProfile = async () => {
+    if (saving || !user) return;
     setSaving("profile");
     try {
       const { department: _department, ...payload } = profile;
@@ -48,6 +52,7 @@ export default function SettingsPage() {
   };
 
   const changePassword = async () => {
+    if (saving || !user) return;
     if (passwords.newPassword.length < 10) return toast.warning("Le nouveau mot de passe doit contenir au moins 10 caractères.");
     if (passwords.newPassword !== passwords.confirmPassword) return toast.warning("La confirmation ne correspond pas.");
     setSaving("password");
@@ -62,141 +67,116 @@ export default function SettingsPage() {
     }
   };
 
+  const sections = [
+    { key: "profile", label: "Mon profil", icon: UserRound },
+    { key: "password", label: "Sécurité", icon: LockKeyhole },
+    { key: "appearance", label: "Apparence", icon: Sun },
+  ] as const;
+  const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
+  const initials = fullName.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
+
   return (
     <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
       <DashboardSidebar />
       <div className={`transition-[margin] duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
-      <DashboardNavbar />
-      <main>
-        <div className="mx-auto max-w-6xl px-5 py-7">
-          <section className="rounded-lg mb-6 border border-border bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-5 border-b border-border px-6 py-6 dark:border-slate-800 md:flex-row md:items-center md:justify-between">
-              <div>
-                <h1 className="mt-1 text-2xl font-black text-slate-950 dark:text-white">Mon compte</h1>
-                <p className="mt-1 max-w-2xl text-sm font-semibold leading-6 text-muted-foreground dark:text-slate-400">
-                  Informations personnelles, coordonnées et sécurité de connexion.
-                </p>
-              </div>
-              <div className="flex min-w-0 items-center gap-3 border border-border bg-muted/55 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
-                <div className="flex size-10 shrink-0 items-center justify-center bg-white text-sm font-black text-blue-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-                  {userInitials(user?.fullName || `${profile.firstName} ${profile.lastName}`)}
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-black text-slate-950 dark:text-white">{user?.fullName || `${profile.firstName} ${profile.lastName}`.trim() || "Utilisateur"}</p>
-                  <p className="truncate text-xs font-semibold text-muted-foreground dark:text-slate-400">{profile.email || "-"}</p>
-                </div>
-              </div>
-            </div>
-            <div className="grid divide-y divide-slate-200 dark:divide-slate-800 md:grid-cols-3 md:divide-x md:divide-y-0">
-              <SummaryItem icon={Mail} label="Email" value={profile.email || "-"} />
-              <SummaryItem icon={Phone} label="Téléphone" value={profile.phone || "Non renseigné"} />
-              <SummaryItem icon={Building2} label="Service" value={profile.department || "Non renseigné"} />
-            </div>
-          </section>
+        <DashboardNavbar />
+        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
+          <div className="rounded-xl border border-border bg-card px-4 py-5 sm:px-7 sm:py-7">
+            <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground">Paramètres</h1>
+              {section === "profile" && (
+                <button type="submit" form="settings-profile" disabled={Boolean(saving) || !user || isLoading}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-orange-700 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 disabled:opacity-50">
+                  {saving === "profile" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                  Enregistrer les modifications
+                </button>
+              )}
+            </header>
 
-          {isLoading ? (
-            <div className="flex h-64 items-center justify-center border border-border bg-card"><Loader2 className="size-6 animate-spin text-blue-700" /></div>
-          ) : (
-            <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-              <section className="rounded-lg border border-border bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center gap-3 border-b border-border px-6 py-5 dark:border-slate-800">
-                  <div className="flex size-10 items-center justify-center bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"><UserRound className="size-5" /></div>
-                  <div>
-                    <h2 className="text-lg font-black text-slate-950 dark:text-white">Informations utilisateur</h2>
-                    <p className="text-sm font-semibold text-muted-foreground dark:text-slate-400">Ces informations apparaissent sur les documents et journaux d’activité.</p>
-                  </div>
-                </div>
-                <div className="grid gap-5 p-6 md:grid-cols-2">
-                  <Field label="Prénom" value={profile.firstName} onChange={(value) => setProfile({ ...profile, firstName: value })} />
-                  <Field label="Nom" value={profile.lastName} onChange={(value) => setProfile({ ...profile, lastName: value })} />
-                  <Field label="Email de connexion" type="email" value={profile.email} onChange={(value) => setProfile({ ...profile, email: value })} />
-                  <Field label="Téléphone" value={profile.phone} onChange={(value) => setProfile({ ...profile, phone: value })} />
-                  <div className="md:col-span-2">
-                    <ReadOnlyField label="Département / service" value={profile.department || "Non renseigné"} hint="Modification réservée à l’administrateur." />
-                  </div>
-                </div>
-                <div className="flex flex-col gap-3 border-t border-border bg-muted/55 px-6 py-5 dark:border-slate-800 dark:bg-slate-950 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-2 text-sm font-bold text-slate-600 dark:text-slate-300">
-                    <BadgeCheck className="size-4" />
-                    Modification enregistrée dans l’audit
-                  </div>
-                  <button onClick={saveProfile} disabled={Boolean(saving)} className="inline-flex h-12 items-center gap-2 bg-blue-700 px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">
-                    {saving === "profile" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Enregistrer
-                  </button>
-                </div>
-              </section>
+            <nav aria-label="Sections des paramètres" className="mb-6 flex gap-4 overflow-x-auto border-b border-border sm:gap-6">
+              {sections.map(({ key, label, icon: Icon }) => (
+                <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}
+                  className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-1 py-3 text-sm focus-visible:outline-2 focus-visible:outline-orange-600 ${section === key ? "border-orange-600 font-semibold text-orange-800 dark:text-orange-300" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+                  <Icon className="size-4" />
+                  {label}
+                </button>
+              ))}
+            </nav>
 
-              <section className="rounded-lg border border-border bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center gap-3 border-b border-border px-6 py-5 dark:border-slate-800">
-                  <div className="flex size-10 items-center justify-center bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"><LockKeyhole className="size-5" /></div>
-                  <div>
-                    <h2 className="text-lg font-black text-slate-950 dark:text-white">Mot de passe</h2>
-                    <p className="text-sm font-semibold text-muted-foreground dark:text-slate-400">L’ancien mot de passe est obligatoire.</p>
+            {isLoading ? (
+              <div role="status" className="flex min-h-48 items-center gap-2 text-muted-foreground">
+                <Loader2 className="size-5 animate-spin" /> Chargement du compte…
+              </div>
+            ) : !user ? (
+              <p role="alert" className="text-sm text-muted-foreground">Impossible de charger le compte.</p>
+            ) : section === "profile" ? (
+              <form id="settings-profile" onSubmit={(event) => { event.preventDefault(); void saveProfile(); }}>
+                <h2 className="text-base font-semibold text-foreground">Informations personnelles</h2>
+                <div className="mb-3 mt-5 grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-center">
+                  <span className="text-sm text-muted-foreground">Profil</span>
+                  <div className="flex items-center gap-3">
+                    <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-orange-100 text-sm font-semibold text-orange-900 dark:bg-orange-950 dark:text-orange-200">{initials || <UserRound className="size-5" />}</span>
+                    <span className="min-w-0 break-words text-sm font-medium text-foreground">{fullName || user.email}</span>
                   </div>
                 </div>
-                <div className="space-y-5 p-6">
-                  <Field label="Mot de passe actuel" type="password" value={passwords.currentPassword} onChange={(value) => setPasswords({ ...passwords, currentPassword: value })} />
-                  <Field label="Nouveau mot de passe" type="password" value={passwords.newPassword} onChange={(value) => setPasswords({ ...passwords, newPassword: value })} />
-                  <Field label="Confirmer le nouveau mot de passe" type="password" value={passwords.confirmPassword} onChange={(value) => setPasswords({ ...passwords, confirmPassword: value })} />
-                  <div className="border border-amber-200 bg-amber-50 p-4 text-sm font-bold leading-6 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-                    Après changement, les anciennes sessions sont révoquées et une nouvelle connexion sera demandée.
+                <Field label="Prénom" autoComplete="given-name" value={profile.firstName} onChange={(firstName) => setProfile((current) => ({ ...current, firstName }))} />
+                <Field label="Nom" autoComplete="family-name" value={profile.lastName} onChange={(lastName) => setProfile((current) => ({ ...current, lastName }))} />
+                <Field label="E-mail de connexion" type="email" autoComplete="email" value={profile.email} onChange={(email) => setProfile((current) => ({ ...current, email }))} />
+                <Field label="Téléphone" type="tel" autoComplete="tel" value={profile.phone} onChange={(phone) => setProfile((current) => ({ ...current, phone }))} />
+
+                <section className="mt-5 border-t border-border pt-5">
+                  <h2 className="text-base font-semibold text-foreground">Affectation</h2>
+                  <div className="mt-4 grid gap-2 text-sm sm:grid-cols-[12rem_minmax(0,1fr)]">
+                    <span className="text-muted-foreground">Département / service</span>
+                    <div>
+                      <p className="font-medium text-foreground">{profile.department || "Non renseigné"}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">Modification réservée à l’administrateur.</p>
+                    </div>
                   </div>
-                </div>
-                <div className="border-t border-border bg-muted/55 px-6 py-5 dark:border-slate-800 dark:bg-slate-950">
-                  <button onClick={changePassword} disabled={Boolean(saving)} className="inline-flex h-12 w-full items-center justify-center gap-2 bg-slate-900 px-6 text-sm font-black text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-700 dark:hover:bg-blue-800">
-                    {saving === "password" ? <Loader2 className="size-4 animate-spin" /> : <LockKeyhole className="size-4" />} Changer le mot de passe
-                  </button>
-                </div>
+                </section>
+              </form>
+            ) : section === "password" ? (
+              <form onSubmit={(event) => { event.preventDefault(); void changePassword(); }}>
+                <h2 className="text-base font-semibold text-foreground">Changer le mot de passe</h2>
+                <p className="mb-4 mt-1 text-sm text-muted-foreground">Une nouvelle connexion sera demandée après la modification.</p>
+                <Field label="Mot de passe actuel" type="password" autoComplete="current-password" value={passwords.currentPassword} onChange={(currentPassword) => setPasswords((current) => ({ ...current, currentPassword }))} />
+                <Field label="Nouveau mot de passe" type="password" autoComplete="new-password" value={passwords.newPassword} onChange={(newPassword) => setPasswords((current) => ({ ...current, newPassword }))} />
+                <Field label="Confirmer le mot de passe" type="password" autoComplete="new-password" value={passwords.confirmPassword} onChange={(confirmPassword) => setPasswords((current) => ({ ...current, confirmPassword }))} />
+                <button type="submit" disabled={Boolean(saving) || !passwords.currentPassword || !passwords.newPassword || !passwords.confirmPassword}
+                  className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg bg-orange-700 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-800 disabled:opacity-50 sm:ml-48">
+                  {saving === "password" ? <Loader2 className="size-4 animate-spin" /> : <LockKeyhole className="size-4" />}
+                  Changer le mot de passe
+                </button>
+              </form>
+            ) : (
+              <section className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-center">
+                <h2 className="text-base font-semibold text-foreground">Thème</h2>
+                <button type="button" onClick={toggleTheme}
+                  className="inline-flex min-h-10 w-fit items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted">
+                  {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                  {isDark ? "Passer au mode clair" : "Passer au mode sombre"}
+                </button>
               </section>
-            </div>
-          )}
-        </div>
-      </main>
+            )}
+          </div>
+        </main>
       </div>
     </div>
   );
 }
 
-function userInitials(name: string) {
-  return String(name || "U")
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("") || "U";
-}
-
-function SummaryItem({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
+function Field({ label, value, onChange, type = "text", autoComplete }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: string;
+  autoComplete: string;
+}) {
   return (
-    <div className="flex min-w-0 items-center gap-3 px-6 py-4">
-      <div className="flex size-10 shrink-0 items-center justify-center bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-        <Icon className="size-4" />
-      </div>
-      <div className="min-w-0">
-        <p className="text-[11px] font-black uppercase tracking-wide text-muted-foreground">{label}</p>
-        <p className="mt-1 truncate text-sm font-black text-slate-950 dark:text-white">{value}</p>
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, value, onChange, type = "text" }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
-  return (
-    <label className="block">
-      <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</span>
-      <input type={type} value={value} onChange={(event) => onChange(event.target.value)} className="rounded-md h-12 w-full border border-slate-300 bg-white px-4 text-sm font-bold text-slate-950 outline-none transition focus:border-ring dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50" />
+    <label className="grid gap-2 border-b border-border/60 py-3 text-sm sm:grid-cols-[12rem_minmax(0,28rem)] sm:items-center">
+      <span className="font-medium text-foreground">{label}</span>
+      <input type={type} autoComplete={autoComplete} value={value} onChange={(event) => onChange(event.target.value)}
+        className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-orange-600" />
     </label>
-  );
-}
-
-function ReadOnlyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div>
-      <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</span>
-      <div className="flex min-h-12 items-center border border-border bg-muted/55 px-4 text-sm font-bold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-        {value}
-      </div>
-      {hint ? <p className="mt-2 text-xs font-semibold text-muted-foreground dark:text-slate-400">{hint}</p> : null}
-    </div>
   );
 }
