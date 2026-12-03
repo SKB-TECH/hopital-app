@@ -7,6 +7,8 @@ import { useParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
+import { useMe } from "@/shared/hooks/auth.hooks";
+import { canAccessHospitalResource } from "@/shared/lib/auth/module-access";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { api } from "@/shared/lib/http/api";
 import { hospitalText } from "@/shared/config/hospital-i18n";
@@ -18,40 +20,53 @@ import { patientRecordSections } from "@/components/hospital/patient-record/sect
 import type { PatientRecordSectionKey } from "@/components/hospital/patient-record/types";
 
 const patientRelatedEndpoints = {
-  consultations: "/consultations",
-  prescriptions: "/prescriptions",
-  admissions: "/admissions",
-  labOrders: "/laboratory/orders",
-  imaging: "/imaging/orders",
-  documents: "/emr/documents",
-  invoices: "/billing/invoices",
-};
+  appointments: ["/appointments", "appointments", "appointments"],
+  consultations: ["/consultations", "consultations", "consultations"],
+  prescriptions: ["/prescriptions", "consultations", "prescriptions"],
+  admissions: ["/admissions", "admissions", "admissions"],
+  lab: ["/laboratory/orders", "laboratory", "orders"],
+  imaging: ["/imaging/orders", "imaging", "orders"],
+  documents: ["/emr/documents", "emr", "documents"],
+  billing: ["/billing/invoices", "billing", "invoices"],
+} as const;
+
+type RelatedSection = keyof typeof patientRelatedEndpoints;
 
 export default function PatientRecordPage() {
   const params = useParams<{ locale: string; id: string }>();
   const { isCollapsed } = useSidebar();
+  const { data: user, isLoading: userLoading } = useMe();
   const locale = params.locale || "fr";
   const [active, setActive] = useState<PatientRecordSectionKey>("summary");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [data, setData] = useState<Record<string, any>>({});
 
+  const availableSections = useMemo(() => (Object.keys(patientRelatedEndpoints) as RelatedSection[])
+    .filter((key) => {
+      const [, module, resource] = patientRelatedEndpoints[key];
+      return canAccessHospitalResource(user, module, resource);
+    }), [user]);
+
   useEffect(() => {
-    void loadPatientRecord(params.id, locale).then(setData).catch((err) => setError(readPatientRecordError(err, locale))).finally(() => setLoading(false));
-  }, [locale, params.id]);
+    if (userLoading) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setData({});
+    setError("");
+    setActive("summary");
+    void loadPatientRecord(params.id, availableSections, controller.signal)
+      .then((record) => { if (!controller.signal.aborted) setData(record); })
+      .catch((err) => { if (!controller.signal.aborted) setError(readPatientRecordError(err, locale)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [availableSections, locale, params.id, userLoading]);
 
   const patient = data.patient;
   const fullName = patientFullName(patient);
   const photoUrl = patientPhotoUrl(patient);
-  const sections = patientRecordSections.map((section) => ({ ...section, label: hospitalText(section.label, locale) }));
-  const rows = useMemo(() => ({
-    consultations: data.consultations ?? [],
-    admissions: data.admissions ?? [],
-    lab: data.labOrders ?? [],
-    imaging: data.imaging ?? [],
-    documents: data.documents ?? [],
-    billing: data.invoices ?? [],
-  }), [data]);
+  const sections = patientRecordSections.filter(({ key }) => key === "summary" || availableSections.includes(key))
+    .map((section) => ({ ...section, label: hospitalText(section.label, locale) }));
 
   return (
     <div className="min-h-screen bg-muted/55">
@@ -66,18 +81,18 @@ export default function PatientRecordPage() {
               <Loader2 className="mx-auto mb-3 size-6 animate-spin" />
               {locale === "en" ? "Loading record..." : "Chargement du dossier..."}
             </div>
-          ) : (
+          ) : patient ? (
             <div className="grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
               <PatientRecordNavigation active={active} sections={sections} locale={locale} fullName={fullName} phone={patient?.phone} photoUrl={photoUrl} onChange={setActive} />
               <section className="rounded-lg border border-border bg-card p-6">
                 {active === "summary" ? (
                   <PatientRecordSummary patient={patient} data={data} locale={locale} />
                 ) : (
-                  <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={(rows as any)[active] ?? []} billing={active === "billing"} locale={locale} />
+                  <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} locale={locale} />
                 )}
               </section>
             </div>
-          )}
+          ) : null}
         </main>
       </div>
     </div>
@@ -112,14 +127,22 @@ function PatientRecordNavigation({ active, sections, locale, fullName, phone, ph
   );
 }
 
-async function loadPatientRecord(patientId: string, locale: string) {
-  const patient = await api.get(`/patients/${patientId}`);
-  const entries = await Promise.all(Object.entries(patientRelatedEndpoints).map(async ([key, endpoint]) => {
+async function loadPatientRecord(patientId: string, sections: RelatedSection[], signal: AbortSignal) {
+  const patient = await api.get(`/patients/${patientId}`, { signal });
+  const entries = await Promise.all(sections.map(async (key) => {
     try {
-      const response = await api.get(endpoint);
-      return [key, normalizeRows(response.data).filter((row) => row.patientId === patientId)];
+      const [endpoint] = patientRelatedEndpoints[key];
+      const rows: any[] = [];
+      const limit = 100;
+      for (let page = 1; !signal.aborted; page += 1) {
+        const { data } = await api.get(endpoint, { params: { patientId, page, limit }, signal });
+        const items = normalizeRows(data);
+        rows.push(...items.filter((row) => (row.patientId ?? row.patient_id) === patientId));
+        if (items.length < limit || (Number.isFinite(data?.meta?.pages) && page >= data.meta.pages)) break;
+      }
+      return [key, rows];
     } catch {
-      return [key, []];
+      return [key, null];
     }
   }));
   return { patient: patient.data, ...Object.fromEntries(entries) };

@@ -8,7 +8,7 @@ import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
-import { hospitalText, hospitalUi, localizeHospitalModule } from "@/shared/config/hospital-i18n";
+import { hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
 import { printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -62,6 +62,10 @@ export default function HospitalResourceConsole() {
   const canCreateSelected = selected?.canCreate !== false && hasHospitalModulePermission(user, module.key, selected?.key, "CREATE");
   const canUpdateSelected = selected?.canUpdate !== false && hasHospitalModulePermission(user, module.key, selected?.key, "UPDATE");
   const canEditSelected = canUpdateSelected && selected?.canEditDetails !== false;
+  const canValidateSelected = hasHospitalModulePermission(user, module.key, selected?.key, "VALIDATE");
+  const canUseBillingActions = selected?.endpoint === "/pharmacy/dispensations"
+    ? hasHospitalModulePermission(user, "billing", "invoices", "CREATE")
+    : hasHospitalModulePermission(user, module.key, selected?.key, "CREATE");
   const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
 
   const canCloseCashSession = (row: any) =>
@@ -349,7 +353,7 @@ export default function HospitalResourceConsole() {
   const openOperation = (kind: OperationKind, row?: any) => {
     if (kind === "close-cash-session"
       ? !canCloseCashSession(row)
-      : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected)) return;
+      : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)) return;
     setOperation({ kind, row, endpoint: selected.endpoint });
     setOperationForm(defaultOperationForm(kind, row, selected.endpoint));
   };
@@ -631,7 +635,7 @@ export default function HospitalResourceConsole() {
     }
   };
 
-  const moduleActions = getModuleActions(selected.endpoint).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected));
+  const moduleActions = getModuleActions(selected.endpoint).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions));
   const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
 
@@ -748,7 +752,7 @@ export default function HospitalResourceConsole() {
                     </thead>
                     <tbody>
                       {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsAccountingEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex items-center gap-2 border-l border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-accent"><CheckCircle2 className="size-4" />Clôturer</button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsAccountingEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex items-center gap-2 border-l border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-accent"><CheckCircle2 className="size-4" />Clôturer</button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
                       <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
@@ -1136,7 +1140,7 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
     .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "—")
     .replace(/\bREF-\d{4}-[0-9A-F]{8}\b/g, "—");
   const bodyRows = rows.map((row) => visibleColumns.map((column) => {
-    const text = withoutPrintIds(safeCellText(displayCell(row, column.key, referenceLabels)));
+    const text = withoutPrintIds(safeCellText(displayCell(row, column.key, referenceLabels, locale)));
     return escapeHtml(reportMoneyColumns.has(column.key) && row.currency && text !== "-" ? `${text} ${row.currency}` : text);
   }));
   const totalLabel = total > rows.length ? `${rows.length} lignes sur ${total}` : `${rows.length} ligne${rows.length === 1 ? "" : "s"}`;
@@ -1740,7 +1744,7 @@ function cleanMissingDescription(description: string, code: string) {
   return cleaned || code;
 }
 
-function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>) {
+function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {
   if (key === "id") return recordReference(row);
   if (key === "status" && row?.chargeCount !== undefined) return billingQueueStatusLabel(row?.status);
   if (key === "status" && row?.invoiceNumber) return invoiceStatusLabel(row?.status);
@@ -1759,6 +1763,11 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
       return `${source} · ${amount} ${row.currency} · ${payments} paiement${payments === 1 ? "" : "s"}`;
     }).join(" / ");
   }
+  if (key === "roles" && Array.isArray(value)) return value.map((role) => hospitalValueLabel(String(role?.name ?? role), locale)).join(", ");
+  if (typeof value === "string" && /(?:status|gender|role|type|method|priority|source|state)$/i.test(key)) {
+    const label = hospitalValueLabel(value, locale);
+    if (label !== value) return label;
+  }
   if (key === "percentiles") return whoDecisionText(value);
   const mapped = value !== undefined && value !== null ? referenceLabels[key]?.[String(value)] : undefined;
   if (mapped) return mapped;
@@ -1768,7 +1777,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   return formatValue(value);
 }
 
-function TableCellValue({ row, columnKey, referenceLabels }: { row: any; columnKey: string; referenceLabels: Record<string, Record<string, string>> }) {
+function TableCellValue({ row, columnKey, referenceLabels, locale }: { row: any; columnKey: string; referenceLabels: Record<string, Record<string, string>>; locale: string }) {
   const value = row?.[columnKey];
   const url = (isPhotoDetailKey(columnKey) || isImageAttachment(value) || isImageUrl(value)) ? attachmentUrl(value) || (typeof value === "string" ? value : "") : "";
   if (url) {
@@ -1780,7 +1789,7 @@ function TableCellValue({ row, columnKey, referenceLabels }: { row: any; columnK
       </div>
     );
   }
-  return <span className={columnKey === "sourceBreakdown" ? "block whitespace-normal" : "block truncate"}>{safeCellText(displayCell(row, columnKey, referenceLabels))}</span>;
+  return <span className={columnKey === "sourceBreakdown" ? "block whitespace-normal" : "block truncate"}>{safeCellText(displayCell(row, columnKey, referenceLabels, locale))}</span>;
 }
 
 function invoiceStatusLabel(value: any) {
@@ -2162,19 +2171,19 @@ function autoPaymentReference(method: string) {
   return `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${Date.now().toString().slice(-6)}`;
 }
 
-function canRunOperation(kind: OperationKind, canCreate: boolean, canUpdate: boolean, canPrint: boolean) {
+function canRunOperation(kind: OperationKind, canCreate: boolean, canUpdate: boolean, canPrint: boolean, canValidate: boolean, canUseBillingActions: boolean) {
+  if (kind === "validate-lab") return canValidate;
   if (kind === "consultation-ai" || kind === "resource-ai") return true;
   if (kind === "print-invoice") return canPrint;
   if (kind === "print-employee-badge") return canPrint;
   if (kind === "download-backup") return true;
-  if (kind === "preview-invoice" || kind === "generate-invoice") return true;
-  if (kind === "pay-invoice") return true;
+  if (kind === "preview-invoice" || kind === "generate-invoice" || kind === "pay-invoice") return canUseBillingActions;
   if (kind === "stock-movement") return canCreate;
   if (kind === "patient-record") return true;
   if (kind === "close-queue") return true;
   if (kind === "confirm-birth") return canUpdate;
   if (kind === "send-to-surgery") return canUpdate;
-  if (kind === "surgery-status" || kind === "validate-material-count" || kind === "validate-oms-step") return canUpdate;
+  if (kind === "surgery-status" || kind === "validate-material-count") return canUpdate;
   return canUpdate;
 }
 

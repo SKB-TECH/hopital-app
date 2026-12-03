@@ -1,5 +1,7 @@
 "use client";
 
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
+
 import { useEffect, useState } from "react";
 import { Bell, ChevronDown, CircleUserRound, LogOut, Menu, Moon, Settings, Sun, Trash2, X } from "lucide-react";
 import { useLocale } from "next-intl";
@@ -35,11 +37,11 @@ export default function DashboardNavbar() {
     }, [isSuccess, locale, router, user]);
 
     const fullName = user?.fullName || [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email || (isEn ? "User" : "Utilisateur");
-    const role =
-        Array.isArray(user?.roles) && user.roles.length > 0
-            ? String((user.roles[0] as any)?.name || (user.roles[0] as any)?.label || user.roles[0])
-            : (isEn ? "Hospital role" : "Rôle hospitalier");
-    const roles = Array.isArray(user?.roles) ? user.roles.map((item: any) => String(item?.name || item?.label || item)).join(" · ") : "";
+    const roleLabels = Array.isArray(user?.roles)
+        ? user.roles.map((item: any) => hospitalValueLabel(String(item?.name || item?.label || item), locale))
+        : [];
+    const role = roleLabels[0] ?? (isEn ? "Hospital role" : "Rôle hospitalier");
+    const roles = roleLabels.join(" · ");
 
     const handleLogout = () => {
         setProfileOpen(false);

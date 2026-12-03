@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useMe } from "@/shared/hooks/auth.hooks";
+import { api } from "@/shared/lib/http/api";
 import { HOSPITAL_GROUPS, HOSPITAL_MODULES } from "@/shared/config/hospital-modules";
 import { hospitalText, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { ROLE_MODULE_ACCESS, type HospitalRole, type ModulePermissionAction, type ModulePermissionAssignment, type ModulePermissionScope } from "@/shared/lib/auth/module-access";
@@ -27,18 +30,35 @@ const SCOPE_LABELS: Record<ModulePermissionScope, string> = {
   ORGANIZATION: "Organisation",
 };
 
-export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" }: { value: any; roles?: any; onChange: (value: ModulePermissionAssignment[]) => void; locale?: string }) {
+export function ModulePermissionsEditor({ value, roles, organizationId, onChange, locale = "fr" }: { value: any; roles?: any; organizationId?: string; onChange: (value: ModulePermissionAssignment[]) => void; locale?: string }) {
   const assignments = useMemo(() => normalize(value), [value]);
+  const { data: actor } = useMe();
+  const targetOrganization = organizationId || actor?.organizationId;
+  const showSites = assignments.some((grant) => grant.scope === "FACILITY");
+  const sites = useQuery({
+    queryKey: ["module-permission-sites", actor?.id, targetOrganization],
+    enabled: showSites && Boolean(actor?.id && targetOrganization),
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{ id: string; name: string; organizationId: string }[]>("/organizations/facilities", { signal });
+      return data.filter((site) => site.organizationId === targetOrganization);
+    },
+  });
+  const departments = useQuery({
+    queryKey: ["module-permission-departments", actor?.id, targetOrganization],
+    enabled: assignments.some(({ scope }) => scope === "DEPARTMENT") && Boolean(actor?.id && targetOrganization),
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{ id: string; name: string }[]>(`/organizations/${encodeURIComponent(targetOrganization!)}/permission-departments`, { signal });
+      return data;
+    },
+  });
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ clinical: true, operations: true, diagnostics: true, finance: true, admin: true });
   const selectedRoles = useMemo(() => normalizeRoles(roles), [roles]);
-  const allowedModuleKeys = useMemo(() => allowedModulesForRoles(selectedRoles), [selectedRoles]);
+  const allowedModuleKeys = useMemo(() => {
+    const keys = allowedModulesForRoles(selectedRoles);
+    assignments.forEach(({ moduleKey }) => keys.add(moduleKey));
+    return keys;
+  }, [assignments, selectedRoles]);
   const localized = useMemo(() => HOSPITAL_MODULES.filter((module) => allowedModuleKeys.has(module.key)).map((module) => localizeHospitalModule(module, locale)), [allowedModuleKeys, locale]);
-
-  useEffect(() => {
-    if (!selectedRoles.length) return;
-    const next = assignments.filter((assignment) => allowedModuleKeys.has(assignment.moduleKey));
-    if (next.length !== assignments.length) onChange(next);
-  }, [allowedModuleKeys, assignments, onChange, selectedRoles.length]);
 
   const setAssignment = (assignment: ModulePermissionAssignment) => {
     const next = assignments.filter((item) => keyOf(item) !== keyOf(assignment));
@@ -50,17 +70,50 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
     const current = findAssignment(assignments, moduleKey, resourceKey) ?? findAssignment(assignments, moduleKey, null);
     const permissions = new Set(current?.permissions ?? []);
     permissions.has(permission) ? permissions.delete(permission) : permissions.add(permission);
-    setAssignment({ moduleKey, resourceKey, permissions: Array.from(permissions), scope: current?.scope ?? "OWN", active: true });
+    setAssignment({ ...current, moduleKey, resourceKey, permissions: Array.from(permissions), scope: current?.scope ?? "OWN", active: true });
   };
 
   const setScope = (moduleKey: string, resourceKey: string | null, scope: ModulePermissionScope) => {
     const current = findAssignment(assignments, moduleKey, resourceKey) ?? findAssignment(assignments, moduleKey, null);
-    setAssignment({ moduleKey, resourceKey, permissions: current?.permissions?.length ? current.permissions : ["VIEW"], scope, active: true });
+    const readOnly = scope === "TEAM" || scope === "DEPARTMENT";
+    setAssignment({
+      ...current,
+      moduleKey, resourceKey, scope, active: true,
+      permissions: readOnly ? ["VIEW"] : current?.permissions?.length ? current.permissions : ["VIEW"],
+      facilityId: scope === "FACILITY" ? current?.facilityId : null,
+      departmentId: scope === "DEPARTMENT" ? current?.departmentId : null,
+    });
   };
+
+  const siteSelector = (assignment: ModulePermissionAssignment, resourceKey: string | null, label: string) => (
+    <select
+      aria-label={`Site pour ${label}`}
+      value={assignment.facilityId ?? ""}
+      disabled={sites.isLoading || !targetOrganization}
+      onChange={(event) => setAssignment({ ...assignment, resourceKey, facilityId: event.target.value || null })}
+      className="min-w-40 rounded-md h-9 border border-border bg-card px-2 text-xs text-foreground"
+    >
+      <option value="">{sites.isLoading ? "Chargement…" : sites.isError ? "Sites indisponibles" : "Choisir un site"}</option>
+      {(sites.data ?? []).map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+    </select>
+  );
+
+  const departmentSelector = (assignment: ModulePermissionAssignment, label: string) => (
+    <select
+      aria-label={`Département pour ${label}`}
+      value={assignment.departmentId ?? ""}
+      disabled={departments.isLoading || !targetOrganization}
+      onChange={(event) => setAssignment({ ...assignment, departmentId: event.target.value || null })}
+      className="w-full min-w-40 rounded-md h-9 border border-border bg-card px-2 text-xs text-foreground"
+    >
+      <option value="">{departments.isLoading ? "Chargement…" : departments.isError ? "Départements indisponibles" : "Choisir un département"}</option>
+      {(departments.data ?? []).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+    </select>
+  );
 
   const toggleAllForResource = (moduleKey: string, resourceKey: string | null) => {
     const current = findAssignment(assignments, moduleKey, resourceKey);
-    setAssignment({ moduleKey, resourceKey, permissions: current?.permissions?.length ? [] : STANDARD_ACTIONS, scope: current?.scope ?? "OWN", active: true });
+    setAssignment({ ...current, moduleKey, resourceKey, permissions: current?.permissions?.length ? [] : STANDARD_ACTIONS, scope: current?.scope ?? "OWN", active: true });
   };
 
   return (
@@ -68,7 +121,7 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
       <div className="w-full overflow-hidden border border-border bg-card">
         <div className="border-b border-border bg-muted/55 px-3 py-3 sm:px-4">
           <p className="text-sm font-black text-slate-900">Permissions par module</p>
-          <p className="mt-1 text-xs font-medium text-muted-foreground">{selectedRoles.length ? "Les modules affichés correspondent aux rôles sélectionnés." : "Choisissez d’abord un ou plusieurs rôles utilisateur."}</p>
+          <p className="mt-1 text-xs font-medium text-muted-foreground">{selectedRoles.length ? "Modules des rôles sélectionnés et permissions déjà attribuées." : "Choisissez d’abord un ou plusieurs rôles utilisateur."}</p>
         </div>
 
         {!selectedRoles.length ? (
@@ -101,9 +154,10 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                               <select aria-label={`Portée pour ${module.title}`} value={moduleAssignment.scope}
                                 onChange={(event) => setScope(module.key, null, event.target.value as ModulePermissionScope)}
                                 className="h-9 rounded-md border border-border bg-card px-2 text-xs font-semibold text-foreground">
-                                {SCOPES.map((scope) => <option key={scope} value={scope}>{SCOPE_LABELS[scope]}</option>)}
+                                {SCOPES.map((scope) => <option key={scope} value={scope} disabled={["FACILITY", "TEAM", "DEPARTMENT"].includes(scope)}>{SCOPE_LABELS[scope]}</option>)}
                               </select>
                             )}
+                            {moduleAssignment?.scope === "FACILITY" && siteSelector(moduleAssignment, null, module.title)}
                             <button type="button" aria-pressed={Boolean(moduleAssignment)}
                               onClick={() => toggleAllForResource(module.key, null)}
                               className={`border border-blue-700 px-3 py-2 text-xs font-black ${moduleAssignment ? "bg-blue-700 text-white" : "text-blue-800 hover:bg-blue-50"}`}>
@@ -138,18 +192,25 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                                       const lastPermission = Boolean(moduleAssignment && checked && assignment?.permissions.length === 1);
                                       return (
                                         <label key={action} className={`inline-flex min-h-9 min-w-0 items-center gap-2 border px-2 py-1.5 text-[11px] font-black sm:px-2.5 sm:py-2 sm:text-xs xl:min-w-[96px] ${checked ? "border-blue-700 bg-blue-50 text-blue-800" : "border-border bg-card text-slate-600"}`}>
-                                          <input className="shrink-0" type="checkbox" checked={checked} disabled={lastPermission} onChange={() => togglePermission(module.key, resource.key, action)} />
+                                          <input className="shrink-0" type="checkbox" checked={checked} disabled={lastPermission || ((assignment?.scope === "TEAM" || assignment?.scope === "DEPARTMENT") && action !== "VIEW")} onChange={() => togglePermission(module.key, resource.key, action)} />
                                           <span className="truncate">{ACTION_LABELS[action]}</span>
                                         </label>
                                       );
                                     })}
                                   </div>
-                                  <label className="block">
+                                  <div className="space-y-1">
                                     <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-400">Portée</span>
-                                    <select value={assignment?.scope ?? "OWN"} onChange={(event) => setScope(module.key, resource.key, event.target.value as ModulePermissionScope)} className="rounded-md h-10 w-full border border-border bg-card px-2 text-xs font-black text-slate-700 outline-none focus:border-blue-700">
-                                      {SCOPES.map((scope) => <option key={scope} value={scope}>{SCOPE_LABELS[scope]}</option>)}
+                                    <select aria-label={`Portée pour ${resource.title}`} value={assignment?.scope ?? "OWN"} onChange={(event) => setScope(module.key, resource.key, event.target.value as ModulePermissionScope)} className="rounded-md h-10 w-full border border-border bg-card px-2 text-xs font-black text-slate-700 outline-none focus:border-blue-700">
+                                      {SCOPES.map((scope) => <option key={scope} value={scope} disabled={!supportsResourceScope(scope, module.key, resource.key)}>{SCOPE_LABELS[scope]}</option>)}
                                     </select>
-                                  </label>
+                                    {override?.scope === "FACILITY" && siteSelector(override, resource.key, resource.title)}
+                                    {override?.scope === "DEPARTMENT" && departmentSelector(override, resource.title)}
+                                    {(override?.scope === "TEAM" || override?.scope === "DEPARTMENT") &&
+                                      <p className="text-xs text-muted-foreground">{supportsResourceScope(override.scope, module.key, resource.key)
+                                        ? "Consultation uniquement"
+                                        : "Ancienne attribution inactive pour cette ressource. Choisissez un périmètre pris en charge."}</p>}
+
+                                  </div>
                                 </div>
                               </div>
                             );
@@ -169,6 +230,13 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
   );
 }
 
+function supportsResourceScope(scope: ModulePermissionScope, moduleKey: string, resourceKey: string) {
+  if (scope === "TEAM") return moduleKey === "patients" && resourceKey === "patients";
+  if (scope === "DEPARTMENT") return moduleKey === "hr" && resourceKey === "assignments";
+  if (scope === "FACILITY") return moduleKey === "emergencies" && ["visits", "dashboard"].includes(resourceKey);
+  return true;
+}
+
 function normalize(value: any): ModulePermissionAssignment[] {
   return (Array.isArray(value) ? value : [])
     .map((item: any) => ({
@@ -176,6 +244,8 @@ function normalize(value: any): ModulePermissionAssignment[] {
       resourceKey: item?.resourceKey ?? null,
       permissions: Array.isArray(item?.permissions) ? item.permissions : [],
       scope: item?.scope ?? "OWN",
+      facilityId: item?.facilityId ?? null,
+      departmentId: item?.departmentId ?? null,
       active: item?.active !== false,
     }))
     .filter((item) => item.moduleKey && item.permissions.length);

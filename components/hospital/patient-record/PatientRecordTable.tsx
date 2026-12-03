@@ -1,8 +1,9 @@
 "use client";
 
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
 
-export function PatientRecordTable({ title, rows, billing, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; locale?: string }) {
+export function PatientRecordTable({ title, rows, billing, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; unavailable?: boolean; locale?: string }) {
   const columns = readablePatientColumns(rows);
 
   return (
@@ -26,7 +27,7 @@ export function PatientRecordTable({ title, rows, billing, locale = "fr" }: { ti
                 <tr key={row.id} className="border-t border-border">
                   {columns.map((column) => (
                     <td key={column} className="max-w-xs truncate px-4 py-3 text-sm font-semibold text-slate-700">
-                      {formatPatientValue(row[column])}
+                      {typeof row[column] === "string" && /^(status|type|gender|priority|method)$/.test(column) ? hospitalValueLabel(row[column], locale) : formatPatientValue(row[column])}
                     </td>
                   ))}
                   {billing && (
@@ -42,7 +43,7 @@ export function PatientRecordTable({ title, rows, billing, locale = "fr" }: { ti
           </table>
         </div>
       ) : (
-        <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{locale === "en" ? "No data." : "Aucune donnée."}</p>
+        <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{unavailable ? (locale === "en" ? "This section is unavailable." : "Cette section est indisponible.") : (locale === "en" ? "No data." : "Aucune donnée.")}</p>
       )}
     </div>
   );

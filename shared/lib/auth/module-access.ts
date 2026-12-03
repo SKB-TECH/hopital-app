@@ -42,6 +42,20 @@ export type ModulePermissionAssignment = {
 
 const ALL_MODULES = HOSPITAL_MODULES.map((module) => module.key);
 
+const READ_ONLY_MODULES: Partial<Record<HospitalRole, readonly string[]>> = {
+  DIRECTOR: ["reports", "patients", "admissions", "billing", "accounting", "hr", "inventory", "logistics", "procurement"],
+  AUDITOR: ["reports", "billing", "accounting", "inventory", "logistics", "administration"],
+  RECEPTIONIST: ["insurance"],
+  CASHIER: ["patients", "insurance"],
+  PHARMACIST: ["patients", "inventory"],
+  NURSE: ["patients", "appointments", "admissions", "pharmacy"],
+  MIDWIFE: ["patients", "admissions", "pharmacy"],
+  LAB_TECHNICIAN: ["patients"],
+  BIOLOGIST: ["patients"],
+  RADIOLOGIST: ["patients"],
+  STOREKEEPER: ["procurement", "pharmacy"],
+};
+
 const ROLE_ALIASES: Record<string, HospitalRole> = {
   CHIRURGIEN: "SURGEON",
   CHIRURGIENNE: "SURGEON",
@@ -96,27 +110,12 @@ function normalizeRoleName(value: any) {
 
 export function canAccessHospitalModule(user: any, moduleKey?: string) {
   if (!moduleKey) return false;
-  const roles = getUserRoles(user);
-  if (roles.includes("SUPER_ADMIN") || roles.includes("HOSPITAL_ADMIN")) return true;
-  const explicit = getModuleAssignments(user).filter((assignment) => assignment.moduleKey === moduleKey && assignment.active !== false);
-  if (explicit.length) {
-    return explicit.some((assignment) => assignment.permissions.includes("VIEW") || assignment.permissions.includes("ADMIN"));
-  }
-  if (!roles.length) return false;
-  return roles.some((role) => ROLE_MODULE_ACCESS[role]?.includes(moduleKey));
+  const module = HOSPITAL_MODULES.find((item) => item.key === moduleKey);
+  return Boolean(module?.resources.some((resource) => canAccessHospitalResource(user, moduleKey, resource.key)));
 }
 
 export function getAccessibleHospitalModules(user: any): HospitalModule[] {
-  const roles = getUserRoles(user);
-  if (roles.includes("SUPER_ADMIN") || roles.includes("HOSPITAL_ADMIN")) return HOSPITAL_MODULES;
-  const assignments = getModuleAssignments(user);
-  if (!roles.length && !assignments.length) return [];
-  const allowed = new Set(roles.flatMap((role) => ROLE_MODULE_ACCESS[role] ?? []));
-  return HOSPITAL_MODULES.filter((module) => {
-    const explicit = assignments.filter((assignment) => assignment.moduleKey === module.key && assignment.active !== false);
-    if (explicit.length) return explicit.some((assignment) => assignment.permissions.includes("VIEW") || assignment.permissions.includes("ADMIN"));
-    return allowed.has(module.key);
-  });
+  return HOSPITAL_MODULES.filter((module) => canAccessHospitalModule(user, module.key));
 }
 
 export function getFirstAccessibleHospitalModule(user: any) {
@@ -149,11 +148,21 @@ export function hasHospitalModulePermission(user: any, moduleKey?: string, resou
   if (moduleAssignments.length) {
     const exact = moduleAssignments.filter((assignment) => (assignment.resourceKey ?? null) === (resourceKey ?? null));
     const wildcard = moduleAssignments.filter((assignment) => !assignment.resourceKey);
-    return [...exact, ...wildcard].some((assignment) => assignment.permissions.includes("ADMIN") || assignment.permissions.includes(action));
+    return (exact.length ? exact : wildcard).some((assignment) => {
+      if (!assignment.permissions.includes("ADMIN") && !assignment.permissions.includes(action)) return false;
+      if (assignment.scope === "TEAM") return moduleKey === "patients" && resourceKey === "patients" && action === "VIEW";
+      if (assignment.scope === "DEPARTMENT") {
+        return moduleKey === "hr" && resourceKey === "assignments" && action === "VIEW" && Boolean(assignment.departmentId);
+      }
+      return true;
+    });
   }
 
-  const hasRoleAccess = roles.some((role) => ROLE_MODULE_ACCESS[role]?.includes(moduleKey));
-  if (!hasRoleAccess) return false;
+  const moduleRoles = roles.filter((role) => ROLE_MODULE_ACCESS[role]?.includes(moduleKey));
+  if (!moduleRoles.length) return false;
+  const changesData = ["CREATE", "UPDATE", "VALIDATE", "DELETE"].includes(action);
+  if (changesData && moduleRoles.every((role) => READ_ONLY_MODULES[role]?.includes(moduleKey))) return false;
+  if (action === "VALIDATE" && moduleKey === "laboratory" && resourceKey === "results") return roles.includes("BIOLOGIST");
   if (moduleKey === "accounting" && ["CREATE", "UPDATE", "VALIDATE"].includes(action)) {
     return roles.includes("ACCOUNTANT");
   }

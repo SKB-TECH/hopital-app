@@ -150,7 +150,7 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
     return (
       <div className="md:col-span-2">
         <p className="mb-2 text-sm font-semibold text-foreground">{field.label}</p>
-        <ModulePermissionsEditor value={value} roles={form?.roles} onChange={onChange} locale={locale} />
+        <ModulePermissionsEditor value={value} roles={form?.roles} organizationId={form?.organizationId} onChange={onChange} locale={locale} />
       </div>
     );
   }

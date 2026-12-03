@@ -1,25 +1,25 @@
 "use client";
 
-import { hospitalText } from "@/shared/config/hospital-i18n";
+import { hospitalText, hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue } from "./helpers";
 
 export function PatientRecordSummary({ patient, data, locale = "fr" }: { patient: any; data: any; locale?: string }) {
   return (
     <div>
       <h2 className="mb-5 text-2xl font-black text-slate-950">
-        {locale === "en" ? "Clinical and administrative summary" : "Synthèse clinique et administrative"}
+        {locale === "en" ? "Patient summary" : "Synthèse du patient"}
       </h2>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Info label={hospitalText("Nom", locale)} value={[patient?.firstName, patient?.lastName].filter(Boolean).join(" ")} />
-        <Info label={hospitalText("Genre", locale)} value={patient?.gender} />
+        <Info label={hospitalText("Genre", locale)} value={hospitalValueLabel(patient?.gender ?? "", locale)} />
         <Info label={hospitalText("Naissance", locale)} value={patient?.dateOfBirth} />
         <Info label={hospitalText("Groupe sanguin", locale)} value={patient?.bloodGroup} />
       </div>
       <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Info label={hospitalText("Consultations", locale)} value={(data.consultations ?? []).length} />
-        <Info label={hospitalText("Hospitalisations", locale)} value={(data.admissions ?? []).length} />
-        <Info label={locale === "en" ? "Lab tests" : "Examens labo"} value={(data.labOrders ?? []).length} />
-        <Info label={hospitalText("Factures", locale)} value={(data.invoices ?? []).length} />
+        {Array.isArray(data.consultations) && <Info label={hospitalText("Consultations", locale)} value={String(data.consultations.length)} />}
+        {Array.isArray(data.admissions) && <Info label={hospitalText("Hospitalisations", locale)} value={String(data.admissions.length)} />}
+        {Array.isArray(data.lab) && <Info label={locale === "en" ? "Lab tests" : "Examens labo"} value={String(data.lab.length)} />}
+        {Array.isArray(data.billing) && <Info label={hospitalText("Factures", locale)} value={String(data.billing.length)} />}
       </div>
       <div className="mt-6 grid gap-4 md:grid-cols-3">
         <Info label={locale === "en" ? "Allergies" : "Allergies"} value={formatPatientValue(patient?.allergies)} />

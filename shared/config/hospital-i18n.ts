@@ -447,8 +447,33 @@ export function hospitalUi(locale: HospitalLocale, key: string) {
   return values[key]?.[locale === "en" ? "en" : "fr"] ?? key;
 }
 
+const frenchValues: Record<string, string> = {
+  MALE: "Masculin", FEMALE: "Féminin", OTHER: "Autre", UNKNOWN: "Non renseigné",
+  SINGLE: "Célibataire", MARRIED: "Marié(e)", DIVORCED: "Divorcé(e)", WIDOWED: "Veuf ou veuve",
+  RECEPTIONIST: "Réceptionniste", SUPER_ADMIN: "Administrateur plateforme", HOSPITAL_ADMIN: "Administrateur hospitalier",
+  DIRECTOR: "Directeur", MEDICAL_DIRECTOR: "Directeur médical", DOCTOR: "Médecin", GENERAL_PRACTITIONER: "Médecin généraliste",
+  GYNECOLOGIST: "Gynécologue", OBSTETRICIAN: "Obstétricien", PEDIATRICIAN: "Pédiatre", SURGEON: "Chirurgien",
+  NURSE: "Infirmier", MIDWIFE: "Sage-femme", LAB_TECHNICIAN: "Technicien de laboratoire", BIOLOGIST: "Biologiste",
+  RADIOLOGIST: "Radiologue", PHARMACIST: "Pharmacien", CASHIER: "Caissier", ACCOUNTANT: "Comptable",
+  HR: "Ressources humaines", STOREKEEPER: "Magasinier", AUDITOR: "Auditeur", MEDICAL_RECORDS_OFFICER: "Gestionnaire des dossiers médicaux",
+  PATIENT: "Patient", OPEN: "Ouvert", CLOSED: "Clôturé", PLANNED: "Planifié", SCHEDULED: "Planifié",
+  ADMITTED: "Admis", DISCHARGED: "Sorti", CANCELLED: "Annulé", CANCELED: "Annulé", IN_PROGRESS: "En cours",
+  COMPLETED: "Terminé", WAITING: "En attente", CALLED: "Appelé", CHECKED_IN: "Arrivé", CONFIRMED: "Confirmé",
+  NO_SHOW: "Absent", REQUESTED: "Demandé", BOOKED: "Réservé", COMPLETED_BY_DOCTOR: "Terminé", MISSED: "Manqué", DONE: "Terminé", PENDING: "En attente", ACTIVE: "Actif", INACTIVE: "Inactif",
+  DRAFT: "Brouillon", VALIDATED: "Validé", SIGNED: "Signé", PRELIMINARY: "Préliminaire", APPROVED: "Approuvé",
+  REJECTED: "Rejeté", ISSUED: "Émis", PAID: "Payé", PARTIAL: "Partiellement payé", PARTIALLY_PAID: "Partiellement payé",
+  VOID: "Annulé", AVAILABLE: "Disponible", OCCUPIED: "Occupé", RESERVED: "Réservé", FREE: "Libre",
+  BLOCKED: "Bloqué", CLEANING: "En nettoyage", EMERGENCY: "Urgence", URGENT: "Urgent", CRITICAL: "Critique",
+  AMBULATORY: "Ambulatoire", INPATIENT: "Hospitalisation", PLANNED_HOSPITALIZATION: "Hospitalisation planifiée",
+  WALK_IN: "Sans rendez-vous", FOLLOW_UP: "Suivi", TRANSFER: "Transfert", CONSULTATION: "Consultation",
+  CASH: "Espèces", CARD: "Carte", MOBILE_MONEY: "Paiement mobile", BANK_TRANSFER: "Virement",
+};
+
+export function hospitalValueLabel(value: string, locale: HospitalLocale = "fr") {
+  return locale === "en" || !Object.hasOwn(frenchValues, value) ? value : frenchValues[value];
+}
+
 export function localizeHospitalResource(resource: HospitalResource, locale: HospitalLocale): HospitalResource {
-  if (locale !== "en") return resource;
   return {
     ...resource,
     title: hospitalText(resource.title, locale),
@@ -459,7 +484,6 @@ export function localizeHospitalResource(resource: HospitalResource, locale: Hos
 }
 
 export function localizeHospitalModule(module: HospitalModule, locale: HospitalLocale): HospitalModule {
-  if (locale !== "en") return module;
   return {
     ...module,
     title: hospitalText(module.title, locale),
@@ -474,7 +498,7 @@ function localizeField(field: HospitalField, locale: HospitalLocale): HospitalFi
     ...field,
     label: hospitalText(field.label, locale),
     placeholder: localizeDescription(field.placeholder, locale),
-    options: field.options?.map((option) => ({ ...option, label: hospitalText(option.label, locale) })),
+    options: field.options?.map((option) => ({ ...option, label: hospitalValueLabel(hospitalText(option.label, locale), locale) })),
   };
 }
 
