@@ -7,6 +7,7 @@ import { hospitalText, localizeHospitalModule } from "@/shared/config/hospital-i
 import { ROLE_MODULE_ACCESS, type HospitalRole, type ModulePermissionAction, type ModulePermissionAssignment, type ModulePermissionScope } from "@/shared/lib/auth/module-access";
 
 const ACTIONS: ModulePermissionAction[] = ["VIEW", "CREATE", "UPDATE", "VALIDATE", "DELETE", "PRINT", "EXPORT", "ADMIN"];
+const STANDARD_ACTIONS: ModulePermissionAction[] = ["VIEW", "CREATE", "UPDATE", "PRINT"];
 const SCOPES: ModulePermissionScope[] = ["OWN", "TEAM", "DEPARTMENT", "FACILITY", "ORGANIZATION"];
 const ACTION_LABELS: Record<ModulePermissionAction, string> = {
   VIEW: "Voir",
@@ -46,20 +47,20 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
   };
 
   const togglePermission = (moduleKey: string, resourceKey: string | null, permission: ModulePermissionAction) => {
-    const current = findAssignment(assignments, moduleKey, resourceKey);
+    const current = findAssignment(assignments, moduleKey, resourceKey) ?? findAssignment(assignments, moduleKey, null);
     const permissions = new Set(current?.permissions ?? []);
     permissions.has(permission) ? permissions.delete(permission) : permissions.add(permission);
     setAssignment({ moduleKey, resourceKey, permissions: Array.from(permissions), scope: current?.scope ?? "OWN", active: true });
   };
 
   const setScope = (moduleKey: string, resourceKey: string | null, scope: ModulePermissionScope) => {
-    const current = findAssignment(assignments, moduleKey, resourceKey);
+    const current = findAssignment(assignments, moduleKey, resourceKey) ?? findAssignment(assignments, moduleKey, null);
     setAssignment({ moduleKey, resourceKey, permissions: current?.permissions?.length ? current.permissions : ["VIEW"], scope, active: true });
   };
 
   const toggleAllForResource = (moduleKey: string, resourceKey: string | null) => {
     const current = findAssignment(assignments, moduleKey, resourceKey);
-    setAssignment({ moduleKey, resourceKey, permissions: current?.permissions?.length ? [] : ["VIEW", "CREATE", "UPDATE", "PRINT"], scope: current?.scope ?? "OWN", active: true });
+    setAssignment({ moduleKey, resourceKey, permissions: current?.permissions?.length ? [] : STANDARD_ACTIONS, scope: current?.scope ?? "OWN", active: true });
   };
 
   return (
@@ -86,18 +87,34 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                 </button>
                 {open && (
                   <div className="space-y-3 px-3 pb-4 sm:px-4">
-                    {modules.map((module) => (
+                    {modules.map((module) => {
+                      const moduleAssignment = findAssignment(assignments, module.key, null);
+                      return (
                       <div key={module.key} className="border border-border">
                         <div className="flex flex-col gap-3 border-b border-border bg-muted/55 px-3 py-3 md:flex-row md:items-center md:justify-between">
                           <div className="min-w-0">
                             <p className="text-sm font-black leading-tight text-slate-900">{module.title}</p>
                             <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-muted-foreground">{module.description}</p>
                           </div>
-                          <button type="button" onClick={() => toggleAllForResource(module.key, null)} className="border border-blue-700 px-3 py-2 text-xs font-black text-blue-800 hover:bg-blue-50">Tout module</button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {moduleAssignment && (
+                              <select aria-label={`Portée pour ${module.title}`} value={moduleAssignment.scope}
+                                onChange={(event) => setScope(module.key, null, event.target.value as ModulePermissionScope)}
+                                className="h-9 rounded-md border border-border bg-card px-2 text-xs font-semibold text-foreground">
+                                {SCOPES.map((scope) => <option key={scope} value={scope}>{SCOPE_LABELS[scope]}</option>)}
+                              </select>
+                            )}
+                            <button type="button" aria-pressed={Boolean(moduleAssignment)}
+                              onClick={() => toggleAllForResource(module.key, null)}
+                              className={`border border-blue-700 px-3 py-2 text-xs font-black ${moduleAssignment ? "bg-blue-700 text-white" : "text-blue-800 hover:bg-blue-50"}`}>
+                              Tout le module
+                            </button>
+                          </div>
                         </div>
                         <div className="divide-y divide-slate-100">
                           {module.resources.map((resource) => {
-                            const assignment = findAssignment(assignments, module.key, resource.key);
+                            const override = findAssignment(assignments, module.key, resource.key);
+                            const assignment = override ?? moduleAssignment;
                             return (
                               <div key={resource.key} className="space-y-3 px-3 py-3">
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -105,15 +122,23 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                                   <p className="text-sm font-black leading-tight text-slate-800">{resource.title}</p>
                                   <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">{resource.description}</p>
                                   </div>
-                                  <button type="button" onClick={() => toggleAllForResource(module.key, resource.key)} className="w-fit shrink-0 border border-blue-700 px-2.5 py-1.5 text-[11px] font-black text-blue-800 hover:bg-blue-50 sm:px-3 sm:py-2 sm:text-xs">{assignment?.permissions?.length ? "Retirer" : "Accès standard"}</button>
+                                  {moduleAssignment && !override ? (
+                                    <span className="text-xs text-muted-foreground">Hérite du module</span>
+                                  ) : (
+                                    <button type="button" onClick={() => toggleAllForResource(module.key, resource.key)}
+                                      className="w-fit shrink-0 border border-blue-700 px-2.5 py-1.5 text-[11px] font-black text-blue-800 hover:bg-blue-50 sm:px-3 sm:py-2 sm:text-xs">
+                                      {override ? moduleAssignment ? "Rétablir les droits du module" : "Retirer" : "Accès standard"}
+                                    </button>
+                                  )}
                                 </div>
                                 <div className="grid gap-3 xl:grid-cols-[1fr_180px] xl:items-start">
                                   <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:flex xl:flex-wrap">
                                     {ACTIONS.map((action) => {
                                       const checked = assignment?.permissions?.includes(action) ?? false;
+                                      const lastPermission = Boolean(moduleAssignment && checked && assignment?.permissions.length === 1);
                                       return (
                                         <label key={action} className={`inline-flex min-h-9 min-w-0 items-center gap-2 border px-2 py-1.5 text-[11px] font-black sm:px-2.5 sm:py-2 sm:text-xs xl:min-w-[96px] ${checked ? "border-blue-700 bg-blue-50 text-blue-800" : "border-border bg-card text-slate-600"}`}>
-                                          <input className="shrink-0" type="checkbox" checked={checked} onChange={() => togglePermission(module.key, resource.key, action)} />
+                                          <input className="shrink-0" type="checkbox" checked={checked} disabled={lastPermission} onChange={() => togglePermission(module.key, resource.key, action)} />
                                           <span className="truncate">{ACTION_LABELS[action]}</span>
                                         </label>
                                       );
@@ -131,7 +156,8 @@ export function ModulePermissionsEditor({ value, roles, onChange, locale = "fr" 
                           })}
                         </div>
                       </div>
-                    ))}
+                    );
+                    })}
                   </div>
                 )}
               </div>
@@ -156,7 +182,7 @@ function normalize(value: any): ModulePermissionAssignment[] {
 }
 
 function findAssignment(assignments: ModulePermissionAssignment[], moduleKey: string, resourceKey: string | null) {
-  return assignments.find((assignment) => assignment.moduleKey === moduleKey && (assignment.resourceKey ?? null) === resourceKey);
+  return assignments.find((assignment) => assignment.moduleKey === moduleKey && (assignment.resourceKey ?? null) === resourceKey && assignment.active !== false);
 }
 
 function keyOf(assignment: ModulePermissionAssignment) {
