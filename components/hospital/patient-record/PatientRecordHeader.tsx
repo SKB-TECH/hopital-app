@@ -1,10 +1,14 @@
 "use client";
 
+import { HospitalPrintIdentity, printHospitalPage } from "@/components/hospital/HospitalPrintIdentity";
+
 import { ArrowLeft, Printer } from "lucide-react";
 import { hospitalText } from "@/shared/config/hospital-i18n";
 
 export function PatientRecordHeader({ locale, patientId, fullName, medicalRecordNumber, photoUrl }: { locale: string; patientId?: string; fullName: string; medicalRecordNumber?: string; photoUrl?: string }) {
   return (
+    <>
+    <HospitalPrintIdentity />
     <div className="mb-6 flex items-center justify-between border border-border bg-card px-6 py-5">
       <div className="flex items-center gap-4">
         <a href={`/${locale}/hospital/patients`} className="border border-slate-300 p-2 hover:bg-slate-50" aria-label={locale === "en" ? "Back" : "Retour"}>
@@ -18,11 +22,12 @@ export function PatientRecordHeader({ locale, patientId, fullName, medicalRecord
           </p>
         </div>
       </div>
-      <button onClick={() => window.print()} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50">
+      <button onClick={printHospitalPage} className="print:hidden inline-flex h-11 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50">
         <Printer className="size-4" />
         {locale === "en" ? "Print" : "Imprimer"}
       </button>
     </div>
+    </>
   );
 }
 

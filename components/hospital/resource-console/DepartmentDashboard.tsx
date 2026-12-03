@@ -1,5 +1,7 @@
 "use client";
 
+import { printHospitalPage } from "@/components/hospital/HospitalPrintIdentity";
+
 import { Activity, AlertTriangle, Baby, BarChart3, CircleDollarSign, Clock3, HeartPulse, Loader2, Printer, TrendingUp, UsersRound } from "lucide-react";
 import { hospitalMetricLabel } from "@/shared/config/hospital-modules";
 import { formatValue } from "./utils";
@@ -80,7 +82,7 @@ function SurgeryControlDashboard({ data, columns, locale }: { data: Record<strin
             <h2 className="mt-1 text-2xl font-black text-slate-950">Tour de contrôle chirurgicale</h2>
             <p className="mt-1 text-sm font-semibold text-muted-foreground">Salles, statuts temps réel, checklist OMS, comptage et flux ambulatoire.</p>
           </div>
-          <button onClick={() => window.print()} className="inline-flex h-11 items-center justify-center gap-2 border border-blue-700 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800">
+          <button onClick={printHospitalPage} className="print:hidden inline-flex h-11 items-center justify-center gap-2 border border-blue-700 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800">
             <Printer className="size-4" /> Imprimer la vacation
           </button>
         </div>
@@ -196,7 +198,7 @@ function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<
             <h2 className="mt-1 text-2xl font-black text-slate-950">Salle de naissance</h2>
             <p className="mt-1 text-sm font-semibold text-muted-foreground">Partogramme, RCF/Toco, alertes et transitions mère-enfant.</p>
           </div>
-          <button onClick={() => window.print()} className="inline-flex h-11 items-center justify-center gap-2 border border-blue-700 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800">
+          <button onClick={printHospitalPage} className="print:hidden inline-flex h-11 items-center justify-center gap-2 border border-blue-700 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800">
             <Printer className="size-4" /> Imprimer la garde
           </button>
         </div>
@@ -322,7 +324,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
             <h2 className="mt-1 text-2xl font-black text-slate-950">Rapport des ventes médicaments</h2>
             <p className="mt-1 text-sm font-semibold text-muted-foreground">Médicament, quantité vendue, prix unitaire, total et encaissements.</p>
           </div>
-          <button onClick={() => window.print()} className="no-print inline-flex h-11 items-center justify-center gap-2 border border-blue-700 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800">
+          <button onClick={printHospitalPage} className="print:hidden no-print inline-flex h-11 items-center justify-center gap-2 border border-blue-700 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800">
             <Printer className="size-4" /> Imprimer le rapport
           </button>
         </div>

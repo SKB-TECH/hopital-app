@@ -1,5 +1,7 @@
 "use client";
 
+import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/HospitalPrintIdentity";
+
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -659,6 +661,7 @@ export default function HospitalResourceConsole() {
         <DashboardSidebar />
         <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
           <DashboardNavbar />
+        <HospitalPrintIdentity />
           <main className="p-8">
             <div className="border border-border bg-white p-16 text-center text-sm font-semibold text-muted-foreground dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
               <Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />
@@ -1157,7 +1160,6 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
     body { margin: 0; color: #0f172a; font-family: Arial, Helvetica, sans-serif; background: white; }
     .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; border-bottom: 1px solid ${brand.primary}; padding-bottom: 12px; }
     .brand { display: flex; align-items: center; gap: 12px; }
-    .brand img { width: 48px; height: 48px; object-fit: contain; }
     .brand h1 { margin: 0; color: ${brand.primary}; font-size: 17px; line-height: 1.2; }
     .meta { text-align: right; font-size: 11px; color: #475569; font-weight: 700; line-height: 1.7; }
     .title { margin: 18px 0 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
@@ -1179,7 +1181,6 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
 <body>
   <section class="header">
     <div class="brand">
-      <img src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.name)}" />
       <div>
         <h1>${escapeHtml(brand.name)}</h1>
       </div>
@@ -1201,7 +1202,7 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
 }
 
 function currentTenantPrintBrand() {
-  const fallback = { name: "Doclyn", logoUrl: "/images/doclyn-official.png", primary: "#1d4ed8", secondary: "#0f172a", accent: "#0284c7" };
+  const fallback = { name: hospitalPrintName(), primary: "#1d4ed8", secondary: "#0f172a", accent: "#0284c7" };
   if (typeof window === "undefined") return fallback;
   const rootStyle = window.getComputedStyle(document.documentElement);
   const stored = (() => {
@@ -1216,8 +1217,7 @@ function currentTenantPrintBrand() {
     return /^#[0-9a-f]{6}$/i.test(candidate) ? candidate : fallbackColor;
   };
   return {
-    name: String(stored?.tenant?.name || document.title || fallback.name),
-    logoUrl: String(stored?.branding?.logoUrl || fallback.logoUrl),
+    name: hospitalPrintName(stored?.tenant),
     primary: color(stored?.branding?.colors?.primary, "--primary", fallback.primary),
     secondary: color(stored?.branding?.colors?.secondary, "--secondary", fallback.secondary),
     accent: color(stored?.branding?.colors?.accent, "--accent", fallback.accent),
@@ -1474,7 +1474,7 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
   const photo = employeePhotoUrl(row);
 
   const printBadge = () => {
-    const html = employeeBadgeHtml(row, { primaryColor, accentColor });
+    const html = employeeBadgeHtml(row, { primaryColor, accentColor }, currentTenantPrintBrand().name);
     const frame = document.createElement("iframe");
     frame.style.position = "fixed";
     frame.style.right = "0";
@@ -1578,8 +1578,8 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
           <div className="absolute left-0 top-0 h-24 w-24" style={{ background: accentColor, clipPath: "polygon(0 0, 100% 0, 0 100%)" }} />
           <div className="absolute bottom-0 right-0 h-28 w-28" style={{ background: primaryColor, clipPath: "polygon(100% 0, 100% 100%, 0 100%)" }} />
           <div className="relative z-10 text-right">
-            <p className="text-xl font-black">Doclyn</p>
-            <p className="text-[10px] font-black uppercase text-muted-foreground">Hospital Staff</p>
+            <p className="text-xl font-black">{currentTenantPrintBrand().name}</p>
+            <p className="text-[10px] font-black uppercase text-muted-foreground">Personnel hospitalier</p>
           </div>
           <div className="relative z-10 mt-14">
             <p className="text-sm font-black uppercase text-muted-foreground">Conditions</p>
@@ -1600,7 +1600,7 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
   );
 }
 
-function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor: string }) {
+function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor: string }, hospital: string) {
   const fullName = employeeFullName(row);
   const photo = employeePhotoUrl(row);
   const initials = fullName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
@@ -1632,7 +1632,7 @@ function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor:
     <section class="badge front"><div class="ring"></div><div class="photo">${photo ? `<img src="${escapeAttr(photo)}" />` : escapeHtml(initials)}</div><div class="name"><strong>${escapeHtml(fullName)}</strong><span>${escapeHtml(row.position || row.department || "Personnel hospitalier")}</span></div><div class="infos"><div>ID : ${escapeHtml(row.employeeNumber || row.badgeNumber || "-")}</div><div>Tél : ${escapeHtml(row.phone || "-")}</div><div>Email : ${escapeHtml(row.email || "-")}</div></div><div class="barcode"><div></div></div></section>
     </main>
     <main class="print-page">
-    <section class="badge back"><div class="corner-a"></div><div class="corner-b"></div><div class="brand"><strong>Doclyn</strong><span>Hospital Staff</span></div><div class="terms"><h3>Conditions</h3><ul><li>Badge personnel obligatoire dans les zones hospitalières.</li><li>En cas de perte, informer immédiatement l’administration.</li><li>Ce badge reste propriété de l’établissement.</li></ul></div><div class="dates"><div>Date d’émission: ${escapeHtml(issued)}</div><div>Expiration: ${escapeHtml(expires)}</div></div><div class="sign">Signature autorisée</div></section>
+    <section class="badge back"><div class="corner-a"></div><div class="corner-b"></div><div class="brand"><strong>${escapeHtml(hospital)}</strong><span>Personnel hospitalier</span></div><div class="terms"><h3>Conditions</h3><ul><li>Badge personnel obligatoire dans les zones hospitalières.</li><li>En cas de perte, informer immédiatement l’administration.</li><li>Ce badge reste propriété de l’établissement.</li></ul></div><div class="dates"><div>Date d’émission: ${escapeHtml(issued)}</div><div>Expiration: ${escapeHtml(expires)}</div></div><div class="sign">Signature autorisée</div></section>
     </main>
   <script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`;
 }

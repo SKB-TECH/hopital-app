@@ -226,12 +226,12 @@ export default function DashboardSidebar() {
 
   return (
     <>
-      <aside className={`fixed left-0 top-0 z-50 hidden h-full border-r border-border bg-card transition-all duration-300 lg:block ${isCollapsed ? "w-[var(--workspace-sidebar-collapsed)]" : "w-[var(--workspace-sidebar-width)]"}`}>
+      <aside className={`print:hidden fixed left-0 top-0 z-50 hidden h-full border-r border-border bg-card transition-all duration-300 lg:block ${isCollapsed ? "w-[var(--workspace-sidebar-collapsed)]" : "w-[var(--workspace-sidebar-width)]"}`}>
         {sidebarContent}
       </aside>
 
       {isMobileOpen && (
-        <div className="fixed inset-0 z-[75] lg:hidden">
+        <div className="print:hidden fixed inset-0 z-[75] lg:hidden">
           <button aria-label="Fermer le menu" className="absolute inset-0 bg-slate-950/50" onClick={closeMobileSidebar} />
           <aside className="absolute bottom-0 left-0 top-0 w-[86vw] max-w-[var(--workspace-sidebar-width)] border-r border-border bg-card">
             {sidebarContent}

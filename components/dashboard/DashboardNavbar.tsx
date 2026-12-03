@@ -55,7 +55,7 @@ export default function DashboardNavbar() {
 
     return (
         <>
-            <header className="sticky top-0 z-40 bg-card border-b border-border">
+            <header className="print:hidden sticky top-0 z-40 bg-card border-b border-border">
                 <div className="flex items-center justify-between h-[var(--workspace-header-height)] px-4 sm:px-6 lg:px-8">
                     <button
                         onClick={() => isMobileOpen ? closeMobileSidebar() : openMobileSidebar()}
