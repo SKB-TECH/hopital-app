@@ -7,7 +7,7 @@ import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Activity, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, UploadCloud, UserRound, X } from "lucide-react";
+import { Activity, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
@@ -193,11 +193,34 @@ export default function HospitalResourceConsole() {
     setFormOpen(true);
   };
 
-  const openEdit = (row: any) => {
-    if (!canEditSelected || !allowsAccountingEdit(selected.endpoint, row.status)) return;
+  const openEdit = async (row: any) => {
+    if (!canEditSelected || !allowsResourceEdit(selected.endpoint, row.status)) return;
+    if (selected.endpoint === "/pricing/price-lists") {
+      try {
+        const response = await api.get(`${selected.endpoint}/${row.id}`);
+        row = response.data;
+      } catch (error) {
+        toast.error(readError(error));
+        return;
+      }
+    }
     setEditingRow(row);
     setForm(defaultForm(selected?.fields ?? [], row));
     setFormOpen(true);
+  };
+
+  const deletePricingRow = async (row: any) => {
+    if (posting || !window.confirm(`Supprimer « ${row.name} » ?`)) return;
+    setPosting(true);
+    try {
+      await api.delete(`${selected.endpoint}/${row.id}`);
+      toast.success("Élément supprimé.");
+      await load();
+    } catch (error) {
+      toast.error(readError(error));
+    } finally {
+      setPosting(false);
+    }
   };
 
   const openView = (row: any) => {
@@ -757,7 +780,7 @@ export default function HospitalResourceConsole() {
                     </thead>
                     <tbody>
                       {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsAccountingEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex items-center gap-2 border-l border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-accent"><CheckCircle2 className="size-4" />Clôturer</button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{(selected.endpoint === "/pricing/services" || (selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT")) && hasHospitalModulePermission(user, module.key, selected.key, "DELETE") && <button type="button" disabled={posting} onClick={() => void deletePricingRow(row)} className="border-l border-border px-3 py-2 text-red-700 hover:bg-red-50 disabled:opacity-50" title="Supprimer" aria-label="Supprimer"><Trash2 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex items-center gap-2 border-l border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-accent"><CheckCircle2 className="size-4" />Clôturer</button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
                       <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
@@ -950,7 +973,8 @@ function friendlyAiError(error: any) {
   return readError(error);
 }
 
-function allowsAccountingEdit(endpoint: string, status: unknown) {
+function allowsResourceEdit(endpoint: string, status: unknown) {
+  if (endpoint === "/pricing/price-lists") return status === "DRAFT";
   if (endpoint === "/accounting/entries") return status === "DRAFT";
   if (endpoint === "/accounting/pilotage/depenses") return status !== "PAID";
   return true;
