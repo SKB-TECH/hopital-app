@@ -27,6 +27,7 @@ import { AccountingReversalPanel } from "@/components/hospital/resource-console/
 import { EmergencyIdentityPanel } from "@/components/hospital/resource-console/EmergencyIdentityPanel";
 import { AccountingPeriodPanel } from "@/components/hospital/resource-console/AccountingPeriodPanel";
 import { AccountingReviewPanel } from "@/components/hospital/resource-console/AccountingReviewPanel";
+import { CashierDashboard } from "@/components/hospital/resource-console/CashierDashboard";
 import { DepartmentDashboard } from "@/components/hospital/resource-console/DepartmentDashboard";
 import { FieldInput } from "@/components/hospital/resource-console/FieldInput";
 import { ProfessionalError } from "@/components/hospital/resource-console/ProfessionalError";
@@ -369,7 +370,11 @@ export default function HospitalResourceConsole() {
         record: row ? contextRow : { dashboard: rows[0] ?? {}, sampleRows: rows.slice(0, 20) },
       });
       setAiDialog({ row: contextRow, result: response.data, loading: false, title, subtitle: selected.title });
-      toast.success("Analyse IA générée. Validation humaine obligatoire.");
+      if (response.data?.summary?.source === "DASHBOARD") {
+        toast.info("Les chiffres de caisse sont disponibles. La synthèse IA est indisponible.");
+      } else if (aiSummaryText(response.data?.summary)) {
+        toast.success("Synthèse disponible.");
+      }
     } catch (err: any) {
       const message = friendlyAiError(err);
       setAiDialog({ row: contextRow, result: { error: message }, loading: false, title, subtitle: selected.title });
@@ -779,7 +784,7 @@ export default function HospitalResourceConsole() {
                     <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 border border-slate-300 bg-card px-4 text-sm font-black text-slate-700 hover:bg-slate-50">Effacer</button>
                   </div>}
                 </div>
-                {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
+                {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
                   {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto">
                     <table className="w-full min-w-[960px]">
                     <thead className="border-b border-border bg-muted">
@@ -1326,6 +1331,7 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
       ].filter(Boolean).join("\n")
     : "";
   const isPatientProfile = result?.scope === "patients";
+  const isCashierAnalysis = result?.scope === "cashier";
   const riskText = isPatientProfile ? "" : aiRiskText(result?.risk);
   const codingText = isPatientProfile ? "" : aiCodingText(result?.coding);
   return (
@@ -1342,13 +1348,13 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
           <button type="button" aria-label="Fermer" onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-900"><X className="size-5" /></button>
         </div>
         <div className="space-y-4 p-4 sm:p-6">
-          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm font-medium text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Validation médicale obligatoire. L’IA aide à synthétiser, elle ne remplace pas le médecin.</div>
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm font-medium text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">{isCashierAnalysis ? "Vérifiez cette synthèse avec les données de caisse avant de l’utiliser." : "Validation médicale obligatoire. L’IA aide à synthétiser, elle ne remplace pas le médecin."}</div>
           {state.loading ? <div className="border border-border p-10 text-center text-sm font-bold text-muted-foreground dark:border-slate-800 dark:text-slate-300"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />Analyse IA en cours...</div> : result?.error ? <div className="border border-red-200 bg-red-50 p-4 text-sm font-black text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{result.error}</div> : (
             <div className="grid gap-4">
               {patientProfile && <AiResultBlock title="Informations du dossier" value={patientProfile} fallback="" />}
-              <AiResultBlock title="Synthèse métier" value={summaryText} fallback="La synthèse n’est pas disponible pour ce dossier." />
-              <AiResultBlock title="Alertes et risques" value={riskText} fallback={isPatientProfile ? "La fiche patient seule ne permet pas d’évaluer les risques cliniques." : "Aucune évaluation des risques disponible."} />
-              <AiResultBlock title="Aide au codage" value={codingText} fallback="Aucune suggestion de code disponible." />
+              <AiResultBlock title={result?.summary?.source === "DASHBOARD" ? "Récapitulatif des chiffres de caisse" : "Synthèse métier"} value={summaryText} fallback="La synthèse n’est pas disponible pour ce dossier." />
+              {!isCashierAnalysis && <AiResultBlock title="Alertes et risques" value={riskText} fallback={isPatientProfile ? "La fiche patient seule ne permet pas d’évaluer les risques cliniques." : "Aucune évaluation des risques disponible."} />}
+              {!isCashierAnalysis && <AiResultBlock title="Aide au codage" value={codingText} fallback="Aucune suggestion de code disponible." />}
             </div>
           )}
         </div>
@@ -2157,6 +2163,7 @@ function aiActionTitle(endpoint: string, fallback: string) {
   if (endpoint === "/prescriptions") return "Vérifier IA";
   if (endpoint === "/pharmacy/sales") return "Analyse IA vente";
   if (endpoint === "/billing/invoices") return "Analyse IA facture";
+  if (endpoint === "/billing/cashier-dashboard") return "Analyse de la régie de recettes";
   if (endpoint === "/pediatrics/growth") return "Lecture IA OMS";
   if (endpoint.startsWith("/logistics/")) return "Analyse IA logistique";
   if (endpoint.includes("dashboard") || endpoint.startsWith("/reports/")) return "Analyse IA dashboard";
