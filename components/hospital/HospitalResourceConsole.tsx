@@ -1322,24 +1322,24 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
   const codingText = aiCodingText(result?.coding);
   return (
     <div className="fixed inset-0 z-[95] bg-slate-950/50">
-      <div className="ml-auto h-full w-full max-w-4xl overflow-y-auto border-l border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-950">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-white px-7 py-5 dark:border-slate-800 dark:bg-slate-950">
+      <div role="dialog" aria-modal="true" aria-label={state.title || "Assistant IA"} className="ml-auto h-full w-full max-w-3xl overflow-y-auto border-l border-border bg-background">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-white px-4 py-4 sm:px-6 dark:border-slate-800 dark:bg-slate-950">
           <div className="flex items-center gap-4">
             <span className="flex size-12 items-center justify-center bg-blue-700 text-white"><BrainCircuit className="size-6" /></span>
             <div>
-              <h2 className="text-2xl font-black text-slate-950 dark:text-white">{state.title || "Assistant IA"}</h2>
+              <h2 className="text-lg font-semibold text-foreground">{state.title || "Assistant IA"}</h2>
               <p className="mt-1 text-sm font-semibold text-muted-foreground dark:text-slate-400">{[state.row?.patientName, state.row?.medicalRecordNumber].filter(Boolean).join(" · ") || state.subtitle || "Analyse métier"}</p>
             </div>
           </div>
-          <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-900"><X className="size-5" /></button>
+          <button type="button" aria-label="Fermer" onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-900"><X className="size-5" /></button>
         </div>
-        <div className="space-y-4 p-7">
-          <div className="border border-amber-300 bg-amber-50 p-4 text-sm font-black text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Validation médicale obligatoire. L’IA aide à synthétiser, elle ne remplace pas le médecin.</div>
+        <div className="space-y-4 p-4 sm:p-6">
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm font-medium text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Validation médicale obligatoire. L’IA aide à synthétiser, elle ne remplace pas le médecin.</div>
           {state.loading ? <div className="border border-border p-10 text-center text-sm font-bold text-muted-foreground dark:border-slate-800 dark:text-slate-300"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />Analyse IA en cours...</div> : result?.error ? <div className="border border-red-200 bg-red-50 p-4 text-sm font-black text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{result.error}</div> : (
             <div className="grid gap-4">
-              <AiResultBlock title="Synthèse métier" value={summaryText} />
-              <AiResultBlock title="Alertes et risques" value={riskText} />
-              <AiResultBlock title="Aide au codage" value={codingText} />
+              <AiResultBlock title="Synthèse métier" value={summaryText} fallback="La synthèse n’est pas disponible pour ce dossier." />
+              <AiResultBlock title="Alertes et risques" value={riskText} fallback="Aucune évaluation des risques disponible." />
+              <AiResultBlock title="Aide au codage" value={codingText} fallback="Aucune suggestion de code disponible." />
             </div>
           )}
         </div>
@@ -1349,80 +1349,44 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
 }
 
 function aiSummaryText(value: any) {
-  return aiText(value?.data?.summary || value?.summary || value?.data?.sections || value?.decision || value);
+  return aiText(value?.data?.summary ?? value?.summary ?? value?.data?.sections ?? value);
 }
 
 function aiRiskText(value: any) {
-  const alerts = Array.isArray(value?.alerts) ? value.alerts.map((alert: any) => [alert.severity, alert.code, alert.message].filter(Boolean).join(" · ")).join("\n") : "";
-  return [aiText(value?.decision), alerts].filter(Boolean).join("\n") || aiText(value);
+  const alerts = Array.isArray(value?.alerts) ? value.alerts.map((alert: any) => aiText(alert?.message)).filter(Boolean) : [];
+  return [aiText(value?.decision), ...alerts].filter(Boolean).join("\n");
 }
 
 function aiCodingText(value: any) {
-  const codes = Array.isArray(value?.data?.codes) ? value.data.codes.map((code: any) => [code.system, code.code, code.label].filter(Boolean).join(" · ")).join("\n") : "";
-  return codes || aiText(value?.decision || value);
+  const codes = Array.isArray(value?.data?.codes) ? value.data.codes.map((code: any) =>
+    [aiText(code?.system), aiText(code?.code), aiText(code?.label)].filter(Boolean).join(" · "),
+  ).filter(Boolean) : [];
+  return codes.join("\n") || aiText(value?.decision);
 }
 
-function AiResultBlock({ title, value }: { title: string; value: string }) {
-  return <section className="rounded-lg border border-border bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"><h3 className="text-sm font-black uppercase tracking-wide text-blue-700 dark:text-blue-300">{title}</h3><TypewriterText text={value || "Aucune recommandation générée."} /></section>;
+function AiResultBlock({ title, value, fallback }: { title: string; value: string; fallback: string }) {
+  return (
+    <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
+      <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+      <p className={`mt-2 whitespace-pre-wrap break-words text-sm leading-6 ${value ? "text-foreground" : "text-muted-foreground"}`}>{value || fallback}</p>
+    </section>
+  );
 }
 
-function TypewriterText({ text }: { text: string }) {
-  const words = useMemo(() => text.split(/(\s+)/).filter(Boolean), [text]);
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    setCount(0);
-    if (!words.length) return;
-    const timer = window.setInterval(() => {
-      setCount((current) => {
-        if (current >= words.length) {
-          window.clearInterval(timer);
-          return current;
-        }
-        return current + 1;
-      });
-    }, 18);
-    return () => window.clearInterval(timer);
-  }, [words]);
-  return <p className="mt-3 whitespace-pre-wrap text-sm font-semibold leading-7 text-slate-800 dark:text-slate-100">{words.slice(0, count).join("")}<span className="ml-0.5 inline-block h-4 w-1 animate-pulse bg-blue-600 align-middle" /></p>;
-}
-
-function aiText(value: any): string {
-  if (value === null || value === undefined || value === "") return "";
-  if (typeof value === "string") return cleanAiString(value);
+function aiText(value: unknown): string {
   if (Array.isArray(value)) return value.map(aiText).filter(Boolean).join("\n");
-  if (typeof value === "object") {
-    const preferred = [
-      value.answer,
-      value.decision,
-      value.message,
-      value.data?.summary,
-      value.data?.sections,
-      value.data?.codes,
-      value.alerts,
-      value.summary,
-      value.result,
-      value.content,
-      value.text,
-    ].map(aiText).find(Boolean);
-    if (preferred) return preferred;
-    return Object.entries(value)
-      .filter(([key]) => !["status", "disclaimer", "clinicalValidationRequired", "scope", "title"].includes(key))
-      .map(([key, item]) => detailLabel(key) + ": " + aiText(item))
-      .filter((line) => !line.endsWith(": "))
-      .join("\n");
-  }
-  return String(value);
-}
+  if (typeof value !== "string") return "";
+  if (/module doclyn\s*:|contexte métier nettoyé|["'](?:requestedBy|organizationId|medicalRecordNumber|createdAt|firstName)["']\s*:|^\s*[{[]/i.test(value)) return "";
 
-function cleanAiString(value: string) {
   return value
-    .replace(new RegExp("<\\/?(div|p|br|li|tr|table|thead|tbody|th|td)[^>]*>", "gi"), " ")
-    .replace(new RegExp("<[^>]+>", "g"), "")
-    .replace(new RegExp("&nbsp;", "g"), " ")
-    .replace(new RegExp("&amp;", "g"), "&")
-    .replace(new RegExp("&lt;", "g"), "<")
-    .replace(new RegExp("&gt;", "g"), ">")
-    .replace(new RegExp("\\s+", "g"), " ")
+    .replace(/<\/(?:p|div|li|tr)>|<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 function MissingPricingDialog({ state, posting, locale, onChange, onClose, onSubmit }: { state: MissingPricingState; posting: boolean; locale: string; onChange: (state: MissingPricingState) => void; onClose: () => void; onSubmit: () => void }) {
