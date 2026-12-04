@@ -1,0 +1,32 @@
+name: Installateur Doclyn Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Générer l’installateur Windows
+        run: npm run make:windows
+      - name: Mettre à disposition l’installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Doclyn-Setup-Windows-x64
+          path: desktop/out/make/**/Doclyn-Setup.exe
+          if-no-files-found: error
