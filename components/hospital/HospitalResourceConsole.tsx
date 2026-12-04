@@ -1318,8 +1318,16 @@ function escapeHtml(value: any) {
 function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: any; loading: boolean; title?: string; subtitle?: string }; onClose: () => void }) {
   const result = state.result;
   const summaryText = aiSummaryText(result?.summary);
-  const riskText = aiRiskText(result?.risk);
-  const codingText = aiCodingText(result?.coding);
+  const patientProfile = result?.scope === "patients" && state.row
+    ? [
+        typeof state.row.bloodGroup === "string" && /^[ABO]{1,2}[+-]$/.test(state.row.bloodGroup) ? `Groupe sanguin renseigné · ${state.row.bloodGroup}` : "",
+        typeof state.row.dateOfBirth === "string" && Number.isFinite(Date.parse(state.row.dateOfBirth))
+          ? `Date de naissance · ${new Intl.DateTimeFormat("fr-CD", { dateStyle: "long", timeZone: "UTC" }).format(new Date(state.row.dateOfBirth))}` : "",
+      ].filter(Boolean).join("\n")
+    : "";
+  const isPatientProfile = result?.scope === "patients";
+  const riskText = isPatientProfile ? "" : aiRiskText(result?.risk);
+  const codingText = isPatientProfile ? "" : aiCodingText(result?.coding);
   return (
     <div className="fixed inset-0 z-[95] bg-slate-950/50">
       <div role="dialog" aria-modal="true" aria-label={state.title || "Assistant IA"} className="ml-auto h-full w-full max-w-3xl overflow-y-auto border-l border-border bg-background">
@@ -1337,8 +1345,9 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
           <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm font-medium text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Validation médicale obligatoire. L’IA aide à synthétiser, elle ne remplace pas le médecin.</div>
           {state.loading ? <div className="border border-border p-10 text-center text-sm font-bold text-muted-foreground dark:border-slate-800 dark:text-slate-300"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />Analyse IA en cours...</div> : result?.error ? <div className="border border-red-200 bg-red-50 p-4 text-sm font-black text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{result.error}</div> : (
             <div className="grid gap-4">
+              {patientProfile && <AiResultBlock title="Informations du dossier" value={patientProfile} fallback="" />}
               <AiResultBlock title="Synthèse métier" value={summaryText} fallback="La synthèse n’est pas disponible pour ce dossier." />
-              <AiResultBlock title="Alertes et risques" value={riskText} fallback="Aucune évaluation des risques disponible." />
+              <AiResultBlock title="Alertes et risques" value={riskText} fallback={isPatientProfile ? "La fiche patient seule ne permet pas d’évaluer les risques cliniques." : "Aucune évaluation des risques disponible."} />
               <AiResultBlock title="Aide au codage" value={codingText} fallback="Aucune suggestion de code disponible." />
             </div>
           )}
@@ -1349,7 +1358,7 @@ function ConsultationAiDialog({ state, onClose }: { state: { row: any; result?: 
 }
 
 function aiSummaryText(value: any) {
-  return aiText(value?.data?.summary ?? value?.summary ?? value?.data?.sections ?? value);
+  return [value?.data?.summary, value?.summary, value?.data?.clinicalSynthesis, value?.data?.sections, value].map(aiText).find(Boolean) ?? "";
 }
 
 function aiRiskText(value: any) {
