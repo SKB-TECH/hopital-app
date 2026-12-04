@@ -42,26 +42,29 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
   const primary = bestChartColumn(complex, data);
   const secondary = complex.filter((column) => column.key !== primary?.key);
   const alerts = simple.filter((column) => isAlertMetric(column.key, data?.[column.key]));
-  const metrics = (simple.length ? simple : columns.slice(0, 4)).slice(0, 4);
-  const sideColumn = secondary[0];
+  const metrics = simple.filter((column) => data[column.key] != null);
+  const sideColumn = secondary.find((column) => rowsFromValue(data?.[column.key]).length > 0);
+  const detailColumns = secondary.filter((column) => column !== sideColumn && rowsFromValue(data?.[column.key]).length > 0);
   const hasSidePanel = alerts.length > 0 || Boolean(sideColumn && rowsFromValue(data?.[sideColumn.key]).length > 0);
 
   return (
     <div className="space-y-5 bg-background dark:bg-background sm:p-0">
-      <section className={metricGridClass(metrics.length)}>
+      {metrics.length > 0 && <section aria-label="Indicateurs" className={metricGridClass(metrics.length)}>
         {metrics.map((column, index) => (
           <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={data?.[column.key]} tone={TONES[index % TONES.length]} />
         ))}
-      </section>
+      </section>}
 
-      <section className={hasSidePanel ? "grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]" : "grid gap-5"}>
-        <MainChartPanel column={primary} data={data} fallbackColumns={simple} locale={locale} />
+      {(primary || hasSidePanel) && <section className={primary && hasSidePanel ? "grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]" : "grid gap-5"}>
+        {primary && <MainChartPanel column={primary} data={data} locale={locale} />}
         {hasSidePanel ? <SidePanel alerts={alerts} column={sideColumn} data={data} locale={locale} /> : null}
-      </section>
+      </section>}
 
-      {secondary.slice(1).length ? (
-        <section className={compactGridClass(secondary.slice(1).length)}>
-          {secondary.slice(1, 4).map((column) => <CompactDataPanel key={column.key} title={displayLabel(column)} value={data?.[column.key]} locale={locale} />)}
+      {!metrics.length && !primary && !hasSidePanel && <p className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
+
+      {detailColumns.length ? (
+        <section className={compactGridClass(detailColumns.length)}>
+          {detailColumns.map((column) => <CompactDataPanel key={column.key} title={displayLabel(column)} value={data?.[column.key]} locale={locale} />)}
         </section>
       ) : null}
     </div>
@@ -446,20 +449,20 @@ function SummaryLine({ label, value, strong = false }: { label: string; value: s
 function DashboardMetric({ label, name, value, tone }: { label: string; name: string; value: unknown; tone: Tone }) {
   const metricValue = value == null ? null : metricNumber(value);
   return (
-    <article className="rounded-lg border border-border bg-card p-5">
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="text-sm font-medium text-muted-foreground">{label}</h3>
-        <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${toneClass[tone]}`}>{metricIcon(name)}</span>
+    <article className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="flex items-center gap-3">
+        <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${toneClass[tone]}`}>{metricIcon(name)}</span>
+        <h3 className="min-w-0 break-words text-sm font-medium text-muted-foreground">{label}</h3>
       </div>
-      <p className="mt-3 break-words text-2xl font-bold tracking-tight text-foreground tabular-nums">
-        {metricValue == null ? "—" : formatDashboardNumber(metricValue)}
+      <p className="mt-4 break-words text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl">
+        {metricValue == null ? (typeof value === "string" ? value : "—") : formatDashboardNumber(metricValue)}
         {metricValue != null && isPercentageMetric(name) ? <span className="ml-1 text-sm text-muted-foreground">%</span> : null}
       </p>
     </article>
   );
 }
 
-function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: DashboardColumn; data: Record<string, any>; fallbackColumns: DashboardColumn[]; locale: string }) {
+function MainChartPanel({ column, data, locale }: { column: DashboardColumn; data: Record<string, any>; locale: string }) {
   if (column && (column.key === "cashierPerformance" || column.key === "invoices")) {
     const documents = rowsFromValue(data?.[column.key]);
     if (documents.some((row) => row.currency)) {
@@ -482,17 +485,16 @@ function MainChartPanel({ column, data, fallbackColumns, locale }: { column?: Da
       </section>;
     }
   }
-  const sourceRows = column ? rowsFromValue(data?.[column.key]) : fallbackColumns.map((item) => ({ label: displayLabel(item), value: data?.[item.key] }));
+  const sourceRows = rowsFromValue(data?.[column.key]);
   const rows = sourceRows.filter((row) => findNumericValue(row) != null && Number.isFinite(Number(findNumericValue(row))));
   const points = chartPoints(rows, 740, 250);
-  const title = column ? displayLabel(column) : (locale === "en" ? "Operational overview" : "Vue opérationnelle");
+  const title = displayLabel(column);
 
   return (
     <section className="rounded-lg border border-border bg-white p-5 dark:border-slate-800 dark:bg-card dark:shadow-none">
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-base font-black text-slate-950 dark:text-white">{title}</h3>
-          <p className="mt-1 text-xs font-semibold text-slate-400 dark:text-slate-500">{locale === "en" ? "Consolidated trend" : "Tendance consolidée"}</p>
+          <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><BarChart3 className="size-4 text-[var(--navigation-active-ink)]" />{title}</h3>
         </div>
       </div>
       {rows.length ? <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-secondary/15 to-card">
@@ -546,7 +548,7 @@ function CompactDataPanel({ title, value, locale = "fr" }: { title: string; valu
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h3 className="font-black text-slate-950">{title}</h3>
+        <h3 className="font-semibold text-foreground">{title}</h3>
       </div>
       {title === hospitalMetricLabel("salesLines") ? <SalesLinesTable rows={rowsFromValue(value)} /> : chartable.length >= 2 ? <RankedBars rows={chartable} /> : <KeyValueRows rows={rows} locale={locale} />}
     </section>

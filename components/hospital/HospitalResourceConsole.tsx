@@ -733,10 +733,10 @@ export default function HospitalResourceConsole() {
 
           <div className="space-y-6">
               <section className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
-                <div className={isDashboard ? "" : "border-b border-border px-6 py-5"}>
-                  <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
+                <div className={isDashboard ? "rounded-xl border border-border bg-card p-4 sm:p-5" : "border-b border-border px-4 py-5 sm:px-6"}>
+                  <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
                     <div>
-                      <h2 className="text-[27px] font-bold leading-tight tracking-tight text-foreground">{selected.title}</h2>
+                      <h2 className="text-xl font-semibold sm:text-2xl leading-tight tracking-tight text-foreground">{selected.title}</h2>
                       <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{selected.description}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -744,38 +744,38 @@ export default function HospitalResourceConsole() {
                         className="h-11 rounded-md border border-border bg-card px-4 text-sm font-semibold">
                         {scheduleView === "board" ? "Vue liste" : "Vue planning"}
                       </button>}
-                      {canCreateSelected && <button onClick={openCreate} className="inline-flex h-11 items-center gap-2 bg-blue-700 px-4 text-sm font-black text-white hover:bg-blue-800"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
-                      {selected.endpoint === "/pediatrics/who-growth-standards" && canCreateSelected && <label className="inline-flex h-11 cursor-pointer items-center gap-2 border border-emerald-600 bg-emerald-50 px-4 text-sm font-black text-emerald-800 hover:bg-emerald-100">
+                      {canCreateSelected && <button onClick={openCreate} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
+                      {selected.endpoint === "/pediatrics/who-growth-standards" && canCreateSelected && <label className="inline-flex min-h-10 rounded-lg cursor-pointer items-center gap-2 border border-emerald-600 bg-emerald-50 px-4 text-sm font-black text-emerald-800 hover:bg-emerald-100">
                         {importingWho ? <Loader2 className="size-4 animate-spin" /> : <UploadCloud className="size-4" />}
                         Importer OMS
                         <input type="file" accept=".xlsx,.xls,.json,.csv,.txt,text/csv,application/json" className="hidden" disabled={importingWho} onChange={(event) => { importWhoGrowthFile(event.target.files?.[0]); event.currentTarget.value = ""; }} />
                       </label>}
-                      {selected.endpoint === "/hr/attendance-events" && <button onClick={() => router.push(`/${locale}/attendance-kiosk`)} className="inline-flex h-11 items-center gap-2 bg-slate-950 px-4 text-sm font-black text-white hover:bg-slate-800"><Smartphone className="size-4" />Kiosque présence</button>}
-                      {module.key === "reception" && <button onClick={() => router.push(`/${locale}/doctor/waiting-room`)} className="inline-flex h-11 items-center gap-2 bg-slate-950 px-4 text-sm font-black text-white hover:bg-slate-800"><Activity className="size-4" />Gérer les appels</button>}
-                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/waiting-room/display`, "_blank", "noopener,noreferrer")} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><Monitor className="size-4" />Écran TV</button>}
-                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-card px-4 text-sm font-black text-blue-800 hover:bg-blue-50"><Printer className="size-4" />Impression tickets</button>}
-                      {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-card px-4 text-sm font-black text-blue-800 hover:bg-blue-50"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
-                      {!isDashboard && <button onClick={printCurrentList} disabled={posting || loading} className="inline-flex h-11 items-center gap-2 border border-blue-700 bg-card px-4 text-sm font-black text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}Imprimer la liste</button>}
-                      <button onClick={load} className="inline-flex h-11 items-center gap-2 border border-slate-300 bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><RefreshCcw className="size-4" />{hospitalUi(locale, "refresh")}</button>
+                      {selected.endpoint === "/hr/attendance-events" && <button onClick={() => router.push(`/${locale}/attendance-kiosk`)} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-slate-950 px-4 text-sm font-black text-white hover:bg-slate-800"><Smartphone className="size-4" />Kiosque présence</button>}
+                      {module.key === "reception" && <button onClick={() => router.push(`/${locale}/doctor/waiting-room`)} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-slate-950 px-4 text-sm font-black text-white hover:bg-slate-800"><Activity className="size-4" />Gérer les appels</button>}
+                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/waiting-room/display`, "_blank", "noopener,noreferrer")} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><Monitor className="size-4" />Écran TV</button>}
+                      {module.key === "reception" && <button onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><Printer className="size-4" />Impression tickets</button>}
+                      {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
+                      {!isDashboard && <button onClick={printCurrentList} disabled={posting || loading} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}Imprimer la liste</button>}
+                      <button onClick={load} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><RefreshCcw className="size-4" />{hospitalUi(locale, "refresh")}</button>
                     </div>
                   </div>
-                  {!isDashboard && <div className={`mt-5 grid gap-3 ${statusOptions.length ? "lg:grid-cols-[minmax(260px,1fr)_170px_170px_180px_auto]" : "lg:grid-cols-[minmax(260px,1fr)_170px_170px_auto]"}`}>
-                    <label className="flex h-12 items-center gap-3 border border-border bg-muted/55 px-4 focus-within:border-blue-700 focus-within:bg-white">
+                  {!isDashboard && <div className={`mt-5 grid gap-3 ${statusOptions.length ? "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_155px_auto]" : "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_auto]"}`}>
+                    <label className="flex h-12 items-center gap-3 rounded-lg border border-border bg-muted/55 px-4 focus-within:border-ring focus-within:bg-card">
                       <Search className="size-5 shrink-0 text-slate-400" />
                       <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={selected.endpoint === "/billing/daily-summary" ? "Date (AAAA-MM-JJ) ou devise" : "Recherche globale: patient, dossier, médicament, référence..."} className="w-full min-w-0 bg-transparent text-sm font-semibold outline-none" />
                     </label>
-                    <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
+                    <label className="h-12 rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
                       <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Du</span>
-                      <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none" />
+                      <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="w-full bg-transparent text-sm font-medium text-foreground outline-none" />
                     </label>
-                    <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
+                    <label className="h-12 rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
                       <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Au</span>
-                      <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none" />
+                      <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="w-full bg-transparent text-sm font-medium text-foreground outline-none" />
                     </label>
                     {statusOptions.length ? (
-                      <label className="h-12 border border-border bg-muted/55 px-3 py-1 focus-within:border-blue-700 focus-within:bg-white">
+                      <label className="h-12 rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
                         <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Statut</span>
-                        <Select value={statusFilter} onValueChange={(selection) => setStatusFilter(selection)} className="w-full bg-transparent text-sm font-black text-slate-800 outline-none">
+                        <Select value={statusFilter} onValueChange={(selection) => setStatusFilter(selection)} className="w-full bg-transparent text-sm font-medium text-foreground outline-none">
                           <SelectOption value="">Tous</SelectOption>
                           {statusOptions.map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}
                         </Select>
@@ -939,13 +939,13 @@ export default function HospitalResourceConsole() {
 
           {formOpen && (
             <div className="fixed inset-0 z-[70] bg-slate-950/40">
-              <div className="ml-auto h-full w-full overflow-y-auto border-l border-border bg-card shadow-2xl xl:max-w-6xl">
+              <div role="dialog" aria-modal="true" aria-labelledby="hospital-form-title" className="ml-auto flex h-full w-full flex-col overflow-y-auto border-l border-border bg-card shadow-2xl xl:max-w-5xl">
                 <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
                   <div>
-                    <h2 className="text-2xl font-black text-slate-950">{editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
+                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
                     <p className="mt-1 text-sm font-semibold text-muted-foreground">{selected.title}</p>
                   </div>
-                  <button onClick={() => setFormOpen(false)} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
+                  <button type="button" aria-label="Fermer le formulaire" onClick={() => setFormOpen(false)} className="rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
                   {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
