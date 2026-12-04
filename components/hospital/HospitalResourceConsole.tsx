@@ -773,13 +773,13 @@ export default function HospitalResourceConsole() {
                       <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="w-full bg-transparent text-sm font-medium text-foreground outline-none" />
                     </label>
                     {statusOptions.length ? (
-                      <label className="h-12 rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
+                      <div className="flex min-h-12 min-w-0 flex-col justify-center rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
                         <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Statut</span>
-                        <Select value={statusFilter} onValueChange={(selection) => setStatusFilter(selection)} className="w-full bg-transparent text-sm font-medium text-foreground outline-none">
+                        <Select aria-label="Statut" value={statusFilter} onValueChange={(selection) => setStatusFilter(selection)} className="h-6 min-h-0 rounded-none border-0 bg-transparent p-0 font-medium focus-visible:ring-0">
                           <SelectOption value="">Tous</SelectOption>
                           {statusOptions.map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}
                         </Select>
-                      </label>
+                      </div>
                     ) : null}
                     <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">Effacer</button>
                   </div>}
