@@ -38,11 +38,18 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
   }
 
   const simple = columns.filter((column) => isSimpleDashboardValue(data?.[column.key]));
-  const complex = columns.filter((column) => !isSimpleDashboardValue(data?.[column.key]));
+  const reportKeys = ["finance", "revenueByModule", "pharmacyStock"];
+  const reportColumns = columns.filter((column) => reportKeys.includes(column.key) && !isSimpleDashboardValue(data?.[column.key]));
+  const complex = columns.filter((column) => !reportKeys.includes(column.key) && !isSimpleDashboardValue(data?.[column.key]));
   const primary = bestChartColumn(complex, data);
   const secondary = complex.filter((column) => column.key !== primary?.key);
   const alerts = simple.filter((column) => isAlertMetric(column.key, data?.[column.key]));
-  const metrics = simple.filter((column) => data[column.key] != null);
+  const metrics = simple.filter((column) => data[column.key] != null)
+    .map((column) => ({ ...column, value: data[column.key] }));
+  const occupancyRate = data.bedOccupancy?.occupancyRate;
+  if (columns.some((column) => column.key === "bedOccupancy") && typeof occupancyRate === "number" && Number.isFinite(occupancyRate)) {
+    metrics.push({ key: "bedOccupancyRate", label: hospitalMetricLabel("bedOccupancyRate"), value: occupancyRate });
+  }
   const sideColumn = secondary.find((column) => rowsFromValue(data?.[column.key]).length > 0);
   const detailColumns = secondary.filter((column) => column !== sideColumn && rowsFromValue(data?.[column.key]).length > 0);
   const hasSidePanel = alerts.length > 0 || Boolean(sideColumn && rowsFromValue(data?.[sideColumn.key]).length > 0);
@@ -51,7 +58,7 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
     <div className="space-y-5 bg-background dark:bg-background sm:p-0">
       {metrics.length > 0 && <section aria-label="Indicateurs" className={metricGridClass(metrics.length)}>
         {metrics.map((column, index) => (
-          <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={data?.[column.key]} tone={TONES[index % TONES.length]} />
+          <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={column.value} tone={TONES[index % TONES.length]} />
         ))}
       </section>}
 
@@ -60,7 +67,13 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
         {hasSidePanel ? <SidePanel alerts={alerts} column={sideColumn} data={data} locale={locale} /> : null}
       </section>}
 
-      {!metrics.length && !primary && !hasSidePanel && <p className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
+      {!metrics.length && !primary && !hasSidePanel && !reportColumns.length && <p className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
+
+      {reportColumns.length > 0 && (
+        <div className={compactGridClass(reportColumns.length)}>
+          {reportColumns.map((column) => <ReportAmounts key={column.key} column={column} value={data[column.key]} />)}
+        </div>
+      )}
 
       {detailColumns.length ? (
         <section className={compactGridClass(detailColumns.length)}>
@@ -68,6 +81,39 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
         </section>
       ) : null}
     </div>
+  );
+}
+
+function ReportAmounts({ column, value }: { column: DashboardColumn; value: Record<string, unknown> | unknown[] }) {
+  const items = column.key === "revenueByModule"
+    ? rowsFromValue(value).map((row) => ({
+        label: rowLabel(row),
+        value: row.currency ? formatMoney(row.total, row.currency) : "—",
+      }))
+    : Object.entries(value).map(([key, amount]) => ({
+        label: humanize(key),
+        value: Array.isArray(amount)
+          ? amount.filter((entry) => entry.currency && entry.amount != null)
+              .map((entry) => formatMoney(entry.amount, entry.currency)).join(" · ") || "—"
+          : key === "inventoryValue" && amount != null
+            ? `${formatValue(amount)} · devise non renseignée`
+            : formatValue(amount),
+      }));
+
+  return (
+    <section className="rounded-xl border border-border bg-card p-5">
+      <h3 className="text-base font-semibold text-foreground">{displayLabel(column)}</h3>
+      {items.length ? (
+        <dl className="mt-3 divide-y divide-border">
+          {items.map((item, index) => (
+            <div key={`${item.label}-${index}`} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
+              <dt className="text-muted-foreground">{item.label}</dt>
+              <dd className="font-semibold tabular-nums text-foreground">{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : <p className="mt-3 text-sm text-muted-foreground">Aucune donnée disponible.</p>}
+    </section>
   );
 }
 

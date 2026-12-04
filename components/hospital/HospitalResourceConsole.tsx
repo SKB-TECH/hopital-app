@@ -14,7 +14,7 @@ import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
 import { hospitalBooleanLabel, hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
-import { printService } from "@/shared/services/print.service";
+import { isDoclynDesktop, printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
 import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, getUserRoles, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
 import type { OperationAction, OperationKind, OperationState } from "@/components/hospital/resource-console/types";
@@ -1288,6 +1288,12 @@ function printableColumns(endpoint: string, columns: { key: string; label: strin
 }
 
 function printHtmlInFrame(html: string) {
+  if (isDoclynDesktop()) {
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    window.open(`${url}#doclyn-report-preview`, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 300_000);
+    return;
+  }
   document.getElementById("doclyn-list-print-frame")?.remove();
   const frame = document.createElement("iframe");
   frame.id = "doclyn-list-print-frame";

@@ -19,6 +19,10 @@ export type GeneratePrintPayload = {
   includeBarcode?: boolean;
 };
 
+export function isDoclynDesktop() {
+  return typeof navigator !== "undefined" && /\bElectron\//i.test(navigator.userAgent);
+}
+
 export const printService = {
   async templates(): Promise<{ templates: PrintTemplate[]; grouped: Record<string, PrintTemplate[]> }> {
     const response = await api.get("/print/templates");
@@ -40,10 +44,11 @@ export const printService = {
     }
 
     window.open(url, "_blank", "noopener,noreferrer");
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setTimeout(() => URL.revokeObjectURL(url), isDoclynDesktop() ? 300_000 : 60_000);
   },
 
   async print(payload: GeneratePrintPayload) {
+    if (isDoclynDesktop()) return this.openPdf(payload);
     const response = await api.post("/print/generate?disposition=inline", payload, { responseType: "blob" });
     const blob = new Blob([response.data], { type: "application/pdf" });
     const url = URL.createObjectURL(blob);

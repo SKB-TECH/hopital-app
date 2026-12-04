@@ -1,4 +1,4 @@
-import { app, BrowserWindow, net } from 'electron';
+import { app, BrowserWindow, dialog, Menu, net } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import { fileURLToPath } from 'node:url';
 
@@ -6,6 +6,7 @@ const portalUrl = 'https://doclyn.app/';
 const portalOrigins = new Set(['https://doclyn.app', 'https://www.doclyn.app']);
 const retryUrl = 'https://doclyn.app/?desktop-retry=1';
 const disconnectedPage = fileURLToPath(new URL('./disconnected.html', import.meta.url));
+const windowsIcon = fileURLToPath(new URL('../assets/doclyn.ico', import.meta.url));
 const webPreferences = {
   contextIsolation: true,
   nodeIntegration: false,
@@ -22,28 +23,57 @@ function isPortal(url) {
   }
 }
 
-function isPortalPopup(url) {
-  if (url === 'about:blank' || isPortal(url)) return true;
+function isPortalBlob(url) {
   return url.startsWith('blob:') && isPortal(url.slice(5));
+}
+
+function isDocumentPreview(url) {
+  return isPortalBlob(url) || (isPortal(url) && /\/pdf(?:[?#]|$)/i.test(url));
 }
 
 function securePortalWindow(window, navigate) {
   const contents = window.webContents;
+  const allowedNavigation = (url) => isPortal(url) || (!navigate && isPortalBlob(url));
+
   contents.on('will-navigate', (event) => {
-    if (!isPortal(event.url) || navigate?.(event.url) === false) event.preventDefault();
+    if (!allowedNavigation(event.url) || navigate?.(event.url) === false) event.preventDefault();
   });
   contents.on('will-redirect', (event) => {
-    if (!isPortal(event.url)) event.preventDefault();
+    if (!allowedNavigation(event.url)) event.preventDefault();
   });
-  contents.setWindowOpenHandler(({ url }) => isPortalPopup(url)
-    ? { action: 'allow', overrideBrowserWindowOptions: { webPreferences } }
-    : { action: 'deny' });
-  contents.on('did-create-window', (child) => securePortalWindow(child));
+  contents.setWindowOpenHandler(({ url }) => {
+    const preview = isDocumentPreview(url);
+    if (!preview && url !== 'about:blank' && !isPortal(url)) return { action: 'deny' };
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        ...(preview ? { width: 1024, height: 780, backgroundColor: '#fff' } : {}),
+        webPreferences: { ...webPreferences, plugins: preview },
+      },
+    };
+  });
+  contents.on('did-create-window', (child, { url }) => {
+    securePortalWindow(child);
+    if (!isPortalBlob(url) || !url.endsWith('#doclyn-report-preview')) return;
+    const print = () => {
+      if (child.isDestroyed() || !isPortalBlob(child.webContents.getURL())) return;
+      child.webContents.print({ silent: false, printBackground: true }, (success, reason) => {
+        if (!success && reason !== 'Print job canceled' && !child.isDestroyed()) {
+          dialog.showErrorBox('Impression indisponible', 'Vérifiez que votre imprimante est disponible, puis réessayez.');
+        }
+      });
+    };
+    child.setMenu(Menu.buildFromTemplate([{
+      label: 'Document',
+      submenu: [{ label: 'Imprimer…', accelerator: 'CommandOrControl+P', click: print }, { role: 'close', label: 'Fermer' }],
+    }]));
+  });
 }
 
 function createWindow() {
   const window = new BrowserWindow({
     title: 'Doclyn',
+    ...(process.platform === 'win32' ? { icon: windowsIcon } : {}),
     width: 1440,
     height: 920,
     minWidth: 760,
