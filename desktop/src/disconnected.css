@@ -1,0 +1,58 @@
+:root {
+  color-scheme: light dark;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #17202b;
+  background: #f4f6f8;
+}
+
+body {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  margin: 0;
+}
+
+main {
+  box-sizing: border-box;
+  width: min(90%, 31rem);
+  padding: 2rem;
+  border: 1px solid #dce2e8;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+.brand {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #93400b;
+}
+
+h1 {
+  margin: 1rem 0 .5rem;
+  font-size: 1.625rem;
+}
+
+p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+a {
+  display: inline-block;
+  margin-top: 1.5rem;
+  padding: .7rem 1rem;
+  border-radius: .5rem;
+  background: #9a410b;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+a:hover { background: #7b3306; }
+a:focus-visible { outline: 2px solid #f58642; outline-offset: 3px; }
+
+@media (prefers-color-scheme: dark) {
+  :root { background: #101924; color: #f7f9fc; }
+  main { background: #172433; border-color: #344254; }
+  .brand { color: #ffac75; }
+}
