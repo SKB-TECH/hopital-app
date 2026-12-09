@@ -1,6 +1,8 @@
 "use client";
 
 import { Select, SelectOption } from "@/components/ui/select";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 
 import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/HospitalPrintIdentity";
 
@@ -50,6 +52,12 @@ type MissingPricingState = {
   rows: MissingPricingRow[];
 };
 
+type PricingDialogState = {
+  kind: "activate" | "close" | "delete";
+  row: any;
+  validTo?: string;
+};
+
 export default function HospitalResourceConsole() {
   const params = useParams<{ locale: string; module?: string }>();
   const searchParams = useSearchParams();
@@ -97,6 +105,7 @@ export default function HospitalResourceConsole() {
   const [viewRow, setViewRow] = useState<any | null>(null);
   const [operation, setOperation] = useState<OperationState | null>(null);
   const [operationForm, setOperationForm] = useState<Record<string, any>>({});
+  const [pricingDialog, setPricingDialog] = useState<PricingDialogState | null>(null);
   const [missingPricing, setMissingPricing] = useState<MissingPricingState | null>(null);
   const [printDialog, setPrintDialog] = useState<{ row?: any } | null>(null);
   const [badgeDialog, setBadgeDialog] = useState<{ row: any } | null>(null);
@@ -212,18 +221,50 @@ export default function HospitalResourceConsole() {
     setFormOpen(true);
   };
 
-  const deletePricingRow = async (row: any) => {
-    if (posting || !window.confirm(`Supprimer « ${row.name} » ?`)) return;
+  const activatePriceList = (row: any) => {
+    if (posting || !canUpdateSelected || selected.endpoint !== "/pricing/price-lists" || row?.status !== "DRAFT") return;
+    setPricingDialog({ kind: "activate", row });
+  };
+
+  const closePriceList = (row: any) => {
+    if (posting || !canUpdateSelected || selected.endpoint !== "/pricing/price-lists" || row?.status !== "ACTIVE") return;
+    setPricingDialog({ kind: "close", row, validTo: defaultPriceListEndDate(row.validFrom) });
+  };
+
+  const confirmPricingDialog = async () => {
+    if (posting || !pricingDialog) return;
+    const dialog = pricingDialog;
+    if (dialog.kind === "close" && (!dialog.validTo || (dialog.row.validFrom && dialog.validTo <= String(dialog.row.validFrom).slice(0, 10)))) {
+      toast.error("La date de fin doit être postérieure à la date de début.");
+      return;
+    }
     setPosting(true);
+    setError("");
     try {
-      await api.delete(`${selected.endpoint}/${row.id}`);
-      toast.success("Élément supprimé.");
+      if (dialog.kind === "activate") {
+        await api.patch(`/pricing/price-lists/${dialog.row.id}/activate`);
+        toast.success("Grille tarifaire activée.");
+      } else if (dialog.kind === "close") {
+        await api.patch(`/pricing/price-lists/${dialog.row.id}/close`, { validTo: dialog.validTo });
+        toast.success("Grille tarifaire clôturée.");
+      } else {
+        await api.delete(`${selected.endpoint}/${dialog.row.id}`);
+        toast.success("Élément supprimé.");
+      }
+      setPricingDialog(null);
       await load();
-    } catch (error) {
-      toast.error(readError(error));
+    } catch (err: any) {
+      const message = readError(err);
+      if (dialog.kind === "delete") toast.error(message);
+      else setError(message);
     } finally {
       setPosting(false);
     }
+  };
+
+  const deletePricingRow = (row: any) => {
+    if (posting) return;
+    setPricingDialog({ kind: "delete", row });
   };
 
   const openView = (row: any) => {
@@ -651,6 +692,7 @@ export default function HospitalResourceConsole() {
       ].filter(Boolean);
       printListDocument({
         title: selected.title,
+        description: selected.description,
         endpoint: selected.endpoint,
         locale,
         filters,
@@ -786,33 +828,99 @@ export default function HospitalResourceConsole() {
                 </div>
                 {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
                   {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto">
-                    <table className="w-full min-w-[960px]">
-                    <thead className="border-b border-border bg-muted">
-                      <tr>{selected.columns.map((column) => <th key={column.key} className="border-b border-border px-5 py-4 text-left text-xs font-black uppercase tracking-wide text-muted-foreground">{column.label}</th>)}<th className="border-b border-border px-5 py-4 text-right text-xs font-black uppercase tracking-wide text-muted-foreground">{hospitalUi(locale, "actions")}</th></tr>
+                    <table className="w-full min-w-[1120px] border-collapse table-fixed">
+                    <thead className="bg-slate-100">
+                      <tr>{selected.columns.map((column) => <th key={column.key} className="border border-slate-200 px-3 py-3 text-left text-[11px] font-black uppercase leading-tight tracking-wide text-slate-700">{column.label}</th>)}<th className="w-[340px] border border-slate-200 px-3 py-3 text-right text-[11px] font-black uppercase tracking-wide text-slate-700">{hospitalUi(locale, "actions")}</th></tr>
                     </thead>
                     <tbody>
-                      {loading ? <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className="border-t border-border hover:bg-slate-50">{selected.columns.map((column) => <td key={column.key} className="max-w-xs px-5 py-4 text-sm font-semibold text-slate-700"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="px-5 py-4 text-right"><div className="inline-flex overflow-hidden rounded-lg border border-border"><button onClick={() => openView(row)} className="px-3 py-2 text-slate-600 hover:bg-slate-50" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>{canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Modifier"><Edit3 className="size-4" /></button>}{(selected.endpoint === "/pricing/services" || (selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT")) && hasHospitalModulePermission(user, module.key, selected.key, "DELETE") && <button type="button" disabled={posting} onClick={() => void deletePricingRow(row)} className="border-l border-border px-3 py-2 text-red-700 hover:bg-red-50 disabled:opacity-50" title="Supprimer" aria-label="Supprimer"><Trash2 className="size-4" /></button>}{canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="border-l border-border px-3 py-2 text-slate-600 hover:bg-slate-50" title="Imprimer"><Printer className="size-4" /></button>}{canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex items-center gap-2 border-l border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-accent"><CheckCircle2 className="size-4" />Clôturer</button>}{getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)).map((action) => <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice") ? "inline-flex items-center gap-2 border-l border-blue-700 bg-blue-700 px-3 py-2 text-xs font-black text-white hover:bg-blue-800" : "border-l border-slate-200 px-3 py-2 text-slate-600 hover:bg-slate-50"} title={action.label}><action.icon className="size-4" />{action.kind === "pay-invoice" ? <span>Encaisser</span> : action.kind === "consultation-ai" || action.kind === "resource-ai" ? <span>{action.label}</span> : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? <span>Créer la facture</span> : null}</button>)}</div></td></tr>) :
-                      <tr><td colSpan={selected.columns.length + 1} className="px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
+                      {loading ? <tr><td colSpan={selected.columns.length + 1} className="border border-slate-200 px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className={index % 2 === 1 ? "bg-slate-50/70 hover:bg-slate-100" : "bg-card hover:bg-slate-50"}>{selected.columns.map((column) => <td key={column.key} className="border border-slate-200 px-3 py-3 align-top text-xs font-semibold leading-relaxed text-slate-700 break-words"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="border border-slate-200 px-2 py-3 text-right align-top"><div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
+                        <button onClick={() => openView(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"} aria-label={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>
+                        {canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title="Modifier" aria-label="Modifier"><Edit3 className="size-4" /></button>}
+                        {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT" && <button type="button" disabled={posting} onClick={() => void activatePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50" title="Activer" aria-label="Activer"><CheckCircle2 className="size-4" /></button>}
+                        {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "ACTIVE" && <button type="button" disabled={posting} onClick={() => void closePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-amber-200 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50" title="Clôturer" aria-label="Clôturer"><CheckCircle2 className="size-4" /></button>}
+                        {(selected.endpoint === "/pricing/services" || (selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT")) && hasHospitalModulePermission(user, module.key, selected.key, "DELETE") && <button type="button" disabled={posting} onClick={() => void deletePricingRow(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50" title="Supprimer" aria-label="Supprimer"><Trash2 className="size-4" /></button>}
+                        {canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title="Imprimer" aria-label="Imprimer"><Printer className="size-4" /></button>}
+                        {canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50" title="Clôturer la caisse"><CheckCircle2 className="size-4" /><span>Clôturer</span></button>}
+                        {getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)).map((action) => {
+                          const isPrimaryAction = action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice");
+                          const actionLabel = action.kind === "pay-invoice" ? "Encaisser" : action.kind === "consultation-ai" || action.kind === "resource-ai" ? "IA" : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? "Facturer" : "";
+                          return <button key={action.label} onClick={() => action.kind === "print-invoice" ? setPrintDialog({ row }) : action.kind === "download-backup" ? downloadBackup(row) : action.kind === "patient-record" ? router.push(`/${locale}/hospital/patients/${row.patientId}`) : action.kind === "close-queue" ? closeQueueEncounter(row) : action.kind === "print-employee-badge" ? setBadgeDialog({ row }) : action.kind === "consultation-ai" ? openConsultationAi(row) : action.kind === "resource-ai" ? openResourceAi(row) : openOperation(action.kind, row)} className={isPrimaryAction ? "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-orange-200 bg-orange-50 px-2.5 text-xs font-semibold text-orange-800 transition-colors hover:bg-orange-100" : "inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"} title={action.label} aria-label={action.label}><action.icon className="size-4" />{actionLabel ? <span>{actionLabel}</span> : null}</button>;
+                        })}
+                      </div></td></tr>) :
+                      <tr><td colSpan={selected.columns.length + 1} className="border border-slate-200 px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
                     </table>
                   </div>}
-                  <div className="flex flex-col gap-3 border-t border-border bg-card px-5 py-4 md:flex-row md:items-center md:justify-between">
-                    <div className="text-sm font-semibold text-muted-foreground">
+                  <div className="overflow-x-auto border-t border-border bg-card px-5 py-4">
+                    <div className="flex min-w-max items-center justify-between gap-4">
+                    <div className="shrink-0 text-sm font-semibold text-muted-foreground">
                       {totalRows ? `${((page - 1) * pageSize) + 1}-${Math.min(page * pageSize, totalRows)} sur ${totalRows}` : `${filtered.length} ligne${filtered.length > 1 ? "s" : ""}`}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Select value={pageSize} onValueChange={(selection) => setPageSize(Number(selection))} className="rounded-lg h-10 border border-border bg-card px-3 text-sm font-black text-slate-700 outline-none focus:border-blue-700">
+                    <div className="flex shrink-0 flex-nowrap items-center gap-2">
+                      <Select value={pageSize} onValueChange={(selection) => setPageSize(Number(selection))} className="h-10 w-[132px] shrink-0 rounded-lg border border-border bg-card px-3 text-sm font-black text-slate-700 outline-none focus:border-blue-700">
                         {[25, 50, 100].map((size) => <SelectOption key={size} value={size}>{size} / page</SelectOption>)}
                       </Select>
-                      <button disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))} className="h-10 rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">Précédent</button>
-                      <span className="h-10 rounded-lg border border-border bg-muted/55 px-4 py-2 text-sm font-semibold text-foreground">Page {page} / {pageCount}</span>
-                      <button disabled={page >= pageCount || loading || !filtered.length} onClick={() => setPage((current) => current + 1)} className="h-10 rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">Suivant</button>
+                      <button disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))} className="h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">Précédent</button>
+                      <span className="h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-muted/55 px-4 py-2 text-sm font-semibold text-foreground">Page {page} / {pageCount}</span>
+                      <button disabled={page >= pageCount || loading || !filtered.length} onClick={() => setPage((current) => current + 1)} className="h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">Suivant</button>
+                    </div>
                     </div>
                   </div>
                 </div>}
               </section>
           </div>
+
+          <AlertDialog
+            open={Boolean(pricingDialog)}
+            onOpenChange={(open) => {
+              if (!open && !posting) setPricingDialog(null);
+            }}
+          >
+            {pricingDialog && (
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {pricingDialog.kind === "activate" ? "Activer la grille tarifaire ?" : pricingDialog.kind === "close" ? "Clôturer la grille tarifaire ?" : "Supprimer cet élément ?"}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {pricingDialog.kind === "activate"
+                      ? `La grille « ${pricingDialog.row.name} » sera activée et pourra être utilisée pour la facturation.`
+                      : pricingDialog.kind === "close"
+                        ? `Choisissez la date de fin de validité de la grille « ${pricingDialog.row.name} ».`
+                        : `Voulez-vous vraiment supprimer « ${pricingDialog.row.name} » ? Cette action ne peut pas être annulée.`}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                {pricingDialog.kind === "close" && (
+                  <label className="grid gap-2 text-sm font-medium text-foreground">
+                    Date de fin de validité
+                    <input
+                      type="date"
+                      required
+                      value={pricingDialog.validTo ?? ""}
+                      onChange={(event) => setPricingDialog((current) => current?.kind === "close" ? { ...current, validTo: event.target.value } : current)}
+                      className="h-11 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                    />
+                  </label>
+                )}
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={posting}>Annuler</AlertDialogCancel>
+                  <AlertDialogAction
+                    asChild
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void confirmPricingDialog();
+                    }}
+                  >
+                    <Button type="button" disabled={posting} variant={pricingDialog.kind === "delete" ? "destructive" : "default"}>
+                      {posting ? <Loader2 className="size-4 animate-spin" /> : null}
+                      {pricingDialog.kind === "activate" ? "Activer la grille" : pricingDialog.kind === "close" ? "Clôturer la grille" : "Supprimer"}
+                    </Button>
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            )}
+          </AlertDialog>
 
           {operation && (
             <OperationDialog
@@ -990,6 +1098,16 @@ function allowsResourceEdit(endpoint: string, status: unknown) {
   if (endpoint === "/accounting/entries") return status === "DRAFT";
   if (endpoint === "/accounting/pilotage/depenses") return status !== "PAID";
   return true;
+}
+
+function defaultPriceListEndDate(validFrom: unknown) {
+  const today = new Date().toISOString().slice(0, 10);
+  const start = String(validFrom ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return today;
+  const nextDay = new Date(`${start}T00:00:00.000Z`);
+  if (!Number.isFinite(nextDay.getTime())) return today;
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  return nextDay.toISOString().slice(0, 10) > today ? nextDay.toISOString().slice(0, 10) : today;
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
@@ -1173,7 +1291,7 @@ async function fetchPrintableRows(endpoint: string, search: string, from: string
   return { rows: rows.slice(0, maxRows), total };
 }
 
-function printListDocument({ title, endpoint, locale, filters, total, rows, columns, referenceLabels }: { title: string; endpoint: string; locale: string; filters: string[]; total: number; rows: any[]; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>> }) {
+function printListDocument({ title, description, endpoint, locale, filters, total, rows, columns, referenceLabels }: { title: string; description: string; endpoint: string; locale: string; filters: string[]; total: number; rows: any[]; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>> }) {
   const brand = currentTenantPrintBrand();
   const printedAt = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
   const visibleColumns = printableColumns(endpoint, columns, rows);
@@ -1186,54 +1304,55 @@ function printListDocument({ title, endpoint, locale, filters, total, rows, colu
   }));
   const totalLabel = total > rows.length ? `${rows.length} lignes sur ${total}` : `${rows.length} ligne${rows.length === 1 ? "" : "s"}`;
   const filtersLabel = filters.length ? filters.map((filter) => escapeHtml(withoutPrintIds(filter))).join(" · ") : "";
-  const reportContext = [totalLabel, filtersLabel].filter(Boolean).join(" · ");
   const html = `<!doctype html>
 <html lang="${escapeHtml(locale)}">
 <head>
   <meta charset="utf-8" />
   <title>${escapeHtml(title)}</title>
   <style>
-    @page { size: A4 portrait; margin: 14mm; }
+    @page { size: A4 portrait; margin: 12mm 12mm 16mm; }
     * { box-sizing: border-box; }
     body { margin: 0; color: #0f172a; font-family: Arial, Helvetica, sans-serif; background: white; }
-    .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; border-bottom: 1px solid ${brand.primary}; padding-bottom: 12px; }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand h1 { margin: 0; color: ${brand.primary}; font-size: 17px; line-height: 1.2; }
-    .meta { text-align: right; font-size: 11px; color: #475569; font-weight: 700; line-height: 1.7; }
-    .title { margin: 18px 0 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
-    .title h2 { margin: 0; font-size: 22px; color: #020617; }
-    .context { margin: 10px 0 14px; color: #334155; font-size: 11px; font-weight: 800; }
+    .title { margin: 0 0 18px; text-align: center; }
+    .title h2 { margin: 0; font-size: 24px; color: #020617; font-weight: 900; }
+    .context { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin: 0 0 14px; color: #334155; font-size: 11px; }
+    .context-left { max-width: 58%; }
+    .context-left strong { display: block; color: #0f172a; font-size: 13px; line-height: 1.4; }
+    .context-left span { display: block; margin-top: 5px; line-height: 1.45; }
+    .context-right { text-align: right; line-height: 1.7; }
+    .context-right span { display: block; }
     table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 12px; }
-    th { background: ${brand.primary}; color: white; border: 1px solid ${brand.secondary}; padding: 8px 7px; text-align: left; font-size: 10px; line-height: 1.25; text-transform: uppercase; }
-    td { border: 1px solid #dbe3ef; padding: 7px; vertical-align: top; font-size: 10.5px; line-height: 1.35; word-break: break-word; }
+    th { background: #eef1f4; color: #334155; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: left; font-size: 9.5px; line-height: 1.25; text-transform: uppercase; }
+    td { border: 1px solid #cbd5e1; padding: 7px 6px; vertical-align: top; font-size: 10.5px; line-height: 1.35; word-break: break-word; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; }
     th, td { overflow-wrap: anywhere; }
     td.amount, th.amount { text-align: right; }
     tr:nth-child(even) td { background: #f8fafc; }
     table { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .footer { position: fixed; left: 0; right: 0; bottom: -10mm; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 7px; color: #94a3b8; font-size: 9px; }
+    .footer .page::after { content: counter(page); }
     .empty { margin-top: 28px; border: 1px solid #dbe3ef; background: #f8fafc; padding: 24px; text-align: center; color: #64748b; font-weight: 800; }
     @media print { button { display: none; } }
   </style>
 </head>
 <body>
-  <section class="header">
-    <div class="brand">
-      <div>
-        <h1>${escapeHtml(brand.name)}</h1>
-      </div>
-    </div>
-    <div class="meta">
-      <div>Généré le: ${escapeHtml(printedAt)}</div>
-    </div>
-  </section>
   <section class="title">
-    <div>
-      <h2>${escapeHtml(title)}</h2>
+    <h2>${escapeHtml(title)}</h2>
+  </section>
+  <section class="context">
+    <div class="context-left">
+      <strong>${escapeHtml(brand.name)}</strong>
+      ${description ? `<span>${escapeHtml(description)}</span>` : ""}
+      ${filtersLabel ? `<span>${filtersLabel}</span>` : ""}
+    </div>
+    <div class="context-right">
+      <span>Édité le ${escapeHtml(printedAt)}</span>
+      <span>${escapeHtml(totalLabel)}</span>
     </div>
   </section>
-  ${reportContext ? `<section class="context">${reportContext}</section>` : ""}
   ${bodyRows.length && visibleColumns.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th scope="col" class="${reportMoneyColumns.has(column.key) ? "amount" : ""}">${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell, index) => `<td class="${reportMoneyColumns.has(visibleColumns[index].key) ? "amount" : ""}">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée métier à imprimer.</div>`}
+  <footer class="footer"><span>${escapeHtml(brand.name)}</span><span class="page">Page </span></footer>
 </body>
 </html>`;
   printHtmlInFrame(html);

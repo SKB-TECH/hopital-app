@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Activity, Baby, CalendarRange, CheckCircle2, CreditCard, Loader2, Pill, Plus, Receipt, Send, Trash2, UserRound, WalletCards, X } from "lucide-react";
 import { hospitalText } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
+import RichTextEditor from "@/components/forms/RichTextEditor";
 import type { OperationState } from "./types";
 import { formatValue, invoiceApiPayload, invoiceBalance, isTechnicalKey, isUuid, nextStatuses, nextSurgeryStatuses, normalizeRows } from "./utils";
 import { operationTitle } from "./operation-utils";
@@ -57,9 +58,9 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </> : null}
           {operation.kind === "discharge" ? <TextAreaField label="Résumé de sortie" value={form.summary} onChange={(value) => setForm({ ...form, summary: value })} /> : null}
           {operation.kind === "complete-consultation" ? <>
-            <TextAreaField label="Évaluation / diagnostic" value={form.assessment} onChange={(value) => setForm({ ...form, assessment: value })} />
-            <TextAreaField label="Plan de traitement" value={form.plan} onChange={(value) => setForm({ ...form, plan: value })} />
-            <TextAreaField label="Notes finales" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
+            <RichTextField label="Évaluation / diagnostic" value={form.assessment} onChange={(value) => setForm({ ...form, assessment: value })} />
+            <RichTextField label="Plan de traitement" value={form.plan} onChange={(value) => setForm({ ...form, plan: value })} />
+            <RichTextField label="Notes finales" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
           {operation.kind === "confirm-birth" ? <BirthConfirmationWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "send-to-surgery" ? <SendToSurgeryWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
@@ -246,6 +247,15 @@ function BirthConfirmationWorkflow({ form, setForm, row }: { form: Record<string
       <div className="border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">
         Après confirmation, le dossier obstétrique sera verrouillé comme accouché et le constat de naissance sera imprimé automatiquement.
       </div>
+    </div>
+  );
+}
+
+function RichTextField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <div>
+      <span className="mb-2 block text-sm font-semibold text-foreground">{label}</span>
+      <RichTextEditor value={value ?? ""} onChange={onChange} minHeight="min-h-40" />
     </div>
   );
 }

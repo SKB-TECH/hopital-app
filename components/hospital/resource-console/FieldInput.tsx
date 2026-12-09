@@ -229,6 +229,8 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
           <SelectOption value="" disabled={field.required}>{locale === "en" ? "Select an option" : "Sélectionner une option"}</SelectOption>
           {(field.options ?? []).map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}
         </Select>
+      ) : field.type === "richtext" ? (
+        <RichTextEditor value={String(value ?? "")} onChange={onChange} minHeight="min-h-32" />
       ) : field.type === "json" ? (
         <RichTextEditor value={jsonValueToEditor(value)} onChange={onChange} minHeight="min-h-32" />
       ) : field.type === "file" || field.type === "image" ? (
@@ -327,31 +329,58 @@ function PrescriptionItemsField({ value, onChange, locale }: { value: any; onCha
   const removeRow = (index: number) => onChange(rows.filter((_, rowIndex) => rowIndex !== index));
 
   return (
-    <div>
-      <div className="overflow-x-auto border border-border bg-card">
-        <div className="min-w-[920px]">
-          <div className="grid grid-cols-[minmax(230px,1.4fr)_130px_140px_120px_minmax(220px,1.2fr)_44px] gap-2 bg-muted/55 px-3 py-2 text-[11px] font-black uppercase tracking-wide text-muted-foreground">
-            <span>Médicament</span><span>Dose</span><span>Fréquence</span><span>Durée</span><span>Consignes</span><span />
-          </div>
-          <div className="divide-y divide-slate-100">
-            {rows.map((row, index) => (
-              <div key={index} className="grid grid-cols-[minmax(230px,1.4fr)_130px_140px_120px_minmax(220px,1.2fr)_44px] gap-2 p-3">
-                <>
-                  <input list={`prescription-medicines-${index}`} value={row.medicine ?? ""} onChange={(event) => updateRow(index, { medicine: event.target.value, medicineId: "" })} placeholder={loading ? "Chargement des suggestions..." : "Nom du médicament"} className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
-                  <datalist id={`prescription-medicines-${index}`}>{medicines.map((medicine) => <option key={medicine.id} value={medicine.label} />)}</datalist>
-                </>
-                <input value={row.dosage ?? ""} onChange={(event) => updateRow(index, { dosage: event.target.value })} placeholder="ex. 500 mg" className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
-                <input value={row.frequency ?? ""} onChange={(event) => updateRow(index, { frequency: event.target.value })} placeholder="ex. 3x/jour" className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
-                <input value={row.duration ?? ""} onChange={(event) => updateRow(index, { duration: event.target.value })} placeholder="ex. 5 jours" className="rounded-md border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
-                <textarea value={row.instructions ?? ""} onChange={(event) => updateRow(index, { instructions: event.target.value })} placeholder="Après repas, surveillance, renouvellement..." className="rounded-md h-20 resize-none border border-input bg-card px-3 py-2 text-sm font-semibold outline-none focus:border-ring focus:bg-card" />
-                <button type="button" onClick={() => removeRow(index)} className="h-10 border border-border text-sm font-black text-muted-foreground hover:bg-rose-50 hover:text-rose-700">×</button>
-              </div>
-            ))}
-            {!rows.length ? <p className="p-4 text-sm font-semibold text-muted-foreground">{locale === "en" ? "Add prescribed medicines." : "Ajoutez les médicaments prescrits avec posologie et durée."}</p> : null}
-          </div>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-muted-foreground">
+          {locale === "en" ? "Add each medicine with its dose, schedule and duration." : "Ajoutez chaque médicament avec sa dose, sa fréquence et sa durée."}
+        </p>
+        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">{rows.length} {locale === "en" ? "line(s)" : "ligne(s)"}</span>
       </div>
-      <button type="button" onClick={addRow} className="mt-3 border border-blue-700 bg-card px-4 py-2 text-sm font-black text-blue-800 hover:bg-blue-50">Ajouter une ligne d’ordonnance</button>
+      {rows.map((row, index) => (
+        <section key={index} className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-800">{index + 1}</span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-foreground">{row.medicine || (locale === "en" ? `Medicine ${index + 1}` : `Médicament ${index + 1}`)}</p>
+                <p className="text-xs text-muted-foreground">{locale === "en" ? "Prescription details" : "Détails de prescription"}</p>
+              </div>
+            </div>
+            <button type="button" onClick={() => removeRow(index)} aria-label={locale === "en" ? "Remove medicine" : "Supprimer ce médicament"} title={locale === "en" ? "Remove" : "Supprimer"} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-rose-200 bg-card text-rose-700 transition-colors hover:bg-rose-50">
+              <Trash2 className="size-4" />
+            </button>
+          </div>
+          <div className="overflow-x-auto p-4">
+            <div className="grid min-w-[760px] grid-cols-[minmax(240px,2fr)_repeat(3,minmax(135px,1fr))] gap-3">
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-muted-foreground">{locale === "en" ? "Medicine" : "Médicament"} <span className="text-rose-600">*</span></span>
+                <input aria-label={locale === "en" ? "Medicine" : "Médicament"} list={`prescription-medicines-${index}`} value={row.medicine ?? ""} onChange={(event) => updateRow(index, { medicine: event.target.value, medicineId: "" })} placeholder={loading ? "Chargement des suggestions..." : "Rechercher un médicament"} className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm font-medium outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/15" />
+                <datalist id={`prescription-medicines-${index}`}>{medicines.map((medicine) => <option key={medicine.id} value={medicine.label} />)}</datalist>
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-muted-foreground">{locale === "en" ? "Dose" : "Dose"} <span className="text-rose-600">*</span></span>
+                <input aria-label={locale === "en" ? "Dose" : "Dose"} value={row.dosage ?? ""} onChange={(event) => updateRow(index, { dosage: event.target.value })} placeholder="Ex. 500 mg" className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm font-medium outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/15" />
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-muted-foreground">{locale === "en" ? "Frequency" : "Fréquence"} <span className="text-rose-600">*</span></span>
+                <input aria-label={locale === "en" ? "Frequency" : "Fréquence"} value={row.frequency ?? ""} onChange={(event) => updateRow(index, { frequency: event.target.value })} placeholder="Ex. 3 fois par jour" className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm font-medium outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/15" />
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-muted-foreground">{locale === "en" ? "Duration" : "Durée"} <span className="text-rose-600">*</span></span>
+                <input aria-label={locale === "en" ? "Duration" : "Durée"} value={row.duration ?? ""} onChange={(event) => updateRow(index, { duration: event.target.value })} placeholder="Ex. 5 jours" className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm font-medium outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/15" />
+              </div>
+            </div>
+            <div className="mt-4 space-y-1.5">
+              <span className="text-xs font-bold text-muted-foreground">{locale === "en" ? "Instructions (optional)" : "Consignes (facultatif)"}</span>
+              <RichTextEditor value={String(row.instructions ?? "")} onChange={(instructions) => updateRow(index, { instructions })} minHeight="min-h-24" />
+            </div>
+          </div>
+        </section>
+      ))}
+      {!rows.length ? <p className="rounded-lg border border-dashed border-border bg-muted/35 px-4 py-6 text-center text-sm text-muted-foreground">{locale === "en" ? "Add prescribed medicines with their dose and duration." : "Ajoutez les médicaments prescrits avec leur dose et leur durée."}</p> : null}
+      <button type="button" onClick={addRow} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-blue-300 bg-blue-50/60 px-4 py-3 text-sm font-bold text-blue-800 transition-colors hover:border-blue-500 hover:bg-blue-50">
+        <Plus className="size-4" />{locale === "en" ? "Add a medicine" : "Ajouter un médicament"}
+      </button>
     </div>
   );
 }

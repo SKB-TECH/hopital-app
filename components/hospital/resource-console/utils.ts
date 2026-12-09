@@ -169,6 +169,7 @@ export function formatValue(value: any): string {
     return value.map(formatValue).filter((item) => item !== "-").join(", ");
   }
   if (value instanceof Date) return formatDateTime(value);
+  if (typeof value === "string" && /<\/?[a-z][^>]*>/i.test(value)) return cleanHtmlText(value);
   if (typeof value === "string" && isIsoDateString(value)) return formatDateTime(new Date(value));
   if (typeof value === "object") {
     if (typeof value.content === "string") return cleanHtmlText(value.content);
@@ -208,8 +209,7 @@ function humanizeKey(key: string) {
 
 function cleanHtmlText(value: string) {
   return value
-    .replace(/<\s*br\s*\/?>/gi, "\n")
-    .replace(/<\s*\/div\s*>/gi, "\n")
+    .replace(/<\s*\/(?:p|div|li|h[1-6]|blockquote)\s*>|<\s*br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
