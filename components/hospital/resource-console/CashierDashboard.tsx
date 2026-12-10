@@ -1,4 +1,4 @@
-import { CircleDollarSign, ReceiptText, Shield, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleDollarSign, ReceiptText, Shield, Wallet } from "lucide-react";
 
 type CashDocument = {
   id?: string;
@@ -29,15 +29,17 @@ function formatAmount(value: unknown, currency = "") {
   return [money.format(Number(value)), currency].filter(Boolean).join(" ");
 }
 
-export function CashierDashboard({ data }: { data: {
+export function CashierDashboard({ data, onOpenPendingCharges }: { data: {
   totalDue?: string;
   insuranceShare?: string;
   patientShare?: string;
   balanceDue?: string;
+  pendingInvoiceCandidates?: number;
   documents?: CashDocument[];
   invoices?: CashDocument[];
-} }) {
+}; onOpenPendingCharges?: () => void }) {
   const documents = Array.isArray(data.documents) ? data.documents : Array.isArray(data.invoices) ? data.invoices : [];
+  const pendingInvoiceCandidates = Number(data.pendingInvoiceCandidates ?? 0);
   const metrics = [
     { title: "Montant des documents", value: data.totalDue, icon: ReceiptText },
     { title: "Part assurance", value: data.insuranceShare, icon: Shield },
@@ -47,6 +49,22 @@ export function CashierDashboard({ data }: { data: {
 
   return (
     <div className="space-y-5">
+      {pendingInvoiceCandidates > 0 && (
+        <section role="alert" className="flex flex-col gap-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-100">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" />
+            <div>
+              <h3 className="font-semibold">Actes en attente de facturation</h3>
+              <p className="mt-1 text-sm">
+                {pendingInvoiceCandidates} dossier{pendingInvoiceCandidates > 1 ? "s" : ""} avec des actes réalisés attend{pendingInvoiceCandidates > 1 ? "ent" : ""} une facture.
+              </p>
+            </div>
+          </div>
+          <button type="button" onClick={onOpenPendingCharges} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-amber-800 px-4 text-sm font-semibold text-white transition-colors hover:bg-amber-900 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-amber-100">
+            Voir les actes à facturer <ArrowRight className="size-4" />
+          </button>
+        </section>
+      )}
       <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {metrics.map(({ title, value, icon: Icon }, index) => (
           <div key={title} className={`rounded-xl border p-4 ${index === 3 ? "border-orange-200 bg-orange-50 dark:border-orange-900 dark:bg-orange-950/35" : "border-border bg-card"}`}>

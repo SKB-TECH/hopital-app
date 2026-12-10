@@ -96,6 +96,7 @@ const en: Record<string, string> = {
   "Prises en charge, réclamations.": "Coverage and claims.",
   "Facturation & Caisse": "Billing & Cashier",
   "Factures, paiements, PDF.": "Invoices, payments and PDF.",
+  "Performance caisse ce mois": "Cashier performance this month",
   "Comptabilité": "Accounting",
   "Journal, grand livre, budget.": "Journal, ledger and budget.",
   "Ressources Humaines": "Human Resources",

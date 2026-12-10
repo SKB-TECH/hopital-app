@@ -459,7 +459,7 @@ const HOSPITAL_LABELS: Record<string, string> = {
   outstandingInvoices: "Factures impayées",
   paidInvoicesThisMonth: "Factures payées ce mois",
   insuranceClaims: "Réclamations assurance",
-  cashierPerformance: "Performance caisse",
+  cashierPerformance: "Performance caisse ce mois",
   totalDue: "Total dû",
   insuranceShare: "Part assurance",
   patientShare: "Part patient",
@@ -879,7 +879,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("transmissions", "Lots de télétransmission", "/insurance/transmissions/batches", [ref("providerId", "Assureur")], cols("batchNumber", "providerName", "protocol", "status", "invoiceCount", "totalAmount", "sentAt"), { canUpdate: false }),
   ] },
   { key: "billing", title: "Facturation & Caisse", description: "Factures, tiers-payant, encaissements et reçus hashés.", group: "finance", resources: [
-    dashboard("dashboard", "Tableau de bord caisse", "/billing/dashboard", ["revenueToday", "revenueThisMonth", "outstandingInvoices", "paidInvoicesThisMonth", "insuranceClaims", "cashierPerformance"], "Revenus, impayés, claims assurance et performance caisse."),
+    dashboard("dashboard", "Tableau de bord caisse", "/billing/dashboard", ["revenueToday", "revenueThisMonth", "outstandingInvoices", "paidInvoicesThisMonth", "cashierPerformance"], "Revenus, impayés et performance des caissiers ce mois."),
     dashboard("cashier", "Régie de recettes", "/billing/cashier-dashboard", ["totalDue", "insuranceShare", "patientShare", "balanceDue", "invoices"], "Vue caisse: total dû, part assurance, part patient et factures à solder."),
     resource("cash-sessions", "Ouverture de caisse", "/billing/cash-sessions", [date("businessDate", "Date caisse", true), num("usdToCdf", "Taux USD → CDF", true), num("eurToCdf", "Taux EUR → CDF", true), area("openingNote", "Note ouverture")], cols("businessDate", "cashierName", "status", "baseCurrency", "usdToCdf", "eurToCdf", "openedAt", "closedAt"), { canUpdate: false, description: "Ouverture obligatoire de la caisse du jour avec les taux utilisés pour convertir USD, EUR et CDF." }),
     resource("route-invoice", "Actes en attente de facture", "/billing/invoices/route", [text("encounterId", "Séjour / Admission", true), ref("patientId", "Patient si hors séjour"), ref("admissionId", "Admission"), dt("from", "Du"), dt("to", "Au")], cols("patientName", "medicalRecordNumber", "services", "estimatedAmount", "status"), { canUpdate: false, description: "Patients avec actes réalisés, prêts à transformer en facture." }),

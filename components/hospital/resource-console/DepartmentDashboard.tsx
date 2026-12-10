@@ -509,7 +509,10 @@ function DashboardMetric({ label, name, value, tone }: { label: string; name: st
 }
 
 function MainChartPanel({ column, data, locale }: { column: DashboardColumn; data: Record<string, any>; locale: string }) {
-  if (column && (column.key === "cashierPerformance" || column.key === "invoices")) {
+  if (column?.key === "cashierPerformance") {
+    return <CashierPerformanceChart rows={rowsFromValue(data?.[column.key])} title={displayLabel(column)} locale={locale} />;
+  }
+  if (column?.key === "invoices") {
     const documents = rowsFromValue(data?.[column.key]);
     if (documents.some((row) => row.currency)) {
       const names = [...new Set(documents.filter((row) => row.currency).map((row) => String(row.currency)))];
@@ -560,6 +563,52 @@ function MainChartPanel({ column, data, locale }: { column: DashboardColumn; dat
           {rows.slice(0, 6).map((row, index) => <span key={index} className="truncate">{shortLabel(rowLabel(row))}</span>)}
         </div>
       </div> : <p className="rounded-lg bg-muted/55 p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
+    </section>
+  );
+}
+
+function CashierPerformanceChart({ rows, title, locale }: { rows: any[]; title: string; locale: string }) {
+  const currencies = [...new Set(rows.map((row) => String(row.currency ?? "CDF")))];
+  return (
+    <section className="rounded-lg border border-border bg-card p-5">
+      <h3 className="mb-5 flex items-center gap-2 text-base font-semibold text-foreground">
+        <BarChart3 className="size-4 text-[var(--navigation-active-ink)]" />{title}
+      </h3>
+      {currencies.length ? (
+        <div className="space-y-6">
+          {currencies.map((currency) => {
+            const currencyRows = rows.filter((row) => String(row.currency ?? "CDF") === currency);
+            const maxRevenue = Math.max(...currencyRows.map((row) => Number(row.revenue ?? 0)), 1);
+            return (
+              <div key={currency}>
+                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{currency}</h4>
+                <div className="space-y-4">
+                  {currencyRows.slice(0, 8).map((row, index) => {
+                    const cashierName = String(row.cashierName ?? rowLabel(row));
+                    const revenue = Number(row.revenue ?? 0);
+                    const payments = Number(row.payments ?? 0);
+                    const width = revenue > 0 ? Math.max((revenue / maxRevenue) * 100, 5) : 0;
+                    return (
+                      <div key={`${row.cashierId ?? cashierName}-${index}`}>
+                        <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+                          <span className="font-semibold text-foreground">{cashierName}</span>
+                          <span className="flex items-baseline gap-2">
+                            <strong className="tabular-nums text-foreground">{formatMoney(revenue, currency)}</strong>
+                            <span className="text-xs text-muted-foreground">{locale === "en" ? `${payments} payments` : `${payments} paiement${payments === 1 ? "" : "s"}`}</span>
+                          </span>
+                        </div>
+                        <div className="h-2.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${cashierName}: ${formatMoney(revenue, currency)}`}>
+                          <div className="h-full rounded-full bg-violet-600" style={{ width: `${width}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : <p className="rounded-lg bg-muted/55 p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No cashier payments this month." : "Aucun encaissement caisse ce mois."}</p>}
     </section>
   );
 }
