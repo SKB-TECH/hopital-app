@@ -1,4 +1,5 @@
 import { hospitalBooleanLabel } from "@/shared/config/hospital-i18n";
+import { ResizableTable } from "@/components/ui/resizable-table";
 
 const dayColors = [
   "border-indigo-500 bg-indigo-100 text-indigo-950 dark:bg-indigo-950 dark:text-indigo-100",
@@ -51,7 +52,7 @@ export function StaffScheduleBoard({ rows, locale, loading, onOpen }: {
 
   return (
     <div className="overflow-x-auto p-4">
-      <table className="w-full min-w-[1050px] table-fixed border-separate border-spacing-2 text-left">
+      <ResizableTable storageKey="staff-schedule" className="w-full min-w-[1050px] border-separate border-spacing-2 text-left">
         <thead>
           <tr>
             <th scope="col" className="px-3 text-sm text-muted-foreground">Site / service</th>
@@ -94,7 +95,7 @@ export function StaffScheduleBoard({ rows, locale, loading, onOpen }: {
             </tr>
           ))}
         </tbody>
-      </table>
+      </ResizableTable>
     </div>
   );
 }

@@ -20,7 +20,7 @@ export default function DashboardNavbar() {
     const [notificationsOpen, setNotificationsOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
     const queryClient = useQueryClient();
-    const { isMobileOpen, openMobileSidebar, closeMobileSidebar } = useSidebar();
+    const { isCollapsed, isMobileOpen, toggleSidebar, openMobileSidebar, closeMobileSidebar } = useSidebar();
     const { isDark, toggleTheme } = useTheme();
 
     const { data: user, isLoading, isSuccess } = useMe();
@@ -62,6 +62,16 @@ export default function DashboardNavbar() {
                         className="lg:hidden p-3 hover:bg-slate-100"
                     >
                         {isMobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={toggleSidebar}
+                        aria-label={isEn ? "Open navigation" : "Ouvrir la navigation"}
+                        title={isEn ? "Open navigation" : "Ouvrir la navigation"}
+                        className={`hidden size-10 items-center justify-center border border-border bg-card text-slate-700 shadow-sm transition-all duration-300 hover:bg-muted lg:inline-flex ${isCollapsed ? "translate-x-0 scale-100 opacity-100" : "pointer-events-none -translate-x-3 scale-90 opacity-0"}`}
+                    >
+                        <Menu className="size-5" />
                     </button>
 
                     <h1 className="text-base font-semibold text-slate-900 sm:text-xl lg:hidden">Doclyn</h1>

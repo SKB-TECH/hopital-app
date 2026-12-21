@@ -141,10 +141,16 @@ export function getModuleAssignments(user: any): ModulePermissionAssignment[] {
 export function hasHospitalModulePermission(user: any, moduleKey?: string, resourceKey?: string | null, action: ModulePermissionAction = "VIEW") {
   if (!moduleKey) return false;
   const roles = getUserRoles(user);
-  if (roles.includes("SUPER_ADMIN") || roles.includes("HOSPITAL_ADMIN")) return true;
+  if (roles.includes("SUPER_ADMIN")) return moduleKey === "administration";
+  if (roles.includes("HOSPITAL_ADMIN")) {
+    if (moduleKey === "administration" && resourceKey === "backups") return false;
+    if (moduleKey === "administration" && resourceKey === "organizations" && ["CREATE", "DELETE"].includes(action)) return false;
+    return true;
+  }
 
   if (moduleKey === "accounting" && resourceKey === "qualite") return false;
-  const moduleAssignments = getModuleAssignments(user).filter((assignment) => assignment.moduleKey === moduleKey && assignment.active !== false);
+  const activeAssignments = getModuleAssignments(user).filter((assignment) => assignment.active !== false);
+  const moduleAssignments = activeAssignments.filter((assignment) => assignment.moduleKey === moduleKey);
   if (moduleAssignments.length) {
     const exact = moduleAssignments.filter((assignment) => (assignment.resourceKey ?? null) === (resourceKey ?? null));
     const wildcard = moduleAssignments.filter((assignment) => !assignment.resourceKey);
@@ -157,6 +163,7 @@ export function hasHospitalModulePermission(user: any, moduleKey?: string, resou
       return true;
     });
   }
+  if (activeAssignments.length) return false;
 
   const moduleRoles = roles.filter((role) => ROLE_MODULE_ACCESS[role]?.includes(moduleKey));
   if (!moduleRoles.length) return false;

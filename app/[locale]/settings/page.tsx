@@ -78,7 +78,7 @@ export default function SettingsPage() {
   return (
     <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
       <DashboardSidebar />
-      <div className={`transition-[margin] duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+      <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
         <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
           <div className="rounded-xl border border-border bg-card px-4 py-5 sm:px-7 sm:py-7">

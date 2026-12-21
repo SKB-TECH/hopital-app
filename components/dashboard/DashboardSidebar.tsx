@@ -39,7 +39,7 @@ import { HOSPITAL_GROUPS } from "@/shared/config/hospital-modules";
 import { hospitalText, hospitalUi, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import Image from "next/image";
 import { useMe } from "@/shared/hooks/auth.hooks";
-import { getAccessibleHospitalModules, getAccessibleHospitalResources } from "@/shared/lib/auth/module-access";
+import { getAccessibleHospitalModules, getAccessibleHospitalResources, getUserRoles } from "@/shared/lib/auth/module-access";
 import { useTenantConfig } from "@/providers/TenantConfigProvider";
 
 const icons: Record<string, LucideIcon> = {
@@ -88,6 +88,7 @@ const resourceIcons: [RegExp, LucideIcon][] = [
 
 export default function DashboardSidebar() {
   const { isCollapsed, isMobileOpen, toggleSidebar, closeMobileSidebar } = useSidebar();
+  const contentCollapsed = isCollapsed && !isMobileOpen;
   const [searchTerm, setSearchTerm] = useState("");
   const [openModules, setOpenModules] = useState<Record<string, boolean>>({});
   const params = useParams<{ locale?: string }>();
@@ -99,6 +100,8 @@ export default function DashboardSidebar() {
   const tenantConfig = useTenantConfig();
   const tenantLogo = tenantConfig.branding.logoUrl;
   const tenantName = tenantConfig.tenant.name || "Doclyn";
+  const isPlatformAdmin = getUserRoles(user).includes("SUPER_ADMIN");
+  const homeHref = isPlatformAdmin ? `/${locale}/hospital/administration` : `/${locale}/overview`;
   const accessibleModules = getAccessibleHospitalModules(user).map((module) => localizeHospitalModule(module, locale));
 
   const filtered = accessibleModules.filter((module) =>
@@ -110,8 +113,8 @@ export default function DashboardSidebar() {
   const sidebarContent = (
       <div className="flex h-full flex-col">
         <div className="flex h-[var(--workspace-header-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-3">
-          <Link href={`/${locale}/overview`} className="flex items-center gap-4">
-            {!isCollapsed && (
+          <Link href={homeHref} className="flex items-center gap-4">
+            {!contentCollapsed && (
               <div className="flex items-center">
                 {tenantLogo ? (
                   <img src={tenantLogo} alt={tenantName} className="h-12 w-auto max-w-[170px] object-contain" />
@@ -123,13 +126,13 @@ export default function DashboardSidebar() {
               </div>
             )}
           </Link>
-          <button onClick={toggleSidebar} className="shrink-0 rounded-lg border border-border p-2 hover:bg-muted">
-            {isCollapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+          <button onClick={isMobileOpen ? closeMobileSidebar : toggleSidebar} aria-label={isMobileOpen ? "Fermer le menu" : "Réduire le menu"} className="shrink-0 rounded-lg border border-border p-2 hover:bg-muted">
+            <ChevronLeft className="size-4" />
           </button>
         </div>
 
         <div className="border-b border-border p-5">
-          {!isCollapsed ? (
+          {!contentCollapsed ? (
             <label className="flex h-10 items-center gap-3 rounded-lg border border-border px-3 focus-within:border-blue-700">
               <Search className="size-5 text-slate-400" />
               <input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder={hospitalUi(locale, "searchModule")} className="w-full bg-transparent text-sm font-normal outline-none" />
@@ -140,16 +143,16 @@ export default function DashboardSidebar() {
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 pb-6 pt-4">
-          <Link onClick={closeMobileSidebar} href={`/${locale}/overview`} style={pathname?.includes('/overview') ? tenantActiveStyle : undefined} className={`mb-5 flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium ${pathname?.includes('/overview') ? "" : "border-transparent text-slate-700 hover:bg-slate-50"}`}>
-            <BarChart3 className="size-5 shrink-0" />{!isCollapsed && <span>{hospitalUi(locale, "overview")}</span>}
-          </Link>
+          {!isPlatformAdmin ? <Link onClick={closeMobileSidebar} href={`/${locale}/overview`} style={pathname?.includes('/overview') ? tenantActiveStyle : undefined} className={`mb-5 flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium ${pathname?.includes('/overview') ? "" : "border-transparent text-slate-700 hover:bg-slate-50"}`}>
+            <BarChart3 className="size-5 shrink-0" />{!contentCollapsed && <span>{hospitalUi(locale, "overview")}</span>}
+          </Link> : null}
 
           {HOSPITAL_GROUPS.map((group) => {
             const modules = filtered.filter((module) => module.group === group.key);
             if (!modules.length) return null;
             return (
               <div key={group.key} className="mb-7">
-                {!isCollapsed && <p className="mb-3 px-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{hospitalText(group.title, locale)}</p>}
+                {!contentCollapsed && <p className="mb-3 px-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{hospitalText(group.title, locale)}</p>}
                 <div className="space-y-1">
                   {modules.map((module) => {
                     const Icon = icons[module.key] || Hospital;
@@ -157,10 +160,10 @@ export default function DashboardSidebar() {
                     const active = pathname?.includes(`/hospital/${module.key}`);
                     const resources = getAccessibleHospitalResources(user, module);
                     const hasResources = resources.length > 1;
-                    const expanded = !isCollapsed && hasResources && (Boolean(openModules[module.key]) || Boolean(active) || Boolean(searchTerm));
+                    const expanded = !contentCollapsed && hasResources && (Boolean(openModules[module.key]) || Boolean(active) || Boolean(searchTerm));
                     return (
                       <div key={module.key}>
-                        {hasResources && !isCollapsed ? (
+                        {hasResources && !contentCollapsed ? (
                           <button
                             type="button"
                             title={module.title}
@@ -178,10 +181,10 @@ export default function DashboardSidebar() {
                             title={module.title}
                             onClick={closeMobileSidebar}
                             style={active ? tenantActiveStyle : undefined}
-                            className={`flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium transition ${active ? "" : "border-transparent text-slate-700 hover:bg-slate-50"} ${isCollapsed ? "justify-center" : ""}`}
+                            className={`flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium transition ${active ? "" : "border-transparent text-slate-700 hover:bg-slate-50"} ${contentCollapsed ? "justify-center" : ""}`}
                           >
                             <Icon className="size-5 shrink-0" />
-                            {!isCollapsed && <span className="min-w-0 flex-1 truncate">{module.shortTitle || module.title}</span>}
+                            {!contentCollapsed && <span className="min-w-0 flex-1 truncate">{module.shortTitle || module.title}</span>}
                           </Link>
                         )}
 
@@ -214,7 +217,7 @@ export default function DashboardSidebar() {
             );
           })}
 
-          {!isLoading && !filtered.length && !isCollapsed && (
+          {!isLoading && !filtered.length && !contentCollapsed && (
             <div className="mx-4 border border-amber-200 bg-amber-50 p-4">
               <p className="text-sm font-semibold text-amber-900">{hospitalUi(locale, "noModuleAssigned")}</p>
               <p className="mt-1 text-xs font-normal text-amber-800">{hospitalUi(locale, "askAdminRoles")}</p>
@@ -226,7 +229,7 @@ export default function DashboardSidebar() {
 
   return (
     <>
-      <aside className={`print:hidden fixed left-0 top-0 z-50 hidden h-full border-r border-border bg-card transition-all duration-300 lg:block ${isCollapsed ? "w-[var(--workspace-sidebar-collapsed)]" : "w-[var(--workspace-sidebar-width)]"}`}>
+      <aside aria-hidden={isCollapsed} className={`print:hidden fixed left-0 top-0 z-50 hidden h-full w-[var(--workspace-sidebar-width)] border-r border-border bg-card transition-[transform,box-shadow] duration-300 ease-out lg:block ${isCollapsed ? "pointer-events-none -translate-x-full shadow-none" : "translate-x-0 shadow-sm"}`}>
         {sidebarContent}
       </aside>
 

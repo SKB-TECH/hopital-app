@@ -4,7 +4,7 @@ import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { Loader2, Phone } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -71,9 +71,9 @@ export default function PatientRecordPage() {
   return (
     <div className="min-h-screen bg-muted/55">
       <DashboardSidebar />
-      <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+      <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
-        <main className="p-5 lg:p-8">
+        <main className="mx-auto max-w-[1680px] p-4 sm:p-5 lg:p-8">
           <PatientRecordHeader locale={locale} fullName={fullName} medicalRecordNumber={patient?.medicalRecordNumber} photoUrl={photoUrl} />
           {error && <div className="mb-6 border border-rose-200 bg-card p-4 text-sm font-bold text-rose-700">{String(error)}</div>}
           {loading ? (
@@ -82,9 +82,9 @@ export default function PatientRecordPage() {
               {locale === "en" ? "Loading record..." : "Chargement du dossier..."}
             </div>
           ) : patient ? (
-            <div className="grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
-              <PatientRecordNavigation active={active} sections={sections} locale={locale} fullName={fullName} phone={patient?.phone} photoUrl={photoUrl} onChange={setActive} />
-              <section className="rounded-lg border border-border bg-card p-6">
+            <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
+              <PatientRecordNavigation active={active} sections={sections} data={data} locale={locale} fullName={fullName} phone={patient?.phone} photoUrl={photoUrl} onChange={setActive} />
+              <section className="min-w-0 border border-border bg-card p-5 sm:p-6 lg:p-7">
                 {active === "summary" ? (
                   <PatientRecordSummary patient={patient} data={data} locale={locale} />
                 ) : (
@@ -99,26 +99,28 @@ export default function PatientRecordPage() {
   );
 }
 
-function PatientRecordNavigation({ active, sections, locale, fullName, phone, photoUrl, onChange }: { active: PatientRecordSectionKey; sections: typeof patientRecordSections; locale: string; fullName: string; phone?: string; photoUrl?: string; onChange: (section: PatientRecordSectionKey) => void }) {
+function PatientRecordNavigation({ active, sections, data, locale, fullName, phone, photoUrl, onChange }: { active: PatientRecordSectionKey; sections: typeof patientRecordSections; data: Record<string, any>; locale: string; fullName: string; phone?: string; photoUrl?: string; onChange: (section: PatientRecordSectionKey) => void }) {
   const initials = fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "PT";
   return (
-    <aside className="border border-border bg-card">
-      <div className="flex flex-col items-center border-b border-border p-6 text-center">
+    <aside className="overflow-hidden border border-border bg-card xl:sticky xl:top-[calc(var(--workspace-header-height)+1.5rem)]">
+      <div className="flex flex-col items-center border-b border-border bg-slate-50 p-6 text-center">
         {photoUrl ? (
-          <img src={photoUrl} alt={fullName} className="mb-5 h-32 w-32 rounded-full border border-border bg-slate-100 object-cover" />
+          <img src={photoUrl} alt={fullName} className="mb-4 h-24 w-24 border border-border bg-slate-100 object-cover" />
         ) : (
-          <div className="mb-5 grid h-32 w-32 place-items-center rounded-full border border-border bg-blue-50 text-2xl font-black text-blue-800">{initials}</div>
+          <div className="mb-4 grid h-24 w-24 place-items-center border border-border bg-white text-2xl font-black text-slate-700">{initials}</div>
         )}
-        <h2 className="mt-2 text-2xl font-black text-slate-950">{fullName}</h2>
-        <p className="mt-2 text-base font-semibold text-muted-foreground">{phone || (locale === "en" ? "Phone not provided" : "Téléphone non renseigné")}</p>
+        <h2 className="text-xl font-black text-slate-950">{fullName}</h2>
+        <p className="mt-2 inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground"><Phone className="size-4" />{phone || (locale === "en" ? "Phone not provided" : "Téléphone non renseigné")}</p>
+        <p className="mt-3 border-t border-slate-200 pt-3 text-xs font-semibold text-muted-foreground">{locale === "en" ? "Confidential medical record" : "Dossier médical confidentiel"}</p>
       </div>
-      <nav className="p-3">
+      <nav className="grid gap-1 p-3 sm:grid-cols-2 xl:grid-cols-1">
         {sections.map((section) => {
           const Icon = section.icon;
           return (
-            <button key={section.key} onClick={() => onChange(section.key)} className={`mb-1 flex w-full items-center gap-3 border-l-4 px-4 py-3 text-left text-sm font-black ${active === section.key ? "border-blue-700 bg-blue-50 text-blue-800" : "border-transparent text-slate-700 hover:bg-slate-50"}`}>
-              <Icon className="size-5" />
-              {section.label}
+            <button key={section.key} onClick={() => onChange(section.key)} aria-current={active === section.key ? "page" : undefined} className={`group flex w-full items-center gap-3 border-l-4 px-3 py-2.5 text-left text-sm font-bold transition ${active === section.key ? "border-blue-700 bg-slate-100 text-slate-950" : "border-transparent text-slate-700 hover:bg-muted/60"}`}>
+              <Icon className={`size-5 shrink-0 ${active === section.key ? "text-blue-700" : "text-slate-500"}`} />
+              <span className="min-w-0 flex-1 truncate">{section.label}</span>
+              {section.key !== "summary" && Array.isArray(data[section.key]) ? <span className="text-xs font-semibold text-muted-foreground">{data[section.key].length}</span> : null}
             </button>
           );
         })}

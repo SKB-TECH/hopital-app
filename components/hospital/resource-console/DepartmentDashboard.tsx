@@ -5,6 +5,7 @@ import { printHospitalPage } from "@/components/hospital/HospitalPrintIdentity";
 import { Activity, AlertTriangle, Baby, BarChart3, CircleDollarSign, Clock3, HeartPulse, Loader2, Printer, TrendingUp, UsersRound } from "lucide-react";
 import { hospitalMetricLabel } from "@/shared/config/hospital-modules";
 import { formatValue } from "./utils";
+import { ResizableTable } from "@/components/ui/resizable-table";
 
 type DashboardColumn = { key: string; label: string };
 type Tone = "violet" | "emerald" | "amber" | "rose";
@@ -193,7 +194,7 @@ function UpcomingSurgeryGrid({ rows }: { rows: any[] }) {
   if (!rows.length) return <p className="p-10 text-center text-sm font-semibold text-muted-foreground">Aucune intervention à venir.</p>;
   return (
     <div className="w-full">
-      <table className="w-full table-fixed border-collapse text-left">
+      <ResizableTable storageKey="dashboard-operating-room" className="w-full border-collapse text-left">
         <thead className="border-b border-border bg-muted text-[11px] font-black uppercase text-muted-foreground">
           <tr><th className="w-[22%] px-4 py-3">Salle</th><th className="w-[28%] px-4 py-3">Patient</th><th className="w-[32%] px-4 py-3">Acte</th><th className="w-[18%] px-4 py-3">Statut</th></tr>
         </thead>
@@ -207,7 +208,7 @@ function UpcomingSurgeryGrid({ rows }: { rows: any[] }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </ResizableTable>
     </div>
   );
 }
@@ -329,7 +330,7 @@ function RecentBirthsGrid({ rows }: { rows: any[] }) {
   if (!rows.length) return <p className="p-10 text-center text-sm font-semibold text-muted-foreground">Aucune naissance récente à afficher.</p>;
   return (
     <div className="w-full">
-      <table className="w-full table-fixed border-collapse text-left">
+      <ResizableTable storageKey="dashboard-maternity" className="w-full border-collapse text-left">
         <thead className="border-b border-border bg-muted text-[11px] font-black uppercase text-muted-foreground">
           <tr><th className="w-[28%] px-4 py-3">Mère</th><th className="w-[28%] px-4 py-3">Nouveau-né</th><th className="w-[18%] px-4 py-3">Apgar 5</th><th className="w-[26%] px-4 py-3">Constat</th></tr>
         </thead>
@@ -343,7 +344,7 @@ function RecentBirthsGrid({ rows }: { rows: any[] }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </ResizableTable>
     </div>
   );
 }
@@ -461,7 +462,7 @@ function SalesDataGrid({ rows }: { rows: any[] }) {
   }
   return (
     <div className="w-full">
-      <table className="w-full table-fixed border-collapse text-left">
+      <ResizableTable storageKey="dashboard-pharmacy-sales" className="w-full border-collapse text-left">
         <thead className="border-b border-border bg-muted text-[11px] font-black uppercase text-muted-foreground">
           <tr>
             <th className="w-[42%] px-4 py-3">Médicament</th>
@@ -483,7 +484,7 @@ function SalesDataGrid({ rows }: { rows: any[] }) {
         <tfoot className="border-t border-border bg-muted/55 text-sm font-black text-slate-950">
           {[...totals].map(([currency, total]) => <tr key={currency}><td className="px-4 py-3" colSpan={3}>Total {currency}</td><td className="px-4 py-3 text-right">{formatMoney(total, currency)}</td></tr>)}
         </tfoot>
-      </table>
+      </ResizableTable>
     </div>
   );
 }
@@ -621,7 +622,7 @@ function SidePanel({ alerts, column, data, locale }: { alerts: DashboardColumn[]
         <h3 className="text-base font-black text-slate-950 dark:text-white">{column ? displayLabel(column) : (locale === "en" ? "Priority items" : "Points prioritaires")}</h3>
       </div>
       <div className="overflow-hidden">
-        <table className="w-full">
+        <ResizableTable storageKey="dashboard-metrics" className="w-full">
           <thead className="border-b border-border bg-muted text-left text-[11px] font-black uppercase text-slate-400 dark:bg-background dark:text-slate-500">
             <tr><th className="px-5 py-3">{locale === "en" ? "Item" : "Élément"}</th><th className="px-3 py-3 text-right">Valeur</th><th className="px-5 py-3 text-right">Statut</th></tr>
           </thead>
@@ -631,7 +632,7 @@ function SidePanel({ alerts, column, data, locale }: { alerts: DashboardColumn[]
               return <tr key={index} className="text-sm"><td className="max-w-[180px] truncate px-5 py-3 font-bold text-slate-700 dark:text-slate-200">{rowLabel(row)}</td><td className="px-3 py-3 text-right font-black text-slate-950 dark:text-white">{formatDashboardNumber(value ?? "-")}</td><td className="px-5 py-3 text-right"><StatusPill warning={Boolean(value && Number(value) > 0 && alerts.length)} /></td></tr>;
             }) : <tr><td colSpan={3} className="px-5 py-12 text-center text-sm font-semibold text-slate-400 dark:text-slate-500">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</td></tr>}
           </tbody>
-        </table>
+        </ResizableTable>
       </div>
     </section>
   );

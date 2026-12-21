@@ -1,4 +1,5 @@
 import { AlertTriangle, ArrowRight, CircleDollarSign, ReceiptText, Shield, Wallet } from "lucide-react";
+import { ResizableTable } from "@/components/ui/resizable-table";
 
 type CashDocument = {
   id?: string;
@@ -80,7 +81,7 @@ export function CashierDashboard({ data, onOpenPendingCharges }: { data: {
         <h3 className="border-b border-border px-4 py-4 text-base font-semibold">Factures et ventes récentes</h3>
         {documents.length ? (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-sm">
+            <ResizableTable storageKey="cashier-documents" className="w-full min-w-[680px] text-left text-sm">
               <thead className="bg-muted/60 text-muted-foreground">
                 <tr>
                   {["Document", "Patient / client", "Statut", "Montant", "Reste à encaisser"].map((label, index) => (
@@ -102,7 +103,7 @@ export function CashierDashboard({ data, onOpenPendingCharges }: { data: {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResizableTable>
           </div>
         ) : <p className="px-4 py-8 text-sm text-muted-foreground">Aucune facture ou vente à afficher.</p>}
       </section>

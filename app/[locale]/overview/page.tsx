@@ -6,9 +6,17 @@ import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { api } from "@/shared/lib/http/api";
+import { useMe } from "@/shared/hooks/auth.hooks";
+import { getUserRoles } from "@/shared/lib/auth/module-access";
+import { useRouter } from "next/navigation";
+import { useLocale } from "next-intl";
 
 export default function OverviewPage() {
   const { isCollapsed } = useSidebar();
+  const router = useRouter();
+  const locale = useLocale();
+  const { data: user, isLoading: userLoading } = useMe();
+  const isPlatformAdmin = getUserRoles(user).includes("SUPER_ADMIN");
   const [data, setData] = useState<any>(null);
   const [health, setHealth] = useState("checking");
   const [loading, setLoading] = useState(true);
@@ -24,7 +32,14 @@ export default function OverviewPage() {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (userLoading || !user) return;
+    if (isPlatformAdmin) {
+      router.replace(`/${locale}/hospital/administration`);
+      return;
+    }
+    void load();
+  }, [isPlatformAdmin, locale, router, user, userLoading]);
 
   const kpis = useMemo(() => [
     { label: "Patients", value: n(data?.overview?.patients), detail: `+${n(data?.patientFlow?.newPatientsToday)} aujourd’hui`, icon: Users, tone: "blue" },
@@ -53,10 +68,12 @@ export default function OverviewPage() {
     { label: "Congés en attente", value: n(data?.alerts?.pendingLeaveApprovals), tone: "slate" },
   ];
 
+  if (userLoading || isPlatformAdmin) return <div className="min-h-screen bg-background" />;
+
   return (
     <div className="min-h-screen bg-background">
       <DashboardSidebar />
-      <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+      <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
         <main className="p-4 sm:p-6 lg:p-6">
           <div className="mb-6">

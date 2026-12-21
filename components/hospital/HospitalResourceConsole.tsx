@@ -3,13 +3,14 @@
 import { Select, SelectOption } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { ResizableTable } from "@/components/ui/resizable-table";
 
 import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/HospitalPrintIdentity";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Activity, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { Activity, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, FolderOpen, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
@@ -734,7 +735,7 @@ export default function HospitalResourceConsole() {
     return (
       <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
         <DashboardSidebar />
-        <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+        <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
           <DashboardNavbar />
         <HospitalPrintIdentity />
           <main className="p-8">
@@ -752,12 +753,12 @@ export default function HospitalResourceConsole() {
     return (
       <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
         <DashboardSidebar />
-        <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+        <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
           <DashboardNavbar />
           <main className="p-8">
-            <div className="border border-amber-200 bg-amber-50 p-8">
-              <h1 className="text-xl font-black text-amber-950">{hospitalUi(locale, "moduleNotAssigned")}</h1>
-              <p className="mt-2 text-sm font-semibold text-amber-800">{hospitalUi(locale, "redirectedToAllowed")}</p>
+            <div className="p-16 text-center text-sm font-semibold text-muted-foreground">
+              <Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />
+              {hospitalUi(locale, "checkingAccess")}
             </div>
           </main>
         </div>
@@ -768,7 +769,7 @@ export default function HospitalResourceConsole() {
   return (
     <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
       <DashboardSidebar />
-      <div className={`transition-all duration-300 ${isCollapsed ? "lg:ml-[var(--workspace-sidebar-collapsed)]" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+      <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
         <main className="p-5 lg:p-8">
           {error && <ProfessionalError message={error} />}
@@ -828,14 +829,14 @@ export default function HospitalResourceConsole() {
                 </div>
                 {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
                   {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto">
-                    <table className="w-full min-w-[1120px] border-collapse table-fixed">
+                    <ResizableTable storageKey={`resource:${selected.endpoint}`} className="w-full min-w-[1120px] border-collapse">
                     <thead className="bg-slate-100">
                       <tr>{selected.columns.map((column) => <th key={column.key} className="border border-slate-200 px-3 py-3 text-left text-[11px] font-black uppercase leading-tight tracking-wide text-slate-700">{column.label}</th>)}<th className="w-[340px] border border-slate-200 px-3 py-3 text-right text-[11px] font-black uppercase tracking-wide text-slate-700">{hospitalUi(locale, "actions")}</th></tr>
                     </thead>
                     <tbody>
                       {loading ? <tr><td colSpan={selected.columns.length + 1} className="border border-slate-200 px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
                       filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className={index % 2 === 1 ? "bg-slate-50/70 hover:bg-slate-100" : "bg-card hover:bg-slate-50"}>{selected.columns.map((column) => <td key={column.key} className="border border-slate-200 px-3 py-3 align-top text-xs font-semibold leading-relaxed text-slate-700 break-words"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="border border-slate-200 px-2 py-3 text-right align-top"><div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
-                        <button onClick={() => openView(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"} aria-label={selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}><Eye className="size-4" /></button>
+                        <button onClick={() => openView(row)} className={`inline-flex shrink-0 items-center justify-center rounded-md border transition-colors ${selected.endpoint === "/patients" ? "h-9 gap-2 border-blue-200 bg-blue-50 px-3 text-blue-800 hover:border-blue-300 hover:bg-blue-100" : "size-9 border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"}`} title={selected.endpoint === "/patients" ? "Ouvrir le dossier patient" : selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"} aria-label={selected.endpoint === "/patients" ? "Ouvrir le dossier patient" : selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}>{selected.endpoint === "/patients" ? <><FolderOpen className="size-4" /><span className="text-xs font-bold">Dossier</span></> : <Eye className="size-4" />}</button>
                         {canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title="Modifier" aria-label="Modifier"><Edit3 className="size-4" /></button>}
                         {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT" && <button type="button" disabled={posting} onClick={() => void activatePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50" title="Activer" aria-label="Activer"><CheckCircle2 className="size-4" /></button>}
                         {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "ACTIVE" && <button type="button" disabled={posting} onClick={() => void closePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-amber-200 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50" title="Clôturer" aria-label="Clôturer"><CheckCircle2 className="size-4" /></button>}
@@ -850,7 +851,7 @@ export default function HospitalResourceConsole() {
                       </div></td></tr>) :
                       <tr><td colSpan={selected.columns.length + 1} className="border border-slate-200 px-5 py-20 text-center"><Database className="mx-auto mb-3 size-8 text-slate-300" /><p className="font-black text-slate-800">{hospitalUi(locale, "noData")}</p><p className="mt-1 text-sm text-muted-foreground">{hospitalUi(locale, "noDataHint")}</p></td></tr>}
                     </tbody>
-                    </table>
+                    </ResizableTable>
                   </div>}
                   <div className="overflow-x-auto border-t border-border bg-card px-5 py-4">
                     <div className="flex min-w-max items-center justify-between gap-4">
@@ -1111,7 +1112,7 @@ function defaultPriceListEndDate(validFrom: unknown) {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
-  if (endpoint === "/organizations") return fields.filter((field) => editing ? ["name", "active"].includes(field.name) : field.name !== "active");
+  if (endpoint === "/organizations") return fields.filter((field) => editing ? platformAdmin || field.name !== "active" : field.name !== "active");
   if (endpoint === "/care-team" && editing) return fields.filter((field) => field.name === "responsibility");
   if (endpoint === "/emergencies") {
     const hidden = editing ? ["triageLevel", "patientId", "unidentifiedPatient"] : ["status", ...(unidentified ? ["patientId"] : [])];
@@ -1314,6 +1315,10 @@ function printListDocument({ title, description, endpoint, locale, filters, tota
     * { box-sizing: border-box; }
     body { margin: 0; color: #0f172a; font-family: Arial, Helvetica, sans-serif; background: white; }
     .title { margin: 0 0 18px; text-align: center; }
+    .brand { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #cbd5e1; padding-bottom: 12px; margin-bottom: 16px; }
+    .brand img { width: 72px; height: 58px; object-fit: contain; }
+    .brand strong { display: block; font-size: 17px; color: #0f172a; }
+    .brand span { display: block; margin-top: 3px; color: #64748b; font-size: 10px; }
     .title h2 { margin: 0; font-size: 24px; color: #020617; font-weight: 900; }
     .context { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin: 0 0 14px; color: #334155; font-size: 11px; }
     .context-left { max-width: 58%; }
@@ -1337,6 +1342,10 @@ function printListDocument({ title, description, endpoint, locale, filters, tota
   </style>
 </head>
 <body>
+  <header class="brand">
+    ${brand.logoUrl ? `<img src="${escapeAttr(brand.logoUrl)}" alt="${escapeAttr(brand.name)}" />` : ""}
+    <div><strong>${escapeHtml(brand.name)}</strong>${brand.code ? `<span>${escapeHtml(brand.code)}</span>` : ""}</div>
+  </header>
   <section class="title">
     <h2>${escapeHtml(title)}</h2>
   </section>
@@ -1352,14 +1361,14 @@ function printListDocument({ title, description, endpoint, locale, filters, tota
     </div>
   </section>
   ${bodyRows.length && visibleColumns.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th scope="col" class="${reportMoneyColumns.has(column.key) ? "amount" : ""}">${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell, index) => `<td class="${reportMoneyColumns.has(visibleColumns[index].key) ? "amount" : ""}">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée métier à imprimer.</div>`}
-  <footer class="footer"><span>${escapeHtml(brand.name)}</span><span class="page">Page </span></footer>
+  <footer class="footer"><span>${escapeHtml([brand.address, brand.contacts].filter(Boolean).join(" · ") || brand.name)}</span><span class="page">Page </span></footer>
 </body>
 </html>`;
   printHtmlInFrame(html);
 }
 
 function currentTenantPrintBrand() {
-  const fallback = { name: hospitalPrintName(), primary: "#1d4ed8", secondary: "#0f172a", accent: "#0284c7" };
+  const fallback = { name: hospitalPrintName(), code: "", logoUrl: "", address: "", contacts: "", primary: "#1d4ed8", secondary: "#0f172a", accent: "#0284c7" };
   if (typeof window === "undefined") return fallback;
   const rootStyle = window.getComputedStyle(document.documentElement);
   const stored = (() => {
@@ -1373,8 +1382,13 @@ function currentTenantPrintBrand() {
     const candidate = String(value || rootStyle.getPropertyValue(cssVar) || "").trim();
     return /^#[0-9a-f]{6}$/i.test(candidate) ? candidate : fallbackColor;
   };
+  const contact = (value: unknown) => typeof value === "string" ? value.trim() : value && typeof value === "object" ? Object.values(value as Record<string, unknown>).filter(Boolean).join(", ") : "";
   return {
     name: hospitalPrintName(stored?.tenant),
+    code: stored?.tenant?.code ?? "",
+    logoUrl: stored?.branding?.logoUrl ?? "",
+    address: contact(stored?.features?.address),
+    contacts: [contact(stored?.features?.phone), contact(stored?.features?.email), contact(stored?.features?.website)].filter(Boolean).join(" · "),
     primary: color(stored?.branding?.colors?.primary, "--primary", fallback.primary),
     secondary: color(stored?.branding?.colors?.secondary, "--secondary", fallback.secondary),
     accent: color(stored?.branding?.colors?.accent, "--accent", fallback.accent),
@@ -1935,7 +1949,7 @@ function TableCellValue({ row, columnKey, referenceLabels, locale }: { row: any;
       </div>
     );
   }
-  return <span className={columnKey === "sourceBreakdown" ? "block whitespace-normal" : "block truncate"}>{safeCellText(displayCell(row, columnKey, referenceLabels, locale))}</span>;
+  return <span className="block whitespace-normal break-words">{safeCellText(displayCell(row, columnKey, referenceLabels, locale))}</span>;
 }
 
 function invoiceStatusLabel(value: any) {
@@ -2036,10 +2050,10 @@ function DetailValue({ value, fieldKey = "" }: { value: any; fieldKey?: string }
     const columns = Array.from(new Set(value.flatMap((item) => Object.keys(item).filter((key) => !isTechnicalDetailKey(key))))).slice(0, 6);
     return (
       <div className="overflow-x-auto border border-border bg-card">
-        <table className="w-full min-w-[640px] text-left text-sm">
+        <ResizableTable storageKey="record-detail" className="w-full min-w-[640px] text-left text-sm">
           <thead className="border-b border-border bg-muted text-xs font-black uppercase tracking-wide text-muted-foreground"><tr>{columns.map((column) => <th key={column} className="px-3 py-2">{detailLabel(column)}</th>)}</tr></thead>
           <tbody>{value.map((item, index) => <tr key={index} className="border-t border-border">{columns.map((column) => <td key={column} className="px-3 py-3 font-semibold text-slate-700">{formatDetailCell(item[column])}</td>)}</tr>)}</tbody>
-        </table>
+        </ResizableTable>
       </div>
     );
   }

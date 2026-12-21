@@ -16,7 +16,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isMobileOpen, setIsMobileOpen] = useState(false);
 
-    const toggleSidebar = () => setIsCollapsed(!isCollapsed);
+    const toggleSidebar = () => setIsCollapsed((current) => !current);
     const openMobileSidebar = () => setIsMobileOpen(true);
     const closeMobileSidebar = () => setIsMobileOpen(false);
 
