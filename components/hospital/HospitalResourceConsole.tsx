@@ -10,7 +10,7 @@ import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Activity, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, FolderOpen, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, FolderOpen, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
@@ -114,6 +114,8 @@ export default function HospitalResourceConsole() {
   const [scheduleView, setScheduleView] = useState<"board" | "list">("board");
   const [referenceLabels, setReferenceLabels] = useState<Record<string, Record<string, string>>>({});
   const [importingWho, setImportingWho] = useState(false);
+  const [sortColumn, setSortColumn] = useState("");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
 
   const load = async () => {
     if (!selected) return;
@@ -170,13 +172,27 @@ export default function HospitalResourceConsole() {
     setToDate("");
     setStatusFilter("");
     setPage(1);
+    setSortColumn("");
+    setSortDirection("asc");
   }, [selected?.endpoint]);
 
   useEffect(() => {
     setPage(1);
   }, [debouncedQuery, fromDate, toDate, statusFilter, pageSize]);
 
-  const filtered = rows;
+  const filtered = useMemo(() => {
+    if (!sortColumn) return rows;
+    return [...rows].sort((left, right) => {
+      const leftValue = left?.[sortColumn];
+      const rightValue = right?.[sortColumn];
+      const direction = sortDirection === "asc" ? 1 : -1;
+      if (leftValue == null && rightValue == null) return 0;
+      if (leftValue == null) return direction;
+      if (rightValue == null) return -direction;
+      if (typeof leftValue === "number" && typeof rightValue === "number") return (leftValue - rightValue) * direction;
+      return String(leftValue).localeCompare(String(rightValue), locale, { numeric: true, sensitivity: "base" }) * direction;
+    });
+  }, [locale, rows, sortColumn, sortDirection]);
   const pageCount = Math.max(1, Math.ceil(Math.max(totalRows, filtered.length) / pageSize));
   const statusOptions = useMemo(() => {
     if (selected?.endpoint === "/billing/invoices") {
@@ -828,16 +844,24 @@ export default function HospitalResourceConsole() {
                   </div>}
                 </div>
                 {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
-                  {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto">
-                    <ResizableTable storageKey={`resource:${selected.endpoint}`} className="w-full min-w-[1120px] border-collapse">
-                    <thead className="bg-slate-100">
-                      <tr>{selected.columns.map((column) => <th key={column.key} className="border border-slate-200 px-3 py-3 text-left text-[11px] font-black uppercase leading-tight tracking-wide text-slate-700">{column.label}</th>)}<th className="w-[340px] border border-slate-200 px-3 py-3 text-right text-[11px] font-black uppercase tracking-wide text-slate-700">{hospitalUi(locale, "actions")}</th></tr>
+                  {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto bg-white dark:bg-slate-950">
+                    <ResizableTable storageKey={`resource:${selected.endpoint}`} className="w-full min-w-[1120px]">
+                    <thead>
+                      <tr>{selected.columns.map((column) => {
+                        const activeSort = sortColumn === column.key;
+                        const SortIcon = activeSort ? (sortDirection === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
+                        return <th key={column.key} aria-sort={activeSort ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}>
+                          <button type="button" onClick={() => { if (activeSort) setSortDirection((current) => current === "asc" ? "desc" : "asc"); else { setSortColumn(column.key); setSortDirection("asc"); } }} className="flex w-full items-center justify-between gap-3 text-left" title={`Trier par ${column.label}`}>
+                            <span>{column.label}</span><SortIcon className={`size-3.5 shrink-0 ${activeSort ? "text-blue-700" : "text-slate-400"}`} />
+                          </button>
+                        </th>;
+                      })}<th className="w-[340px] text-right">{hospitalUi(locale, "actions")}</th></tr>
                     </thead>
                     <tbody>
                       {loading ? <tr><td colSpan={selected.columns.length + 1} className="border border-slate-200 px-5 py-20 text-center text-sm font-semibold text-muted-foreground"><Loader2 className="mx-auto mb-3 size-6 animate-spin text-blue-700" />{hospitalUi(locale, "loadingData")}</td></tr> :
-                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index} className={index % 2 === 1 ? "bg-slate-50/70 hover:bg-slate-100" : "bg-card hover:bg-slate-50"}>{selected.columns.map((column) => <td key={column.key} className="border border-slate-200 px-3 py-3 align-top text-xs font-semibold leading-relaxed text-slate-700 break-words"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="border border-slate-200 px-2 py-3 text-right align-top"><div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
+                      filtered.length ? filtered.map((row, index) => <tr key={row.id ?? index}>{selected.columns.map((column) => <td key={column.key} className="break-words font-medium"><TableCellValue row={row} columnKey={column.key} referenceLabels={referenceLabels} locale={locale} /></td>)}<td className="text-right"><div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
                         <button onClick={() => openView(row)} className={`inline-flex shrink-0 items-center justify-center rounded-md border transition-colors ${selected.endpoint === "/patients" ? "h-9 gap-2 border-blue-200 bg-blue-50 px-3 text-blue-800 hover:border-blue-300 hover:bg-blue-100" : "size-9 border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"}`} title={selected.endpoint === "/patients" ? "Ouvrir le dossier patient" : selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"} aria-label={selected.endpoint === "/patients" ? "Ouvrir le dossier patient" : selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}>{selected.endpoint === "/patients" ? <><FolderOpen className="size-4" /><span className="text-xs font-bold">Dossier</span></> : <Eye className="size-4" />}</button>
-                        {canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title="Modifier" aria-label="Modifier"><Edit3 className="size-4" /></button>}
+                        {canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-blue-200 bg-blue-50 text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100 hover:text-blue-900" title="Modifier" aria-label="Modifier"><Edit3 className="size-4" strokeWidth={2.25} /></button>}
                         {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT" && <button type="button" disabled={posting} onClick={() => void activatePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50" title="Activer" aria-label="Activer"><CheckCircle2 className="size-4" /></button>}
                         {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "ACTIVE" && <button type="button" disabled={posting} onClick={() => void closePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-amber-200 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50" title="Clôturer" aria-label="Clôturer"><CheckCircle2 className="size-4" /></button>}
                         {(selected.endpoint === "/pricing/services" || (selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT")) && hasHospitalModulePermission(user, module.key, selected.key, "DELETE") && <button type="button" disabled={posting} onClick={() => void deletePricingRow(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50" title="Supprimer" aria-label="Supprimer"><Trash2 className="size-4" /></button>}
@@ -2049,10 +2073,10 @@ function DetailValue({ value, fieldKey = "" }: { value: any; fieldKey?: string }
   if (Array.isArray(value) && value.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
     const columns = Array.from(new Set(value.flatMap((item) => Object.keys(item).filter((key) => !isTechnicalDetailKey(key))))).slice(0, 6);
     return (
-      <div className="overflow-x-auto border border-border bg-card">
+      <div className="overflow-x-auto rounded-lg border border-border bg-card">
         <ResizableTable storageKey="record-detail" className="w-full min-w-[640px] text-left text-sm">
-          <thead className="border-b border-border bg-muted text-xs font-black uppercase tracking-wide text-muted-foreground"><tr>{columns.map((column) => <th key={column} className="px-3 py-2">{detailLabel(column)}</th>)}</tr></thead>
-          <tbody>{value.map((item, index) => <tr key={index} className="border-t border-border">{columns.map((column) => <td key={column} className="px-3 py-3 font-semibold text-slate-700">{formatDetailCell(item[column])}</td>)}</tr>)}</tbody>
+          <thead><tr>{columns.map((column) => <th key={column}>{detailLabel(column)}</th>)}</tr></thead>
+          <tbody>{value.map((item, index) => <tr key={index}>{columns.map((column) => <td key={column} className="font-medium">{formatDetailCell(item[column])}</td>)}</tr>)}</tbody>
         </ResizableTable>
       </div>
     );

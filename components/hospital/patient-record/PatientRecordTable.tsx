@@ -1,33 +1,56 @@
 "use client";
 
+import { useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
 import { ResizableTable } from "@/components/ui/resizable-table";
 
 export function PatientRecordTable({ title, rows, billing, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; unavailable?: boolean; locale?: string }) {
   const columns = readablePatientColumns(rows);
+  const [query, setQuery] = useState("");
+  const [sortColumn, setSortColumn] = useState("");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const displayedRows = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase(locale);
+    const matchingRows = normalizedQuery
+      ? rows.filter((row) => columns.some((column) => String(formatPatientValue(row[column]) ?? "").toLocaleLowerCase(locale).includes(normalizedQuery)))
+      : rows;
+    if (!sortColumn) return matchingRows;
+    return [...matchingRows].sort((left, right) => String(left?.[sortColumn] ?? "").localeCompare(String(right?.[sortColumn] ?? ""), locale, { numeric: true, sensitivity: "base" }) * (sortDirection === "asc" ? 1 : -1));
+  }, [columns, locale, query, rows, sortColumn, sortDirection]);
 
   return (
     <div>
-      <h2 className="mb-5 text-2xl font-black text-slate-950">{title}</h2>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-xl font-semibold text-slate-950">{title}</h2>
+        {rows.length ? <label className="flex h-10 w-full max-w-xs items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 focus-within:border-blue-500">
+          <Search className="size-4 text-slate-400" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={locale === "en" ? "Search" : "Rechercher"} className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
+        </label> : null}
+      </div>
       {rows.length ? (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
           <ResizableTable storageKey={`patient-record:${title}`} className="w-full min-w-[900px]">
             <thead className="border-b border-border bg-muted">
               <tr>
-                {columns.map((column) => (
-                  <th key={column} className="border-b border-border px-4 py-3 text-left text-xs font-black uppercase text-muted-foreground">
-                    {labelPatientColumn(column)}
+                {columns.map((column) => {
+                  const active = sortColumn === column;
+                  const SortIcon = active ? (sortDirection === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
+                  return <th key={column} aria-sort={active ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}>
+                    <button type="button" onClick={() => { if (active) setSortDirection((value) => value === "asc" ? "desc" : "asc"); else { setSortColumn(column); setSortDirection("asc"); } }} className="flex w-full items-center justify-between gap-3 text-left">
+                      <span>{labelPatientColumn(column)}</span><SortIcon className={`size-3.5 ${active ? "text-blue-700" : "text-slate-400"}`} />
+                    </button>
                   </th>
-                ))}
-                {billing && <th className="border-b border-border px-4 py-3 text-right text-xs font-black uppercase text-muted-foreground">Actions</th>}
+                })}
+                {billing && <th className="text-right">Actions</th>}
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row.id} className="border-t border-border">
+              {displayedRows.map((row) => (
+                <tr key={row.id}>
                   {columns.map((column) => (
-                    <td key={column} className="whitespace-normal break-words px-4 py-3 text-sm font-semibold text-slate-700">
+                    <td key={column} className="whitespace-normal break-words font-medium">
                       {typeof row[column] === "string" && /^(status|type|gender|priority|method)$/.test(column) ? hospitalValueLabel(row[column], locale) : formatPatientValue(row[column])}
                     </td>
                   ))}
@@ -40,6 +63,7 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
                   )}
                 </tr>
               ))}
+              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
             </tbody>
           </ResizableTable>
         </div>

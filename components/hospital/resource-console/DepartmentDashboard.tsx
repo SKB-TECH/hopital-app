@@ -195,8 +195,8 @@ function UpcomingSurgeryGrid({ rows }: { rows: any[] }) {
   return (
     <div className="w-full">
       <ResizableTable storageKey="dashboard-operating-room" className="w-full border-collapse text-left">
-        <thead className="border-b border-border bg-muted text-[11px] font-black uppercase text-muted-foreground">
-          <tr><th className="w-[22%] px-4 py-3">Salle</th><th className="w-[28%] px-4 py-3">Patient</th><th className="w-[32%] px-4 py-3">Acte</th><th className="w-[18%] px-4 py-3">Statut</th></tr>
+        <thead>
+          <tr><th className="w-[22%]">Salle</th><th className="w-[28%]">Patient</th><th className="w-[32%]">Acte</th><th className="w-[18%]">Statut</th></tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((row, index) => (
@@ -331,8 +331,8 @@ function RecentBirthsGrid({ rows }: { rows: any[] }) {
   return (
     <div className="w-full">
       <ResizableTable storageKey="dashboard-maternity" className="w-full border-collapse text-left">
-        <thead className="border-b border-border bg-muted text-[11px] font-black uppercase text-muted-foreground">
-          <tr><th className="w-[28%] px-4 py-3">Mère</th><th className="w-[28%] px-4 py-3">Nouveau-né</th><th className="w-[18%] px-4 py-3">Apgar 5</th><th className="w-[26%] px-4 py-3">Constat</th></tr>
+        <thead>
+          <tr><th className="w-[28%]">Mère</th><th className="w-[28%]">Nouveau-né</th><th className="w-[18%]">Apgar 5</th><th className="w-[26%]">Constat</th></tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((row, index) => (
@@ -463,12 +463,12 @@ function SalesDataGrid({ rows }: { rows: any[] }) {
   return (
     <div className="w-full">
       <ResizableTable storageKey="dashboard-pharmacy-sales" className="w-full border-collapse text-left">
-        <thead className="border-b border-border bg-muted text-[11px] font-black uppercase text-muted-foreground">
+        <thead>
           <tr>
-            <th className="w-[42%] px-4 py-3">Médicament</th>
-            <th className="w-[18%] px-4 py-3 text-right">Quantité vendue</th>
-            <th className="w-[20%] px-4 py-3 text-right">Prix unitaire</th>
-            <th className="w-[20%] px-4 py-3 text-right">Prix total</th>
+            <th className="w-[42%]">Médicament</th>
+            <th className="w-[18%] text-right">Quantité vendue</th>
+            <th className="w-[20%] text-right">Prix unitaire</th>
+            <th className="w-[20%] text-right">Prix total</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -623,8 +623,8 @@ function SidePanel({ alerts, column, data, locale }: { alerts: DashboardColumn[]
       </div>
       <div className="overflow-hidden">
         <ResizableTable storageKey="dashboard-metrics" className="w-full">
-          <thead className="border-b border-border bg-muted text-left text-[11px] font-black uppercase text-slate-400 dark:bg-background dark:text-slate-500">
-            <tr><th className="px-5 py-3">{locale === "en" ? "Item" : "Élément"}</th><th className="px-3 py-3 text-right">Valeur</th><th className="px-5 py-3 text-right">Statut</th></tr>
+          <thead>
+            <tr><th>{locale === "en" ? "Item" : "Élément"}</th><th className="text-right">Valeur</th><th className="text-right">Statut</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {rows.length ? rows.map((row, index) => {

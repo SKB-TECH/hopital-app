@@ -51,13 +51,13 @@ export function StaffScheduleBoard({ rows, locale, loading, onOpen }: {
   if (!groups.size) return <p className="p-5 text-sm text-muted-foreground">Aucun horaire à afficher.</p>;
 
   return (
-    <div className="overflow-x-auto p-4">
-      <ResizableTable storageKey="staff-schedule" className="w-full min-w-[1050px] border-separate border-spacing-2 text-left">
+    <div className="overflow-x-auto bg-white">
+      <ResizableTable storageKey="staff-schedule" className="w-full min-w-[1050px] text-left">
         <thead>
           <tr>
-            <th scope="col" className="px-3 text-sm text-muted-foreground">Site / service</th>
+            <th scope="col">Site / service</th>
             {dayColors.map((color, day) => (
-              <th key={color} scope="col" className={`rounded-md border-t-4 p-3 text-sm capitalize ${color}`}>
+              <th key={color} scope="col" className="capitalize">
                 {weekday.format(new Date(Date.UTC(2024, 0, day + 1)))}
               </th>
             ))}
@@ -66,9 +66,9 @@ export function StaffScheduleBoard({ rows, locale, loading, onOpen }: {
         <tbody>
           {[...groups].map(([group, columns]) => (
             <tr key={group}>
-              <th scope="row" className="rounded-md bg-muted px-3 py-4 align-top text-sm font-semibold">{group}</th>
+              <th scope="row" className="align-top normal-case tracking-normal">{group}</th>
               {columns.map((entries, day) => (
-                <td key={day} className="rounded-md border border-border p-1.5 align-top">
+                <td key={day} className="align-top">
                   {entries.map((row) => {
                     const start = new Date(row.startsAt ?? "");
                     const end = new Date(row.endsAt ?? "");

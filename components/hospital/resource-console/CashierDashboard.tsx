@@ -82,24 +82,24 @@ export function CashierDashboard({ data, onOpenPendingCharges }: { data: {
         {documents.length ? (
           <div className="overflow-x-auto">
             <ResizableTable storageKey="cashier-documents" className="w-full min-w-[680px] text-left text-sm">
-              <thead className="bg-muted/60 text-muted-foreground">
+              <thead>
                 <tr>
                   {["Document", "Patient / client", "Statut", "Montant", "Reste à encaisser"].map((label, index) => (
-                    <th key={label} scope="col" className={`px-4 py-3 font-medium ${index >= 3 ? "text-right" : ""}`}>{label}</th>
+                    <th key={label} scope="col" className={index >= 3 ? "text-right" : ""}>{label}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody>
                 {documents.map((document, index) => (
                   <tr key={`${document.sourceType}-${document.id ?? index}`}>
-                    <td className="px-4 py-3 font-medium">
+                    <td className="font-medium">
                       {document.documentNumber || document.invoiceNumber || "—"}
                       <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{document.sourceType === "PHARMACIE" ? "Pharmacie" : "Hôpital"}</span>
                     </td>
-                    <td className="px-4 py-3">{document.patientName || "—"}</td>
-                    <td className="px-4 py-3">{statuses[document.status ?? ""] || "—"}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{formatAmount(document.total, document.currency)}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{formatAmount(document.balanceDue, document.currency)}</td>
+                    <td>{document.patientName || "—"}</td>
+                    <td>{statuses[document.status ?? ""] || "—"}</td>
+                    <td className="whitespace-nowrap text-right tabular-nums">{formatAmount(document.total, document.currency)}</td>
+                    <td className="whitespace-nowrap text-right font-semibold tabular-nums">{formatAmount(document.balanceDue, document.currency)}</td>
                   </tr>
                 ))}
               </tbody>

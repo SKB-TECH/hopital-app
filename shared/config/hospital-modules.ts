@@ -724,7 +724,6 @@ const resourcesWithoutDetailUpdate = new Set([
   "/insurance/coverages",
   "/value-documents/registry",
   "/value-documents/hardware-triggers",
-  "/organizations",
 ]);
 
 const resource = (key: string, title: string, endpoint: string, fields: HospitalField[], columns = cols("id", "status", "createdAt"), extra: Partial<HospitalResource> = {}): HospitalResource => ({ key, title, description: extra.description ?? "", endpoint, fields, columns, canCreate: true, canUpdate: true, canEditDetails: !resourcesWithoutDetailUpdate.has(endpoint), canDelete: false, ...extra });
