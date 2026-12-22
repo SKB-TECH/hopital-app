@@ -12,6 +12,7 @@ export type OperationKind =
   | "stock-movement"
   | "receive-purchase-order"
   | "complete-consultation"
+  | "request-exams"
   | "confirm-birth"
   | "send-to-surgery"
   | "surgery-status"

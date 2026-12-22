@@ -17,6 +17,8 @@ export const hospitalReferences: Record<string, HospitalField["reference"]> = {
   collectedBy: { endpoint: "/users", labelKeys: ["firstName", "lastName", "email"], descriptionKeys: ["roles"] },
   receivedBy: { endpoint: "/users", labelKeys: ["firstName", "lastName", "email"], descriptionKeys: ["roles"] },
   wardId: { endpoint: "/admissions/wards", labelKeys: ["name", "code"], descriptionKeys: ["building", "floor"] },
+  buildingId: { endpoint: "/admissions/buildings", labelKeys: ["code", "name"], descriptionKeys: ["description"] },
+  floorId: { endpoint: "/admissions/floors", labelKeys: ["buildingCode", "code", "name"], descriptionKeys: ["level"] },
   roomId: { endpoint: "/admissions/rooms", labelKeys: ["wardName", "roomNumber", "roomType"], descriptionKeys: ["status"] },
   bedId: { endpoint: "/admissions/beds", labelKeys: ["code", "wardName", "roomNumber"], descriptionKeys: ["occupancyStatus", "patientName"] },
   admissionId: { endpoint: "/admissions", labelKeys: ["patientName", "medicalRecordNumber", "bedCode", "ward", "admittedAt"], descriptionKeys: ["status", "attendingPractitionerName"] },
@@ -67,7 +69,13 @@ const bedNightReference: HospitalField = {
   ...ref("billingServiceCode", "Prestation nuitée"),
   reference: {
     ...hospitalReferences.billingServiceCode!,
-    filter: (row) => row.active === true && row.category === "HOSPITALISATION" && row.unit === "NIGHT",
+    filter: (row) => {
+      const active = row.active === true || String(row.active).toLowerCase() === "true";
+      const category = String(row.category ?? "").trim().toUpperCase();
+      const unit = String(row.unit ?? "").trim().toUpperCase();
+      const event = String(row.sourceEvent ?? "").trim().toUpperCase();
+      return active && unit === "NIGHT" && (category === "HOSPITALISATION" || event === "BED_NIGHT");
+    },
   },
 };
 const text = (name: string, label: string, required = false): HospitalField => ({ name, label, required });
@@ -235,6 +243,7 @@ const HOSPITAL_LABELS: Record<string, string> = {
   postedEntryCount: "Écritures comptabilisées",
   urgencyLevel: "Niveau urgence",
   actCode: "Code acte",
+  billingStatus: "Paiement",
   actSystem: "Référentiel",
   actLabel: "Acte demandé",
   clinicalIndication: "Indication clinique",
@@ -801,10 +810,12 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
   { key: "admissions", title: "Hospitalisation", description: "Séjours, unités, chambres, lits et mutations.", group: "operations", resources: [
     dashboard("dashboard", "Tableau de bord hospitalisation", "/admissions/dashboard", ["currentAdmissions", "bedOccupancyRate", "availableBeds", "averageLengthOfStayDays", "dischargesToday"], "Occupation lits, admissions courantes et sorties."),
     dashboard("bed-map", "Carte des lits", "/admissions/bed-map", ["totalBeds", "availableBeds", "occupiedBeds", "cleaningRequired", "blockedBeds", "occupancyRate", "wards"], "Plan temps réel des lits par unité, chambre et patient."),
-    resource("wards", "Services d’hospitalisation", "/admissions/wards", [ref("facilityId", "Site"), text("name", "Nom du service", true), auto("code", "Code service"), text("building", "Bâtiment"), text("floor", "Étage")], cols("name", "code", "building", "floor", "status")),
-    resource("rooms", "Chambres", "/admissions/rooms", [ref("wardId", "Service"), text("roomNumber", "N° chambre", true), select("roomType", "Type chambre", ["STANDARD", "PRIVATE", "DOUBLE", "ISOLATION", "STERILE", "VIP"], true), select("status", "Statut", ["AVAILABLE", "OCCUPIED", "CLEANING_REQUIRED", "MAINTENANCE"])], cols("wardName", "roomNumber", "roomType", "status")),
-    resource("beds", "Lits", "/admissions/beds", [id("facilityId", "Site"), ref("roomId", "Chambre"), auto("code", "Code lit"), select("ward", "Service historique", HOSPITAL_SERVICES, false, true), select("room", "Chambre historique", ROOM_TYPES, false, true), select("technicalStatus", "État technique", ["OPERATIONAL", "DEFECTIVE"]), bedNightReference], cols("code", "wardName", "roomNumber", "patientName", "medicalRecordNumber", "occupancyStatus", "technicalStatus")),
-    resource("admissions", "Séjours patients", "/admissions", [id("facilityId", "Site"), id("patientId", "Patient"), ref("bedId", "Lit"), id("attendingPractitionerId", "Médecin responsable"), select("entryMode", "Mode d’entrée", ["EMERGENCY", "TRANSFER", "PLANNED"]), dt("admittedAt", "Admission"), area("admissionReason", "Motif admission", true)], cols("patientName", "medicalRecordNumber", "bedCode", "ward", "status", "admittedAt")),
+    resource("buildings", "Bâtiments", "/admissions/buildings", [id("facilityId", "Établissement"), text("name", "Nom du bâtiment", true), auto("code", "Code bâtiment"), area("description", "Description")], cols("code", "name", "floorCount", "roomCount", "isActive")),
+    resource("floors", "Étages", "/admissions/floors", [id("buildingId", "Bâtiment"), text("name", "Nom de l’étage"), num("level", "Niveau", true), text("code", "Code personnalisé"), area("description", "Description")], cols("buildingCode", "code", "name", "level", "isActive")),
+    resource("wards", "Services d’hospitalisation", "/admissions/wards", [ref("facilityId", "Site"), id("serviceId", "Service existant"), text("building", "Bâtiment"), text("floor", "Étage")], cols("name", "code", "building", "floor", "status")),
+    resource("rooms", "Chambres", "/admissions/rooms", [id("buildingId", "Bâtiment"), id("floorId", "Étage"), id("wardId", "Service"), text("roomNumber", "N° chambre", true), text("name", "Nom de la chambre"), select("roomType", "Type chambre", ["INDIVIDUAL", "DOUBLE", "TRIPLE", "SHARED", "VIP", "ISOLATION", "INTENSIVE_CARE"], true), num("capacity", "Capacité", true), num("dailyRate", "Tarif journalier"), select("currency", "Devise", CURRENCIES), select("genderPolicy", "Politique d’admission", ["MIXED", "MALE_ONLY", "FEMALE_ONLY", "PEDIATRIC"]), text("isolationType", "Type d’isolement"), json("amenities", "Équipements", "[]"), select("generateBeds", "Générer automatiquement les lits", ["true", "false"], true), bedNightReference], cols("code", "name", "wardName", "roomNumber", "roomType", "capacity", "status")),
+    resource("beds", "Lits", "/admissions/beds", [id("facilityId", "Site"), id("roomId", "Chambre"), auto("code", "Code lit"), select("technicalStatus", "État technique", ["OPERATIONAL", "DEFECTIVE"]), bedNightReference], cols("code", "wardName", "roomNumber", "patientName", "medicalRecordNumber", "occupancyStatus", "technicalStatus")),
+    resource("admissions", "Séjours patients", "/admissions", [id("facilityId", "Site"), id("patientId", "Patient"), ref("bedId", "Lit"), id("attendingPractitionerId", "Médecin responsable"), select("entryMode", "Mode d’entrée", ["EMERGENCY", "TRANSFER", "PLANNED"]), dt("admittedAt", "Admission"), area("admissionReason", "Motif admission", true)], cols("patientName", "medicalRecordNumber", "bedCode", "ward", "paymentStatus", "balanceDue", "status", "admittedAt")),
     resource("bed-history", "Historique mouvements lits", "/admissions/bed-history", [], cols("patientName", "medicalRecordNumber", "wardName", "roomNumber", "bedCode", "movementType", "assignedAt", "releasedAt", "movedByName"), { view: "table", canCreate: false, canUpdate: false }),
   ] },
   { key: "nursing", title: "Soins Infirmiers", description: "Surveillance, constantes, soins, médicaments, tâches et transmissions.", group: "clinical", resources: [dashboard("dashboard", "Tableau de bord infirmier", "/nursing/dashboard", ["patientsAssigned", "criticalPatients", "medicationAdministrationDue", "nursingTasksPending", "vitalSignsAlerts", "shiftActivities"], "Charge infirmière, alertes et activités de garde."), resource("notes", "Notes infirmières", "/nursing/notes", [id("patientId", "Patient"), id("admissionId", "Admission"), json("vitals", "Constantes", '{"temperature":37,"bloodPressure":"120/80","heartRate":80,"respiratoryRate":18,"spo2":98,"weight":70,"painScale":0}'), area("note", "Note infirmière", true), json("administeredCare", "Soins administrés", '[]')], cols("patientName", "medicalRecordNumber", "admissionReference", "createdAt")), resource("tasks", "Tâches infirmières", "/nursing/tasks", [id("patientId", "Patient"), id("admissionId", "Admission"), id("assignedTo", "Infirmier"), select("type", "Type", ["DRESSING_CHANGE", "INJECTION", "IV_MONITORING", "CATHETER_CARE", "WOUND_CARE", "PATIENT_EDUCATION"]), area("description", "Description", true), dt("dueAt", "Échéance"), select("priority", "Priorité", ["NORMAL", "URGENT", "CRITICAL"]), select("status", "Statut", ["PENDING", "DONE", "MISSED", "CANCELLED"])], cols("patientName", "medicalRecordNumber", "assignedToName", "type", "priority", "status", "dueAt")), resource("medications", "Administration médicaments", "/nursing/medications", [id("patientId", "Patient"), id("admissionId", "Admission"), id("prescriptionId", "Prescription"), id("medicineId", "Médicament du catalogue"), text("medicine", "Libellé du médicament", true), text("dose", "Dose", true), dt("scheduledAt", "Prévu le", true), select("status", "Statut", ["SCHEDULED", "MISSED", "REFUSED", "CANCELLED"]), area("notes", "Notes")], cols("patientName", "medicalRecordNumber", "medicine", "dose", "status", "scheduledAt")), resource("handovers", "Transmissions de garde", "/nursing/handovers", [id("facilityId", "Site"), id("fromNurseId", "Infirmier sortant"), id("toNurseId", "Infirmier entrant"), date("shiftDate", "Date", true), select("shift", "Garde", ["DAY", "EVENING", "NIGHT"]), json("patients", "Patients", '[]'), json("alerts", "Alertes", '[]'), area("summary", "Résumé"), select("status", "Statut", ["DRAFT", "SIGNED", "ARCHIVED"])], cols("shiftDate", "shift", "fromNurseName", "toNurseName", "status"))] },
@@ -832,8 +843,8 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("worklist", "Worklist DICOM / HL7", "/diagnostics/worklist", [], cols("requestNumber", "patientName", "modality", "messageType", "status", "createdAt"), { view: "table", canCreate: false, canUpdate: false }),
     resource("critical-alerts", "Alertes critiques", "/diagnostics/critical-alerts", [], cols("patientName", "medicalRecordNumber", "severity", "message", "acknowledgedAt", "createdAt"), { view: "table", canCreate: false, canEditDetails: false }),
   ] },
-  { key: "laboratory", title: "Laboratoire (LIS)", description: "LIMS complet : demandes, échantillons, analyses, validation et alertes critiques.", group: "diagnostics", resources: [dashboard("dashboard", "Tableau de bord laboratoire", "/laboratory/dashboard", ["requestsToday", "samplesCollectedToday", "pendingAnalyses", "criticalResults", "turnaroundTimeMinutes", "laboratoryRevenueThisMonth", "technicianProductivity"], "Pilotage LIMS, productivité et résultats critiques."), resource("orders", "Demandes d’examens", "/laboratory/orders", [id("patientId", "Patient"), id("consultationId", "Consultation"), json("tests", "Examens", '[{"code":"CBC","name":"NFS","department":"HEMATOLOGY"}]'), area("clinicalNotes", "Notes cliniques"), select("urgencyLevel", "Urgence", ["ROUTINE", "URGENT", "STAT", "CRITICAL"]), select("urgent", "Urgent", ["false", "true"])], cols("patientName", "medicalRecordNumber", "testsSummary", "status", "urgencyLevel", "createdAt")), resource("samples", "Échantillons", "/laboratory/samples", [id("labOrderId", "Demande labo"), id("patientId", "Patient"), select("sampleType", "Type prélèvement", ["BLOOD", "URINE", "STOOL", "SALIVA", "TISSUE", "OTHER"], true), text("barcode", "Code-barres"), text("qrCode", "QR Code"), text("storageLocation", "Stockage"), id("collectedBy", "Prélevé par"), id("receivedBy", "Reçu par"), id("assignedTo", "Technicien"), text("machine", "Automate"), dt("collectedAt", "Prélevé le"), dt("receivedAt", "Reçu le"), json("chainOfCustody", "Traçabilité", '[{"event":"COLLECTED","at":"","by":""}]')], cols("barcode", "patientName", "medicalRecordNumber", "sampleType", "status", "collectedAt")), resource("results", "Résultats et validation", "/laboratory/results", [id("labOrderId", "Demande"), text("testCode", "Code test", true), json("result", "Résultat structuré", '{"value":"","unit":"","method":""}'), text("referenceRange", "Valeurs référence"), json("criticalValues", "Valeurs critiques", '[]'), select("category", "Catégorie", ["NORMAL", "ABNORMAL", "CRITICAL"]), select("abnormal", "Anormal", ["false", "true"]), text("digitalSignature", "Signature digitale")], cols("patientName", "medicalRecordNumber", "testCode", "category", "abnormal", "validatedAt"))] },
-  { key: "imaging", title: "Imagerie Médicale", shortTitle: "RIS/PACS", description: "Radio, scanner, IRM, DICOM.", group: "diagnostics", resources: [resource("orders", "Demandes imagerie", "/imaging/orders", [id("patientId", "Patient"), select("modality", "Modalité", IMAGING_MODALITIES, true), select("bodyPart", "Zone", BODY_PARTS, true), area("indication", "Indication clinique"), text("dicomStudyUid", "DICOM Study UID")], cols("patientName", "medicalRecordNumber", "modality", "bodyPart", "status", "createdAt"))] },
+  { key: "laboratory", title: "Laboratoire (LIS)", description: "LIMS complet : demandes, échantillons, analyses, validation et alertes critiques.", group: "diagnostics", resources: [dashboard("dashboard", "Tableau de bord laboratoire", "/laboratory/dashboard", ["requestsToday", "samplesCollectedToday", "pendingAnalyses", "criticalResults", "turnaroundTimeMinutes", "laboratoryRevenueThisMonth", "technicianProductivity"], "Pilotage LIMS, productivité et résultats critiques."), resource("orders", "Demandes d’examens", "/laboratory/orders", [id("patientId", "Patient"), id("consultationId", "Consultation"), json("tests", "Examens", '[{"code":"CBC","name":"NFS","department":"HEMATOLOGY"}]'), area("clinicalNotes", "Notes cliniques"), select("urgencyLevel", "Urgence", ["ROUTINE", "URGENT", "STAT", "CRITICAL"]), select("urgent", "Urgent", ["false", "true"])], cols("patientName", "medicalRecordNumber", "testsSummary", "billingStatus", "status", "urgencyLevel", "createdAt")), resource("samples", "Échantillons", "/laboratory/samples", [id("labOrderId", "Demande labo"), id("patientId", "Patient"), select("sampleType", "Type prélèvement", ["BLOOD", "URINE", "STOOL", "SALIVA", "TISSUE", "OTHER"], true), text("barcode", "Code-barres"), text("qrCode", "QR Code"), text("storageLocation", "Stockage"), id("collectedBy", "Prélevé par"), id("receivedBy", "Reçu par"), id("assignedTo", "Technicien"), text("machine", "Automate"), dt("collectedAt", "Prélevé le"), dt("receivedAt", "Reçu le"), json("chainOfCustody", "Traçabilité", '[{"event":"COLLECTED","at":"","by":""}]')], cols("barcode", "patientName", "medicalRecordNumber", "sampleType", "status", "collectedAt")), resource("results", "Résultats et validation", "/laboratory/results", [id("labOrderId", "Demande"), text("testCode", "Code test", true), json("result", "Résultat structuré", '{"value":"","unit":"","method":""}'), text("referenceRange", "Valeurs référence"), json("criticalValues", "Valeurs critiques", '[]'), select("category", "Catégorie", ["NORMAL", "ABNORMAL", "CRITICAL"]), select("abnormal", "Anormal", ["false", "true"]), text("digitalSignature", "Signature digitale")], cols("patientName", "medicalRecordNumber", "testCode", "category", "abnormal", "validatedAt"))] },
+  { key: "imaging", title: "Imagerie Médicale", shortTitle: "RIS/PACS", description: "Radio, scanner, IRM, DICOM.", group: "diagnostics", resources: [resource("orders", "Demandes imagerie", "/imaging/orders", [id("patientId", "Patient"), select("modality", "Modalité", IMAGING_MODALITIES, true), select("bodyPart", "Zone", BODY_PARTS, true), area("indication", "Indication clinique"), text("dicomStudyUid", "DICOM Study UID")], cols("patientName", "medicalRecordNumber", "modality", "bodyPart", "billingStatus", "status", "createdAt"))] },
   { key: "pharmacy", title: "Pharmacie", description: "Catalogue, lots, stocks, délivrance, alertes et rapports pharmacie.", group: "operations", resources: [
     dashboard("dashboard", "Tableau de bord pharmacie", "/pharmacy/dashboard", ["lowStock", "outOfStock", "expiredBatches", "expiringSoonBatches", "inventoryValue"], "Alertes de stock, péremption et valeur pharmacie."),
     dashboard("sales-report", "Rapport des ventes", "/reports/pharmacy-sales", ["salesToday", "salesThisMonth", "paidThisMonth", "dispensationsToday", "unitsSoldThisMonth", "salesLines", "salesByDay", "paymentMethods"], "Ventes, délivrances facturées et encaissements par devise."),
@@ -1031,6 +1042,40 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("sms-postpartum-tips", "Conseils postpartum SMS", "/notifications/sms-config/postpartum-tips", [num("weekNumber", "Semaine", true), area("message", "Conseil SMS", true), select("active", "Actif", ["true", "false"])], cols("weekNumber", "message", "active")),
   ] },
 ];
+
+// Formulaires structurés du circuit laboratoire/imagerie : aucune saisie JSON n'est exposée aux soignants.
+const laboratoryModule = HOSPITAL_MODULES.find((module) => module.key === "laboratory");
+const laboratoryOrders = laboratoryModule?.resources.find((item) => item.key === "orders");
+const laboratoryResults = laboratoryModule?.resources.find((item) => item.key === "results");
+if (laboratoryOrders) {
+  laboratoryOrders.fields = laboratoryOrders.fields.map((field) => field.name === "tests" ? { ...field, type: "lab-test-items", label: "Analyses demandées", required: true } : field.name === "clinicalNotes" ? { ...field, type: "richtext", label: "Indication et renseignements cliniques" } : field);
+}
+if (laboratoryResults) {
+  laboratoryResults.fields = laboratoryResults.fields.map((field) => field.name === "result" ? { ...field, type: "lab-result", label: "Résultat biologique structuré", required: true } : field);
+  laboratoryResults.description = "Saisie structurée, interprétation, contrôle biologique et validation du résultat.";
+}
+const imagingOrders = HOSPITAL_MODULES.find((module) => module.key === "imaging")?.resources.find((item) => item.key === "orders");
+if (imagingOrders) {
+  imagingOrders.fields = imagingOrders.fields.map((field) => field.name === "indication" ? { ...field, type: "richtext", label: "Indication clinique" } : field);
+  imagingOrders.fields.push(richText("report", "Compte rendu radiologique"), select("status", "Étape", ["ORDERED", "IN_PROGRESS", "VALIDATED", "CANCELLED"]));
+  imagingOrders.description = "Demande, réalisation, compte rendu radiologique et validation après contrôle du paiement.";
+}
+const technicalPlatform = HOSPITAL_MODULES.find((module) => module.key === "technical-platform");
+const analysisCatalog = technicalPlatform?.resources.find((item) => item.key === "reference-ranges");
+if (analysisCatalog) {
+  analysisCatalog.title = "Nomenclature des analyses et normes";
+  analysisCatalog.description = "Catalogue LOINC, échantillon, méthode, unité et seuils biologiques par âge et sexe.";
+  analysisCatalog.fields = [
+    text("loincCode", "Code LOINC", true), text("analyteLabel", "Nom de l’analyse", true),
+    select("sampleType", "Échantillon", ["SANG_TOTAL", "SERUM", "PLASMA", "URINE", "LCR", "SELLES", "TISSU", "AUTRE"], false, true),
+    text("method", "Méthode analytique"), text("casNumber", "Numéro CAS"),
+    select("sex", "Sexe", ["ALL", "M", "F"], true), num("ageMinDays", "Âge minimum (jours)"), num("ageMaxDays", "Âge maximum (jours)"),
+    text("unit", "Unité"), num("normalLow", "Normal bas"), num("normalHigh", "Normal haut"), num("criticalLow", "Critique bas"), num("criticalHigh", "Critique haut"), text("sourceVersion", "Source / version"),
+  ];
+  analysisCatalog.columns = cols("loincCode", "analyteLabel", "sampleType", "method", "unit", "normalLow", "normalHigh", "criticalLow", "criticalHigh");
+}
+const diagnosticImaging = technicalPlatform?.resources.find((item) => item.key === "imaging-studies");
+if (diagnosticImaging) diagnosticImaging.fields = diagnosticImaging.fields.map((field) => field.name === "finalReport" ? { ...field, type: "richtext", label: "Compte rendu radiologique" } : field);
 
 export const HOSPITAL_GROUPS = [
   { key: "clinical", title: "Clinique" },

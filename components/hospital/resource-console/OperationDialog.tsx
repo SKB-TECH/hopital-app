@@ -56,12 +56,26 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               La référence du reçu est générée automatiquement par la caisse. Pour carte ou mobile money, elle peut être ajoutée depuis le reçu opérateur si nécessaire.
             </div>
           </> : null}
-          {operation.kind === "discharge" ? <TextAreaField label="Résumé de sortie" value={form.summary} onChange={(value) => setForm({ ...form, summary: value })} /> : null}
+          {operation.kind === "discharge" ? <>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+              <p className="font-semibold">Contrôle médical et financier obligatoire</p>
+              <p className="mt-1">La confirmation calcule les dernières nuitées et vérifie toutes les prestations du séjour. Si un montant reste à facturer ou à payer, la sortie sera mise en attente de la caisse et aucun billet de sortie ne pourra être remis.</p>
+            </div>
+            <RichTextField label="Diagnostic principal et diagnostics associés" value={form.diagnosis} onChange={(value) => setForm({ ...form, diagnosis: value })} />
+            <RichTextField label="Résumé de sortie" value={form.summary} onChange={(value) => setForm({ ...form, summary: value })} />
+            <SelectField label="État du patient à la sortie" value={form.conditionAtDischarge} onChange={(value) => setForm({ ...form, conditionAtDischarge: value })} options={["STABLE", "AMELIORE", "GUERI", "A_SURVEILLER", "TRANSFERE", "SORTIE_CONTRE_AVIS"]} />
+            <RichTextField label="Traitements et actes réalisés pendant le séjour" value={form.treatment} onChange={(value) => setForm({ ...form, treatment: value })} />
+            <RichTextField label="Médicaments et ordonnance de sortie" value={form.medications} onChange={(value) => setForm({ ...form, medications: value })} />
+            <RichTextField label="Suivi et prochains rendez-vous" value={form.followUp} onChange={(value) => setForm({ ...form, followUp: value })} />
+            <RichTextField label="Consignes, régime, soins et signes d’alerte" value={form.recommendations} onChange={(value) => setForm({ ...form, recommendations: value })} />
+            <SelectField label="Destination" value={form.destination} onChange={(value) => setForm({ ...form, destination: value })} options={["DOMICILE", "TRANSFERT_AUTRE_STRUCTURE", "CENTRE_REEDUCATION", "SOINS_DOMICILE", "AUTRE"]} />
+          </> : null}
           {operation.kind === "complete-consultation" ? <>
             <RichTextField label="Évaluation / diagnostic" value={form.assessment} onChange={(value) => setForm({ ...form, assessment: value })} />
             <RichTextField label="Plan de traitement" value={form.plan} onChange={(value) => setForm({ ...form, plan: value })} />
             <RichTextField label="Notes finales" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
+          {operation.kind === "request-exams" ? <ExamRequestWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "confirm-birth" ? <BirthConfirmationWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "send-to-surgery" ? <SendToSurgeryWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "surgery-status" ? <>
@@ -160,6 +174,54 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
       </div>
     </div>
   );
+}
+
+function ExamRequestWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (form: Record<string, any>) => void; row?: any }) {
+  const [services, setServices] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    api.get("/pricing/services").then((response) => {
+      if (!active) return;
+      setServices(normalizeRows(response.data).filter((service) => {
+        if (service.active === false) return false;
+        const category = String(service.category ?? "").toUpperCase();
+        const code = String(service.code ?? "").toUpperCase();
+        return category === "LABORATOIRE" || category === "IMAGERIE" || code.startsWith("LAB:") || code.startsWith("IMAGING:");
+      }));
+    }).catch(() => active && setServices([])).finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, []);
+  const exams = Array.isArray(form.exams) ? form.exams : [];
+  const update = (index: number, patch: Record<string, unknown>) => setForm({ ...form, exams: exams.map((exam: any, rowIndex: number) => rowIndex === index ? { ...exam, ...patch } : exam) });
+  const add = () => setForm({ ...form, exams: [...exams, { serviceCode: "", requestType: "", label: "", bodyPart: "" }] });
+  const remove = (index: number) => setForm({ ...form, exams: exams.filter((_: any, rowIndex: number) => rowIndex !== index) });
+  return <div className="space-y-5">
+    <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+      <p className="font-semibold">Patient : {row?.patientName ?? row?.medicalRecordNumber ?? "Patient"}</p>
+      <p className="mt-1">Sélectionnez un ou plusieurs examens. Chaque prestation sera envoyée à la caisse et restera bloquée jusqu’au paiement.</p>
+    </div>
+    <SelectField label="Niveau d’urgence" value={form.urgencyLevel} onChange={(value) => setForm({ ...form, urgencyLevel: value })} options={["ROUTINE", "URGENT", "CRITICAL"]} />
+    <RichTextField label="Indication clinique" value={form.clinicalIndication} onChange={(value) => setForm({ ...form, clinicalIndication: value })} />
+    <div className="space-y-3">
+      {exams.map((exam: any, index: number) => <div key={index} className="grid gap-3 rounded-lg border border-border p-4 md:grid-cols-[minmax(0,1fr)_180px_44px]">
+        <label className="text-sm font-medium">Prestation
+          <Select value={exam.serviceCode ?? ""} onValueChange={(code) => {
+            const service = services.find((item) => item.code === code);
+            const category = String(service?.category ?? "").toUpperCase();
+            update(index, { serviceCode: code, label: service?.name ?? code, requestType: category === "IMAGERIE" || String(code).startsWith("IMAGING:") ? "IMAGING" : "LABORATORY" });
+          }} className="mt-2 w-full">
+            <SelectOption value="">{loading ? "Chargement des prestations…" : "Choisir une prestation"}</SelectOption>
+            {services.map((service) => <SelectOption key={service.id} value={service.code}>{service.name} · {service.code}</SelectOption>)}
+          </Select>
+        </label>
+        {exam.requestType === "IMAGING" ? <SelectField label="Zone du corps" value={exam.bodyPart ?? ""} onChange={(value) => update(index, { bodyPart: value })} options={["HEAD", "CHEST", "ABDOMEN", "PELVIS", "SPINE", "UPPER_LIMB", "LOWER_LIMB", "WHOLE_BODY", "OTHER"]} /> : <div className="self-end pb-3 text-sm text-muted-foreground">{exam.requestType === "LABORATORY" ? "Laboratoire" : "Type automatique"}</div>}
+        <button type="button" onClick={() => remove(index)} disabled={exams.length === 1} className="mt-7 flex size-10 items-center justify-center rounded-md border border-border text-slate-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-30" title="Retirer"><Trash2 className="size-4" /></button>
+      </div>)}
+    </div>
+    {!loading && !services.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">Aucune prestation de laboratoire ou d’imagerie n’est configurée. Ajoutez-les d’abord dans Tarification → Prestations.</p> : null}
+    <button type="button" onClick={add} className="inline-flex h-10 items-center gap-2 rounded-md border border-blue-300 bg-white px-4 text-sm font-semibold text-blue-800 hover:bg-blue-50"><Plus className="size-4" />Ajouter un examen</button>
+  </div>;
 }
 
 function SendToSurgeryWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (form: Record<string, any>) => void; row?: any }) {

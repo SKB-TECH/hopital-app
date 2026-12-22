@@ -54,7 +54,8 @@ function normalizeFormValue(field: HospitalField, value: any) {
 }
 
 function defaultFieldValue(field: HospitalField) {
-  if (field.type === "module-permissions" || field.type === "price-list-items" || field.type === "purchase-order-items" || field.type === "dispensation-items" || field.type === "prescription-items" || field.type === "pharmacy-sale-items") return [];
+  if (field.type === "module-permissions" || field.type === "price-list-items" || field.type === "purchase-order-items" || field.type === "dispensation-items" || field.type === "prescription-items" || field.type === "pharmacy-sale-items" || field.type === "lab-test-items") return [];
+  if (field.type === "lab-result") return { value: "", text: "", unit: "", method: "", interpretation: "", comments: "" };
   if (field.type === "accounting-lines") return [{ account: "", debit: "", credit: "" }, { account: "", debit: "", credit: "" }];
   if (field.type === "json") return "";
   if (field.type === "number") return 0;
@@ -137,6 +138,17 @@ export function cleanPayload(form: Record<string, any>, fields: HospitalField[])
         })) : [];
       if (field.required && !items.length) throw new Error("Ajoutez au moins un médicament avec dose, fréquence et durée.");
       out[field.name] = items;
+      continue;
+    }
+    if (field.type === "lab-test-items") {
+      const items = Array.isArray(value) ? value.filter((item) => String(item?.code ?? "").trim()).map((item) => ({ code: String(item.code).trim(), name: String(item.name ?? item.code).trim(), department: String(item.department ?? "LABORATORY") })) : [];
+      if (field.required && !items.length) throw new Error("Ajoutez au moins une analyse à la demande.");
+      out[field.name] = items;
+      continue;
+    }
+    if (field.type === "lab-result") {
+      if (!value || typeof value !== "object" || (!String(value.value ?? "").trim() && !String(value.text ?? "").trim())) throw new Error("Saisissez une valeur numérique ou un résultat textuel.");
+      out[field.name] = value;
       continue;
     }
     if (field.name === "password" && String(value).length < 10) throw new Error("Le mot de passe doit contenir au moins 10 caractères.");
@@ -284,8 +296,9 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
     };
   }
   if (kind === "pay-invoice") return { amount: invoiceBalance(row) || "", method: "CASH", paymentCurrency: "", reference: "" };
-  if (kind === "discharge") return { summary: "" };
+  if (kind === "discharge") return { summary: "", diagnosis: "", conditionAtDischarge: "STABLE", treatment: "", medications: "", followUp: "", recommendations: "", destination: "DOMICILE" };
   if (kind === "complete-consultation") return { assessment: row?.assessment ?? "", plan: row?.plan ?? "", notes: row?.notes ?? "" };
+  if (kind === "request-exams") return { urgencyLevel: "ROUTINE", clinicalIndication: "", exams: [{ serviceCode: "", requestType: "", label: "", bodyPart: "" }] };
   if (kind === "confirm-birth") return {
     pregnancyId: row?.id ?? "",
     motherPatientId: row?.patientId ?? row?.patient_id ?? "",
@@ -340,7 +353,10 @@ export function validateOperation(kind: OperationKind, form: Record<string, any>
   if (kind === "stock-movement" && (!Number.isFinite(Number(form.quantity)) || Number(form.quantity) <= 0)) throw new Error("La quantité du mouvement de stock doit être supérieure à 0.");
   if (kind === "receive-purchase-order" && (!Array.isArray(form.receiptQuantities) || !form.receiptQuantities.some((value: unknown) => Number(value) > 0))) throw new Error("Indiquez au moins une quantité reçue.");
   if (kind === "discharge" && !String(form.summary ?? "").trim()) throw new Error("Le résumé de sortie est obligatoire.");
+  if (kind === "discharge" && !String(form.diagnosis ?? "").trim()) throw new Error("Le diagnostic de sortie est obligatoire.");
+  if (kind === "discharge" && !String(form.conditionAtDischarge ?? "").trim()) throw new Error("L’état du patient à la sortie est obligatoire.");
   if (kind === "complete-consultation" && (!String(form.assessment ?? "").trim() || !String(form.plan ?? "").trim())) throw new Error("Le diagnostic et le plan de traitement sont obligatoires.");
+  if (kind === "request-exams" && (!Array.isArray(form.exams) || !form.exams.length || form.exams.some((exam: any) => !exam.serviceCode || !exam.requestType))) throw new Error("Ajoutez au moins un examen et sélectionnez sa prestation.");
   if (kind === "confirm-birth" && (!form.pregnancyId || !form.motherPatientId)) throw new Error("Le dossier grossesse et la mère sont obligatoires.");
   if (kind === "confirm-birth" && !String(form.deliveryAt ?? "").trim()) throw new Error("La date et heure de naissance sont obligatoires.");
   if (kind === "confirm-birth" && form.apgar5 !== "" && (!Number.isFinite(Number(form.apgar5)) || Number(form.apgar5) < 0 || Number(form.apgar5) > 10)) throw new Error("L’Apgar à 5 minutes doit être entre 0 et 10.");

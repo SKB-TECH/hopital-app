@@ -14,6 +14,7 @@ export function operationTitle(kind: OperationKind) {
     discharge: "Sortie hospitalisation",
     "stock-movement": "Mouvement de stock",
     "complete-consultation": "Terminer la consultation",
+    "request-exams": "Demander des examens",
     "confirm-birth": "Confirmer la naissance",
     "send-to-surgery": "Envoyer au bloc",
     "surgery-status": "Statut salle de bloc",

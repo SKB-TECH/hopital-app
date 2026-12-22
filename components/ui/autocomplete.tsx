@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Loader2, Search } from "lucide-react";
+import { BedDouble, Check, ChevronDown, Loader2, Search, UserRound } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
 export type AutocompleteOption = {
   id: string;
   label: string;
   description?: string;
+  disabled?: boolean;
+  status?: string;
+  patientName?: string;
 };
 
 type AutocompleteProps = {
@@ -23,6 +26,7 @@ type AutocompleteProps = {
   maxItems?: number;
   showIdFallback?: boolean;
   selectedLabel?: string;
+  variant?: "default" | "bed";
 };
 
 export default function Autocomplete({
@@ -38,6 +42,7 @@ export default function Autocomplete({
   maxItems = 8,
   showIdFallback = true,
   selectedLabel,
+  variant = "default",
 }: AutocompleteProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
@@ -118,21 +123,38 @@ export default function Autocomplete({
               filteredOptions.map((option) => {
                 const isSelected = selectedOption?.id === option.id;
                 const metaText = option.description ?? (showIdFallback ? option.id : undefined);
+                const occupied = variant === "bed" && ["OCCUPIED", "OCCUPE", "OCCUPÉ"].includes(String(option.status ?? "").toUpperCase());
                 return (
                   <button
                     key={option.id}
                     type="button"
                     onClick={() => {
+                      if (option.disabled || occupied) return;
                       onSelect(option);
                       setSearch("");
                       onSearchChange?.("");
                       setIsOpen(false);
                     }}
-                    className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-muted"
+                    disabled={option.disabled || occupied}
+                    className={`flex w-full items-center justify-between text-left transition-colors ${variant === "bed" ? "mb-1 rounded-lg border px-3 py-3" : "px-3 py-2"} ${occupied ? "cursor-not-allowed border-amber-200 bg-amber-50/80" : variant === "bed" ? "border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50" : "hover:bg-muted"}`}
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900">{option.label}</p>
-                      {metaText ? <p className="truncate text-xs text-muted-foreground">{metaText}</p> : null}
+                    <div className="flex min-w-0 items-center gap-3">
+                      {variant === "bed" ? (
+                        <span className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${occupied ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
+                          <BedDouble className="size-5" />
+                        </span>
+                      ) : null}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">{option.label}</p>
+                        {variant === "bed" ? (
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${occupied ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
+                              {occupied ? "Occupé" : "Disponible"}
+                            </span>
+                            {occupied && option.patientName ? <span className="flex items-center gap-1 truncate text-xs text-slate-600"><UserRound className="size-3" />{option.patientName}</span> : null}
+                          </div>
+                        ) : metaText ? <p className="truncate text-xs text-muted-foreground">{metaText}</p> : null}
+                      </div>
                     </div>
                     {isSelected ? <Check className="size-4 shrink-0 text-blue-600" /> : null}
                   </button>

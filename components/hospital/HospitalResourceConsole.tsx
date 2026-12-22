@@ -535,6 +535,31 @@ export default function HospitalResourceConsole() {
         await api.patch(`/consultations/${operation.row.id}/complete`, cleanObject(operationForm));
         toast.success("Consultation clôturée.");
       }
+      if (operation.kind === "request-exams" && operation.row?.id) {
+        const exams = Array.isArray(operationForm.exams) ? operationForm.exams : [];
+        for (const exam of exams) {
+          if (exam.requestType === "LABORATORY") {
+            const testCode = String(exam.serviceCode).replace(/^LAB:/i, "");
+            await api.post("/laboratory/orders", cleanObject({
+              patientId: operation.row.patientId,
+              consultationId: operation.row.id,
+              tests: [{ code: testCode, name: exam.label || testCode, department: "LABORATORY" }],
+              clinicalNotes: operationForm.clinicalIndication,
+              urgencyLevel: operationForm.urgencyLevel,
+              urgent: operationForm.urgencyLevel !== "ROUTINE",
+            }));
+          } else {
+            const modality = String(exam.serviceCode).replace(/^IMAGING:/i, "");
+            await api.post("/imaging/orders", cleanObject({
+              patientId: operation.row.patientId,
+              modality,
+              bodyPart: exam.bodyPart || "OTHER",
+              indication: operationForm.clinicalIndication,
+            }));
+          }
+        }
+        toast.success(`${exams.length} demande${exams.length > 1 ? "s" : ""} transmise${exams.length > 1 ? "s" : ""} à la caisse. Les examens seront débloqués après paiement.`);
+      }
       if (operation.kind === "confirm-birth") {
         const payload = cleanObject({
           pregnancyId: operationForm.pregnancyId,
@@ -2304,6 +2329,7 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/laboratory/results" && !row?.validatedAt) actions.push({ kind: "validate-lab", label: "Valider résultat", icon: CheckCircle2 });
   if (["/patients", "/prescriptions", "/pharmacy/sales", "/billing/invoices", "/pediatrics/growth", "/logistics/items", "/logistics/inventories", "/logistics/requests", "/logistics/lines", "/logistics/movements"].includes(endpoint)) actions.push({ kind: "resource-ai", label: aiActionTitle(endpoint, ""), icon: BrainCircuit });
   if (endpoint === "/consultations") actions.push({ kind: "consultation-ai", label: "Assistant IA", icon: BrainCircuit });
+  if (endpoint === "/consultations" && row?.status === "OPEN") actions.push({ kind: "request-exams", label: "Demander examens", icon: FileText });
   if (endpoint === "/consultations" && row?.status === "OPEN") actions.push({ kind: "complete-consultation", label: "Terminer consultation", icon: CheckCircle2 });
   if (endpoint === "/maternity/pregnancy-records" && String(row?.status ?? "").toUpperCase() === "ACTIVE") {
     if (!row?.surgerySlotId && !row?.surgery_slot_id) actions.push({ kind: "send-to-surgery", label: "Envoyer au bloc", icon: Activity });
@@ -2315,7 +2341,9 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/nursing/medications" && String(row?.status ?? "").toUpperCase() === "SCHEDULED") actions.push({ kind: "administer-medication", label: "Administrer", icon: Smartphone });
   if (endpoint === "/nursing/tasks" && !["DONE", "FAIT", "MISSED", "CANCELLED", "ANNULE"].includes(String(row?.status ?? "").toUpperCase())) actions.push({ kind: "complete-nursing-task", label: "Clôturer soin", icon: CheckCircle2 });
   if (endpoint === "/users" && row?.email && row.active && row.mustChangePassword && row.organizationId) actions.push({ kind: "resend-user-invitation", label: "Renvoyer invitation", icon: Send });
-  if (endpoint === "/admissions" && row?.status === "ADMITTED") actions.push({ kind: "discharge", label: "Sortie patient", icon: FileText });
+  if (endpoint === "/admissions" && row?.status === "ADMITTED" && String(row?.paymentStatus ?? "").toUpperCase() === "PAID") {
+    actions.push({ kind: "discharge", label: "Établir le bon de sortie", icon: FileText });
+  }
   if ((endpoint === "/reception/check-in" || endpoint === "/reception/walk-in-ticket") && String(row?.status ?? "").toUpperCase() === "IN_PROGRESS") actions.push({ kind: "close-queue", label: "Clôturer le passage", icon: CheckCircle2 });
   if (row?.status && !["/nursing/medications", "/nursing/tasks"].includes(endpoint) && nextStatuses(endpoint, row.status).length) actions.push({ kind: "change-status", label: "Changer statut", icon: CheckCircle2 });
   return actions;

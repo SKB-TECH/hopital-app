@@ -463,6 +463,7 @@ const frenchValues: Record<string, string> = {
   NO_SHOW: "Absent", REQUESTED: "Demandé", BOOKED: "Réservé", COMPLETED_BY_DOCTOR: "Terminé", MISSED: "Manqué", DONE: "Terminé", PENDING: "En attente", ACTIVE: "Actif", INACTIVE: "Inactif",
   DRAFT: "Brouillon", VALIDATED: "Validé", SIGNED: "Signé", PRELIMINARY: "Préliminaire", APPROVED: "Approuvé",
   REJECTED: "Rejeté", ISSUED: "Émis", PAID: "Payé", PARTIAL: "Partiellement payé", PARTIALLY_PAID: "Partiellement payé",
+  PENDING_BILLING: "Facturation à préparer", TO_INVOICE: "À facturer", UNPRICED: "Tarif manquant", UNPAID: "Non payé",
   VOID: "Annulé", AVAILABLE: "Disponible", OCCUPIED: "Occupé", RESERVED: "Réservé", FREE: "Libre",
   BLOCKED: "Bloqué", CLEANING: "En nettoyage", EMERGENCY: "Urgence", URGENT: "Urgent", CRITICAL: "Critique",
   AMBULATORY: "Ambulatoire", INPATIENT: "Hospitalisation", PLANNED_HOSPITALIZATION: "Hospitalisation planifiée",
