@@ -372,6 +372,10 @@ export default function HospitalResourceConsole() {
       } else {
         const response = await api.post(selected.endpoint, payload);
         savedRow = response.data;
+        if (selected.endpoint === "/pricing/price-lists" && savedRow?.id) {
+          const activated = await api.patch(`/pricing/price-lists/${savedRow.id}/activate`);
+          savedRow = activated.data;
+        }
       }
       setForm(defaultForm(selected.fields));
       setFormOpen(false);
@@ -379,7 +383,7 @@ export default function HospitalResourceConsole() {
       if (selected.endpoint === "/users" && !editingRow?.id && savedRow?.invitationEmailStatus !== "SENT") {
         toast.warning("Compte créé. L’invitation n’a pas été envoyée.");
       } else {
-        toast.success(editingRow?.id ? "Enregistrement modifié avec succès." : "Enregistrement créé avec succès.");
+        toast.success(selected.endpoint === "/pricing/price-lists" && !editingRow?.id ? "Tarifs des prestations enregistrés et activés." : editingRow?.id ? "Enregistrement modifié avec succès." : "Enregistrement créé avec succès.");
       }
       if (selected.endpoint === "/emergencies" && savedRow?.billingPending) {
         toast.warning(locale === "en" ? "Visit saved. Billing must be regularized separately." : "Passage enregistré. La facturation doit être régularisée séparément.");
@@ -677,7 +681,6 @@ export default function HospitalResourceConsole() {
       });
       if (!items.length) throw new Error("Ajoutez au moins un tarif.");
       const response = await api.post("/pricing/price-lists", {
-        name: missingPricing.name,
         currency: missingPricing.currency,
         validFrom: missingPricing.validFrom,
         items,
@@ -1604,18 +1607,14 @@ function MissingPricingDialog({ state, posting, locale, onChange, onClose, onSub
             <span className="flex size-12 items-center justify-center bg-blue-700 text-white"><BadgeDollarSign className="size-6" /></span>
             <div>
               <h2 className="text-2xl font-black text-slate-950">Compléter les tarifs manquants</h2>
-              <p className="mt-1 text-sm font-semibold text-muted-foreground">Créer une grille complémentaire puis relancer la facture.</p>
+              <p className="mt-1 text-sm font-semibold text-muted-foreground">Renseignez directement le prix de chaque prestation puis relancez la facture.</p>
             </div>
           </div>
           <button onClick={onClose} className="border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"><X className="size-5" /></button>
         </div>
 
         <div className="space-y-5 p-7">
-          <div className="grid gap-4 border border-border bg-muted/55 p-4 md:grid-cols-3">
-            <label className="block">
-              <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Nom de grille</span>
-              <input value={state.name} onChange={(event) => onChange({ ...state, name: event.target.value })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700" />
-            </label>
+          <div className="grid gap-4 border border-border bg-muted/55 p-4 md:grid-cols-2">
             <label className="block">
               <span className="mb-2 block text-xs font-black uppercase tracking-wide text-muted-foreground">Devise</span>
               <Select value={state.currency} onValueChange={(selection) => onChange({ ...state, currency: selection })} className="rounded-md w-full border border-border bg-card px-3 py-3 text-sm font-black outline-none focus:border-blue-700">
