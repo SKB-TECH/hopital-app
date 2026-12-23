@@ -156,6 +156,11 @@ const HOSPITAL_LABELS: Record<string, string> = {
   roomCount: "Nombre de chambres",
   capacity: "Capacité",
   isActive: "Actif",
+  currency: "Devise",
+  serviceCount: "Nombre de prestations",
+  servicesSummary: "Prestations",
+  pricesSummary: "Prix",
+  serviceStatus: "Prise en charge",
   admissionId: "Admission",
   consultationId: "Consultation",
   appointmentId: "Rendez-vous",
@@ -807,7 +812,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("break-the-glass-logs", "Audit bris de glace", "/ehr/break-the-glass-logs", [], cols("patientName", "medicalRecordNumber", "userName", "justification", "ipAddress", "accessGranted", "createdAt"), { view: "table", canCreate: false, canUpdate: false }),
     resource("bcma-events", "Journal BCMA", "/ehr/bcma-events", [], cols("patientName", "medicalRecordNumber", "medicineName", "status", "blockingReason", "scannedAt"), { view: "table", canCreate: false, canUpdate: false }),
   ] },
-  { key: "consultations", title: "Consultations", description: "Généralistes et spécialistes.", group: "clinical", resources: [dashboard("dashboard", "Tableau de bord consultations", "/consultations/dashboard", ["consultationsToday", "waitingPatients", "averageDurationMinutes", "doctorProductivity"], "Flux de consultation, attente et productivité médicale."), resource("consultations", "Consultations", "/consultations", [id("patientId", "Patient"), richText("chiefComplaint", "Motif principal", true), json("symptoms", "Symptômes", '["fièvre","douleur"]'), json("medicalHistory", "Antécédents", '{"medical":"","surgical":"","family":""}'), json("physicalExamination", "Examen physique", '{"general":"","cardio":"","respiratory":"","abdomen":""}'), json("vitals", "Constantes", '{"temperature":37,"bloodPressure":"120/80","heartRate":80,"spo2":98}'), json("soapNotes", "Notes SOAP", '{"subjective":"","objective":"","assessment":"","plan":""}'), richText("notes", "Observations cliniques"), richText("assessment", "Diagnostic / évaluation"), richText("plan", "Plan de traitement"), ref("billingServiceCode", "Prestation facturable")], cols("patientName", "medicalRecordNumber", "practitionerName", "chiefComplaint", "assessment", "billingServiceName", "status", "createdAt")), resource("prescriptions", "Prescriptions", "/prescriptions", [id("consultationId", "Consultation"), id("patientId", "Patient"), prescriptionItems(), richText("notes", "Recommandations au patient")], cols("patientName", "medicalRecordNumber", "prescriberName", "itemsSummary", "createdAt"))] },
+  { key: "consultations", title: "Consultations", description: "Généralistes et spécialistes.", group: "clinical", resources: [dashboard("dashboard", "Tableau de bord consultations", "/consultations/dashboard", ["consultationsToday", "waitingPatients", "averageDurationMinutes", "doctorProductivity"], "Flux de consultation, attente et productivité médicale."), resource("requests", "Demandes et paiements", "/pricing/service-requests?category=CONSULTATION", [], cols("patientName", "medicalRecordNumber", "serviceName", "total", "currency", "paymentStatus", "serviceStatus", "requestedAt"), { canCreate: false, canUpdate: false, description: "Demandes reçues depuis l’accueil. La consultation ne peut commencer qu’après confirmation du paiement." }), resource("consultations", "Consultations", "/consultations", [id("patientId", "Patient"), richText("chiefComplaint", "Motif principal", true), json("symptoms", "Symptômes", '["fièvre","douleur"]'), json("medicalHistory", "Antécédents", '{"medical":"","surgical":"","family":""}'), json("physicalExamination", "Examen physique", '{"general":"","cardio":"","respiratory":"","abdomen":""}'), json("vitals", "Constantes", '{"temperature":37,"bloodPressure":"120/80","heartRate":80,"spo2":98}'), json("soapNotes", "Notes SOAP", '{"subjective":"","objective":"","assessment":"","plan":""}'), richText("notes", "Observations cliniques"), richText("assessment", "Diagnostic / évaluation"), richText("plan", "Plan de traitement"), ref("billingServiceCode", "Prestation facturable")], cols("patientName", "medicalRecordNumber", "practitionerName", "chiefComplaint", "assessment", "billingServiceName", "status", "createdAt")), resource("prescriptions", "Prescriptions", "/prescriptions", [id("consultationId", "Consultation"), id("patientId", "Patient"), prescriptionItems(), richText("notes", "Recommandations au patient")], cols("patientName", "medicalRecordNumber", "prescriberName", "itemsSummary", "createdAt"))] },
   {
     key: "emergencies", title: "Urgences hospitalières", shortTitle: "Urgences",
     description: "Admission, triage et suivi des passages aux urgences.", group: "clinical",
@@ -921,7 +926,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("daily-summary", "Synthèse journalière", "/billing/daily-summary", [], cols("cashDate", "currency", "totalAmount", "paymentCount", "sourceBreakdown"), { view: "table", canCreate: false, canUpdate: false, description: "Totaux de caisse par jour, devise et origine." }),
     resource("cash-closings", "Clôtures de caisse", "/billing/cash-closings", [date("closingDate", "Date clôture", true), ref("cashierId", "Caissier"), select("currency", "Devise", CURRENCIES, true), select("sourceScope", "Périmètre", ["ALL", "HOPITAL", "PHARMACIE"])], cols("closingDate", "currency", "sourceScope", "cashierName", "totalAmount", "paymentCount", "closingHash", "closedByName", "closedAt"), { canUpdate: false, description: "Clôture journalière signée: total encaissé, ventilation et hash d’audit." }),
     resource("services", "Prestations", "/pricing/services", [auto("code", "Code prestation"), text("name", "Nom", true), select("category", "Catégorie", BILLING_CATEGORIES, true), select("unit", "Unité", ["ACT", "NIGHT", "ITEM", "HOUR", "DAY"], true), select("sourceModule", "Module source", BILLING_SOURCES), select("sourceEvent", "Évènement source", BILLING_EVENTS), { name: "active", label: "Actif", type: "checkbox" }], cols("code", "name", "category", "unitPrice", "currency", "active")),
-    resource("price-lists", "Tarifs des prestations", "/pricing/price-lists", [ref("facilityId", "Site concerné"), select("currency", "Devise", CURRENCIES, true), date("validFrom", "Applicable à partir du", true), date("validTo", "Applicable jusqu’au"), priceListItems("items", "Prestations et prix")], cols("currency", "status", "validFrom", "validTo"), { description: "Sélectionnez directement les prestations et saisissez leurs prix. Le regroupement tarifaire est créé automatiquement." }),
+    resource("price-lists", "Tarifs des prestations", "/pricing/price-lists", [ref("facilityId", "Site concerné"), select("currency", "Devise", CURRENCIES, true), date("validFrom", "Applicable à partir du", true), date("validTo", "Applicable jusqu’au"), priceListItems("items", "Prestations et prix")], cols("servicesSummary", "pricesSummary", "serviceCount", "currency", "status", "validFrom", "validTo"), { description: "Sélectionnez directement les prestations et saisissez leurs prix. Le regroupement tarifaire est créé automatiquement." }),
   ] },
   {
     key: "accounting", title: "Comptabilité", description: "Registre des écritures comptables.", group: "finance",
@@ -1098,6 +1103,21 @@ if (analysisCatalog) {
 }
 const diagnosticImaging = technicalPlatform?.resources.find((item) => item.key === "imaging-studies");
 if (diagnosticImaging) diagnosticImaging.fields = diagnosticImaging.fields.map((field) => field.name === "finalReport" ? { ...field, type: "richtext", label: "Compte rendu radiologique" } : field);
+
+const paidRequestColumns = cols("patientName", "medicalRecordNumber", "serviceName", "total", "currency", "paymentStatus", "serviceStatus", "requestedAt");
+if (laboratoryModule && !laboratoryModule.resources.some((item) => item.key === "payment-requests")) {
+  laboratoryModule.resources.splice(1, 0, resource("payment-requests", "Demandes et paiements", "/pricing/service-requests?category=LABORATOIRE", [], paidRequestColumns, { view: "table", canCreate: false, canUpdate: false, description: "Demandes de laboratoire reçues. Le prélèvement et l’analyse attendent la confirmation du paiement." }));
+}
+const imagingModule = HOSPITAL_MODULES.find((module) => module.key === "imaging");
+if (imagingModule && !imagingModule.resources.some((item) => item.key === "payment-requests")) {
+  imagingModule.resources.unshift(resource("payment-requests", "Demandes et paiements", "/pricing/service-requests?category=IMAGERIE", [], paidRequestColumns, { view: "table", canCreate: false, canUpdate: false, description: "Demandes d’imagerie reçues. L’examen attend la confirmation du paiement." }));
+}
+const consultationRequests = HOSPITAL_MODULES.find((module) => module.key === "consultations")?.resources.find((item) => item.key === "requests");
+if (consultationRequests) consultationRequests.view = "table";
+const receptionModule = HOSPITAL_MODULES.find((module) => module.key === "reception");
+if (receptionModule && !receptionModule.resources.some((item) => item.key === "service-requests")) {
+  receptionModule.resources.push(resource("service-requests", "Toutes les demandes de services", "/pricing/service-requests", [], cols("patientName", "medicalRecordNumber", "serviceName", "category", "quantity", "total", "currency", "paymentStatus", "serviceStatus", "requestedAt"), { view: "table", canCreate: false, canUpdate: false, description: "File centrale de toutes les prestations demandées : consultation, laboratoire, imagerie, chirurgie, soins, hospitalisation et services personnalisés." }));
+}
 
 export const HOSPITAL_GROUPS = [
   { key: "clinical", title: "Clinique" },

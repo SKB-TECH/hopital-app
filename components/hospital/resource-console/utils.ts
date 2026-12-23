@@ -299,6 +299,7 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
   if (kind === "discharge") return { summary: "", diagnosis: "", conditionAtDischarge: "STABLE", treatment: "", medications: "", followUp: "", recommendations: "", destination: "DOMICILE" };
   if (kind === "complete-consultation") return { assessment: row?.assessment ?? "", plan: row?.plan ?? "", notes: row?.notes ?? "" };
   if (kind === "request-exams") return { urgencyLevel: "ROUTINE", clinicalIndication: "", exams: [{ serviceCode: "", requestType: "", label: "", bodyPart: "" }] };
+  if (kind === "request-patient-service") return { reason: "", services: [] };
   if (kind === "confirm-birth") return {
     pregnancyId: row?.id ?? "",
     motherPatientId: row?.patientId ?? row?.patient_id ?? "",
@@ -357,6 +358,7 @@ export function validateOperation(kind: OperationKind, form: Record<string, any>
   if (kind === "discharge" && !String(form.conditionAtDischarge ?? "").trim()) throw new Error("L’état du patient à la sortie est obligatoire.");
   if (kind === "complete-consultation" && (!String(form.assessment ?? "").trim() || !String(form.plan ?? "").trim())) throw new Error("Le diagnostic et le plan de traitement sont obligatoires.");
   if (kind === "request-exams" && (!Array.isArray(form.exams) || !form.exams.length || form.exams.some((exam: any) => !exam.serviceCode || !exam.requestType))) throw new Error("Ajoutez au moins un examen et sélectionnez sa prestation.");
+  if (kind === "request-patient-service" && (!Array.isArray(form.services) || !form.services.length)) throw new Error("Sélectionnez au moins une prestation à payer.");
   if (kind === "confirm-birth" && (!form.pregnancyId || !form.motherPatientId)) throw new Error("Le dossier grossesse et la mère sont obligatoires.");
   if (kind === "confirm-birth" && !String(form.deliveryAt ?? "").trim()) throw new Error("La date et heure de naissance sont obligatoires.");
   if (kind === "confirm-birth" && form.apgar5 !== "" && (!Number.isFinite(Number(form.apgar5)) || Number(form.apgar5) < 0 || Number(form.apgar5) > 10)) throw new Error("L’Apgar à 5 minutes doit être entre 0 et 10.");

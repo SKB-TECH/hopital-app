@@ -5,7 +5,7 @@ import { Select, SelectOption } from "@/components/ui/select";
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, Baby, CalendarRange, CheckCircle2, CreditCard, Loader2, Pill, Plus, Receipt, Send, Trash2, UserRound, WalletCards, X } from "lucide-react";
+import { Activity, Baby, CalendarRange, CheckCircle2, CreditCard, Loader2, Pill, Plus, Receipt, Search, Send, Trash2, UserRound, WalletCards, X } from "lucide-react";
 import { hospitalText } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
 import RichTextEditor from "@/components/forms/RichTextEditor";
@@ -22,11 +22,12 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
   const isRoutedInvoice = isInvoiceFlow && operation.endpoint === "/billing/invoices/route";
   const isPharmacySale = isInvoiceFlow && form.sourceType === "DISPENSATION" && form.sourceId;
   const isPharmacyPayment = operation.kind === "pay-invoice" && operation.endpoint === "/pharmacy/sales";
+  const isWideDialog = isInvoiceFlow || operation.kind === "request-patient-service";
   const paymentDocumentNumber = operation.row?.invoiceNumber ?? operation.row?.saleNumber ?? operation.row?.documentNumber ?? "Document caisse";
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-950/40">
-      <div className={`ml-auto h-full w-full overflow-x-hidden overflow-y-auto border-l border-border bg-card shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${isInvoiceFlow ? "max-w-none" : "max-w-2xl"}`}>
+      <div className={`ml-auto h-full w-full overflow-x-hidden overflow-y-auto border-l border-border bg-card shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${isInvoiceFlow ? "max-w-none" : isWideDialog ? "max-w-5xl" : "max-w-2xl"}`}>
         <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-white px-7 py-5 dark:border-slate-700 dark:bg-slate-900">
           <div>
             <h2 className="text-2xl font-black text-slate-950 dark:text-white">{isPharmacySale ? "Vente pharmacie" : title}</h2>
@@ -76,6 +77,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <RichTextField label="Notes finales" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
           {operation.kind === "request-exams" ? <ExamRequestWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
+          {operation.kind === "request-patient-service" ? <PatientServiceRequestWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "confirm-birth" ? <BirthConfirmationWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "send-to-surgery" ? <SendToSurgeryWorkflow form={form} setForm={setForm} row={operation.row} /> : null}
           {operation.kind === "surgery-status" ? <>
@@ -174,6 +176,62 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
       </div>
     </div>
   );
+}
+
+function PatientServiceRequestWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (value: Record<string, any>) => void; row: any }) {
+  const [services, setServices] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    let mounted = true;
+    api.get("/pricing/services").then((response) => {
+      if (mounted) setServices(normalizeRows(response.data).filter((service) => service.active !== false));
+    }).finally(() => mounted && setLoading(false));
+    return () => { mounted = false; };
+  }, []);
+  const selected = Array.isArray(form.services) ? form.services : [];
+  const filteredServices = services.filter((service) => {
+    const query = search.trim().toLowerCase();
+    if (!query) return true;
+    return [service.name, service.code, service.category].some((value) => String(value ?? "").toLowerCase().includes(query));
+  });
+  const toggle = (service: any) => {
+    if (service.unitPrice === null || service.unitPrice === undefined || service.unitPrice === "") return;
+    const exists = selected.some((item: any) => item.code === service.code);
+    setForm({ ...form, services: exists ? selected.filter((item: any) => item.code !== service.code) : [...selected, { code: service.code, name: service.name, quantity: 1, unitPrice: service.unitPrice, currency: service.currency }] });
+  };
+  const totalByCurrency = selected.reduce((totals: Record<string, number>, item: any) => {
+    const currency = item.currency || "CDF";
+    totals[currency] = (totals[currency] || 0) + Number(item.unitPrice || 0) * Number(item.quantity || 1);
+    return totals;
+  }, {});
+  return <div className="space-y-4">
+    <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+      <p className="font-black">Patient : {row?.firstName} {row?.lastName}</p>
+      <p className="mt-1">Sélectionnez les prestations à payer. La demande sera immédiatement visible à la caisse.</p>
+    </div>
+    <div className="flex h-12 items-center gap-3 rounded-lg border border-border bg-card px-4">
+      <Search className="size-5 shrink-0 text-muted-foreground" />
+      <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher une prestation par nom, code ou catégorie..." className="h-full w-full bg-transparent text-sm font-semibold outline-none placeholder:text-muted-foreground" />
+      {search ? <button type="button" onClick={() => setSearch("")} className="text-xs font-black text-blue-700">Effacer</button> : null}
+    </div>
+    <div className="max-h-[60vh] overflow-y-auto rounded-lg border border-border">
+      {loading ? <p className="p-5 text-sm text-muted-foreground">Chargement des prestations...</p> : filteredServices.map((service) => {
+        const item = selected.find((entry: any) => entry.code === service.code);
+        return <div key={service.id || service.code} className={`grid gap-3 border-b border-border p-4 last:border-0 md:grid-cols-[1fr_110px_150px] ${item ? "bg-blue-50/70" : "bg-card"}`}>
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" checked={Boolean(item)} disabled={service.unitPrice === null || service.unitPrice === undefined || service.unitPrice === ""} onChange={() => toggle(service)} className="mt-1 size-4 disabled:cursor-not-allowed" />
+            <span><span className="block font-black text-slate-950">{service.name}</span><span className="text-xs font-semibold text-muted-foreground">{service.category} · {service.code}</span></span>
+          </label>
+          {item ? <input type="number" min="1" value={item.quantity} onChange={(event) => setForm({ ...form, services: selected.map((entry: any) => entry.code === service.code ? { ...entry, quantity: Math.max(1, Number(event.target.value)) } : entry) })} className="h-10 rounded-md border border-border px-3 text-center font-bold" /> : <span />}
+          <span className={`flex h-10 items-center justify-end px-3 font-black ${service.unitPrice ? "bg-slate-950 text-white" : "bg-amber-100 text-amber-900"}`}>{service.unitPrice ? formatMoney(Number(service.unitPrice), service.currency || "CDF") : "Tarif manquant"}</span>
+        </div>;
+      })}
+      {!loading && !filteredServices.length ? <p className="p-8 text-center text-sm font-semibold text-muted-foreground">Aucune prestation ne correspond à cette recherche.</p> : null}
+    </div>
+    {selected.length ? <div className="flex flex-wrap justify-end gap-3">{Object.entries(totalByCurrency).map(([currency, amount]) => <span key={currency} className="rounded-md bg-slate-950 px-4 py-2 font-black text-white">Total : {formatMoney(amount, currency)}</span>)}</div> : null}
+    <RichTextField label="Motif ou indication (facultatif)" value={form.reason || ""} onChange={(value) => setForm({ ...form, reason: value })} />
+  </div>;
 }
 
 function ExamRequestWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (form: Record<string, any>) => void; row?: any }) {

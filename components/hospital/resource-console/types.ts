@@ -28,7 +28,9 @@ export type OperationKind =
   | "print-invoice"
   | "download-backup"
   | "print-employee-badge"
-  | "patient-record";
+  | "patient-record"
+  | "request-patient-service"
+  | "start-service-consultation";
 
 export type OperationState = { kind: OperationKind; row?: any; endpoint?: string };
 

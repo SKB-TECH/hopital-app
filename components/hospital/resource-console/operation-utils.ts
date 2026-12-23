@@ -26,5 +26,7 @@ export function operationTitle(kind: OperationKind) {
     "change-status": "Changer le statut",
     "print-invoice": "Impression",
     "patient-record": "Dossier patient",
+    "request-patient-service": "Créer une demande de service",
+    "start-service-consultation": "Commencer la consultation",
   } as Record<OperationKind, string>)[kind];
 }

@@ -514,6 +514,24 @@ export default function HospitalResourceConsole() {
         await api.post(paymentEndpoint, cleanObject(operationForm));
         toast.success("Paiement enregistré avec succès.");
       }
+      if (operation.kind === "request-patient-service" && operation.row?.id) {
+        const requestId = `REQ-${Date.now()}`;
+        for (const [index, service] of operationForm.services.entries()) {
+          await api.post("/pricing/charges", {
+            patientId: operation.row.id,
+            facilityId: operation.row.facilityId || undefined,
+            serviceCode: service.code,
+            quantity: Number(service.quantity || 1),
+            sourceType: "PATIENT_SERVICE_REQUEST",
+            sourceId: `${requestId}:${index + 1}`,
+          });
+        }
+        toast.success("Demande transmise à la caisse. Le patient peut procéder au paiement.");
+      }
+      if (operation.kind === "start-service-consultation" && operation.row?.id) {
+        await api.post(`/consultations/from-service-request/${operation.row.id}`, {});
+        toast.success("Consultation ouverte. Le médecin peut commencer la prise en charge.");
+      }
       if (operation.kind === "recycle-claim" || operation.kind === "transfer-claim-to-patient") {
         const action = operation.kind === "recycle-claim" ? "recycle" : "transfer-to-patient";
         await api.patch(`/insurance/claims/${operation.row.id}/${action}`);
@@ -2305,6 +2323,8 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/billing/invoices") return canPayInvoice(row) ? [{ kind: "pay-invoice", label: "Encaisser", icon: CreditCard }] : [];
   if (endpoint === "/pharmacy/sales" && canPayPharmacySale(row)) return [{ kind: "pay-invoice", label: "Encaisser", icon: CreditCard }];
   const actions: OperationAction[] = [];
+  if (endpoint.startsWith("/pricing/service-requests") && String(row?.category ?? "").toUpperCase() === "CONSULTATION" && String(row?.paymentStatus ?? "").toUpperCase() === "PAID" && String(row?.serviceStatus ?? "").toUpperCase() !== "STARTED") actions.push({ kind: "start-service-consultation", label: "Commencer la consultation", icon: CheckCircle2 });
+  if (endpoint === "/patients") actions.push({ kind: "request-patient-service", label: "Demande de service / paiement", icon: Receipt });
   if (endpoint === "/procurement/orders" && row?.status === "SENT") {
     actions.push({ kind: "receive-purchase-order", label: "Réceptionner", icon: Receipt });
     if (Array.isArray(row.items) && row.items.some((line: { receivedQuantity?: number }) => Number(line.receivedQuantity ?? 0) > 0)) return actions;
