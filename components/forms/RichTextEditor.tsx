@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import {
   Bold,
   Eraser,
@@ -22,6 +23,9 @@ type Props = {
 
 export default function RichTextEditor({ value, onChange, minHeight = "min-h-40" }: Props) {
   const editorRef = useRef<HTMLDivElement>(null);
+  const selectionRef = useRef<Range | null>(null);
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -36,12 +40,26 @@ export default function RichTextEditor({ value, onChange, minHeight = "min-h-40"
   };
 
   const addLink = () => {
-    const url = window.prompt("URL");
-    if (url) run("createLink", url);
+    const selection = window.getSelection();
+    selectionRef.current = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    setLinkUrl("");
+    setLinkDialogOpen(true);
+  };
+
+  const confirmLink = () => {
+    const url = linkUrl.trim();
+    if (!url) return;
+    const selection = window.getSelection();
+    if (selectionRef.current && selection) {
+      selection.removeAllRanges();
+      selection.addRange(selectionRef.current);
+    }
+    run("createLink", url);
+    setLinkDialogOpen(false);
   };
 
   return (
-    <div className="overflow-hidden rounded border border-border bg-card focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+    <><div className="overflow-hidden rounded border border-border bg-card focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
       <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/55 p-2">
         <ToolButton label="Bold" onClick={() => run("bold")}><Bold className="size-4" /></ToolButton>
         <ToolButton label="Italic" onClick={() => run("italic")}><Italic className="size-4" /></ToolButton>
@@ -64,6 +82,13 @@ export default function RichTextEditor({ value, onChange, minHeight = "min-h-40"
         className={`${minHeight} w-full overflow-y-auto px-4 py-3 text-sm leading-6 text-slate-800 outline-none [&_a]:text-blue-600 [&_blockquote]:border-l-4 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5`}
       />
     </div>
+    <AlertDialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader><AlertDialogTitle>Ajouter un lien</AlertDialogTitle><AlertDialogDescription>Saisissez l’adresse complète du lien à appliquer au texte sélectionné.</AlertDialogDescription></AlertDialogHeader>
+        <input autoFocus type="url" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); confirmLink(); } }} placeholder="https://exemple.com" className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring" />
+        <AlertDialogFooter><AlertDialogCancel>Annuler</AlertDialogCancel><AlertDialogAction disabled={!linkUrl.trim()} onClick={(event) => { event.preventDefault(); confirmLink(); }}>Ajouter le lien</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog></>
   );
 }
 

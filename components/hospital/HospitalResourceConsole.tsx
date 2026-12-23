@@ -37,6 +37,7 @@ import { ProfessionalError } from "@/components/hospital/resource-console/Profes
 import { AppointmentsCalendarView } from "@/components/hospital/resource-console/AppointmentsCalendarView";
 import { PrintDialog } from "@/components/hospital/resource-console/PrintDialog";
 import { OperationDialog } from "@/components/hospital/resource-console/OperationDialog";
+import RichTextEditor from "@/components/forms/RichTextEditor";
 
 type MissingPricingRow = {
   serviceCode: string;
@@ -116,25 +117,30 @@ export default function HospitalResourceConsole() {
   const [importingWho, setImportingWho] = useState(false);
   const [sortColumn, setSortColumn] = useState("");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const [currentCashSession, setCurrentCashSession] = useState<any | null>(null);
 
-  const load = async () => {
+  const load = async (options?: { silent?: boolean }) => {
     if (!selected) return;
     if (userLoading || !user || !canAccessModule || !canAccessSelected) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!options?.silent) setLoading(true);
     setError("");
     if (fromDate && toDate && fromDate > toDate) {
       setRows([]);
       setTotalRows(0);
       setError("La date de début doit précéder ou être égale à la date de fin.");
-      setLoading(false);
+      if (!options?.silent) setLoading(false);
       return;
     }
     try {
       const listEndpoint = selected.listEndpoint ?? selected.endpoint;
-      const response = await api.get(listEndpoint, { params: resourceQueryParams(listEndpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize) });
+      const [response, cashSessionResponse] = await Promise.all([
+        api.get(listEndpoint, { params: resourceQueryParams(listEndpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize) }),
+        selected.endpoint === "/billing/cash-sessions" ? api.get("/billing/cash-sessions/current") : Promise.resolve(null),
+      ]);
+      setCurrentCashSession(cashSessionResponse?.data ?? null);
       const dataRows = normalizeRows(response.data);
       setTotalRows(readTotalRows(response.data, dataRows.length));
       let nextRows = dataRows;
@@ -149,9 +155,10 @@ export default function HospitalResourceConsole() {
       setRows([]);
       setTotalRows(0);
       setReferenceLabels({});
+      if (selected.endpoint === "/billing/cash-sessions") setCurrentCashSession(null);
       setError(message);
     } finally {
-      setLoading(false);
+      if (!options?.silent) setLoading(false);
     }
   };
 
@@ -159,6 +166,19 @@ export default function HospitalResourceConsole() {
     setForm(defaultForm(selected?.fields ?? []));
     load();
   }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
+
+  useEffect(() => {
+    if (!selected?.endpoint.startsWith("/pricing/service-requests") || !user || !canAccessModule || !canAccessSelected) return;
+    const refresh = () => { if (document.visibilityState === "visible") void load({ silent: true }); };
+    const timer = window.setInterval(refresh, 5_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [selected?.endpoint, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 350);
@@ -342,6 +362,25 @@ export default function HospitalResourceConsole() {
 
   const submit = async () => {
     if (!selected) return;
+    if (selected.endpoint === "/billing/cash-sessions" && currentCashSession?.id && editingRow?.id === currentCashSession.id) {
+      if (!canCloseCashSession(currentCashSession)) return;
+      setPosting(true);
+      setError("");
+      try {
+        await api.patch(`/billing/cash-sessions/${currentCashSession.id}/close`, { closingNote: form.closingNote || undefined });
+        toast.success("Votre caisse a été fermée.");
+        setFormOpen(false);
+        setEditingRow(null);
+        await load();
+      } catch (err: any) {
+        const message = readError(err);
+        setError(message);
+        toast.error(message);
+      } finally {
+        setPosting(false);
+      }
+      return;
+    }
     if (editingRow?.id && !canEditSelected) return;
     if (!editingRow?.id && !canCreateSelected) return;
     setPosting(true);
@@ -747,6 +786,15 @@ export default function HospitalResourceConsole() {
       }
       const printableTotal = selected.endpoint === "/hr/attendance-events" ? printableRows.length : total;
       const printableLabels = await buildReferenceLabels(referenceKeysForRows(selected.columns.map((column) => column.key), printableRows), printableRows);
+      let exchangeRates: { usdToCdf: number; eurToCdf: number } | null = null;
+      if (selected.endpoint.startsWith("/billing/")) {
+        try {
+          const session = await api.get("/billing/cash-sessions/current");
+          const usdToCdf = Number(session.data?.usdToCdf);
+          const eurToCdf = Number(session.data?.eurToCdf);
+          if (usdToCdf > 0 && eurToCdf > 0) exchangeRates = { usdToCdf, eurToCdf };
+        } catch { /* La liste reste imprimable même sans caisse ouverte. */ }
+      }
       const filters = [
         debouncedQuery ? `Recherche: ${debouncedQuery}` : "",
         fromDate ? `Du: ${formatReportDate(fromDate, locale)}` : "",
@@ -763,6 +811,7 @@ export default function HospitalResourceConsole() {
         rows: printableRows,
         columns: selected.columns,
         referenceLabels: printableLabels,
+        exchangeRates,
       });
       toast.success("Liste prête pour impression PDF.");
     } catch (err: any) {
@@ -849,7 +898,18 @@ export default function HospitalResourceConsole() {
                         className="h-11 rounded-md border border-border bg-card px-4 text-sm font-semibold">
                         {scheduleView === "board" ? "Vue liste" : "Vue planning"}
                       </button>}
-                      {canCreateSelected && <button onClick={openCreate} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
+                      {selected.endpoint === "/billing/cash-sessions" ? (
+                        ((currentCashSession && canCloseCashSession(currentCashSession)) || (!currentCashSession && canCreateSelected)) &&
+                        <button type="button" onClick={() => {
+                          if (currentCashSession) {
+                            setEditingRow(currentCashSession);
+                            setForm({ closingNote: "" });
+                            setFormOpen(true);
+                          } else openCreate();
+                        }} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+                          <BadgeDollarSign className="size-4" />Gérer ma caisse
+                        </button>
+                      ) : canCreateSelected && <button onClick={openCreate} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
                       {selected.endpoint === "/pediatrics/who-growth-standards" && canCreateSelected && <label className="inline-flex min-h-10 rounded-lg cursor-pointer items-center gap-2 border border-emerald-600 bg-emerald-50 px-4 text-sm font-black text-emerald-800 hover:bg-emerald-100">
                         {importingWho ? <Loader2 className="size-4 animate-spin" /> : <UploadCloud className="size-4" />}
                         Importer OMS
@@ -861,7 +921,7 @@ export default function HospitalResourceConsole() {
                       {module.key === "reception" && <button type="button" onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} aria-label="Impression tickets" title="Impression tickets" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><Printer className="size-4" /><span className="sr-only">Impression tickets</span></button>}
                       {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
                       {!isDashboard && <button type="button" onClick={printCurrentList} disabled={posting || loading} aria-label="Imprimer la liste" title="Imprimer la liste" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}<span className="sr-only">Imprimer la liste</span></button>}
-                      <button type="button" onClick={load} aria-label={hospitalUi(locale, "refresh")} title={hospitalUi(locale, "refresh")} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><RefreshCcw className="size-4" /><span className="sr-only">{hospitalUi(locale, "refresh")}</span></button>
+                      <button type="button" onClick={() => void load()} aria-label={hospitalUi(locale, "refresh")} title={hospitalUi(locale, "refresh")} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><RefreshCcw className="size-4" /><span className="sr-only">{hospitalUi(locale, "refresh")}</span></button>
                     </div>
                   </div>
                   {!isDashboard && <div className={`mt-5 grid gap-3 ${statusOptions.length ? "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_155px_auto]" : "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_auto]"}`}>
@@ -889,7 +949,7 @@ export default function HospitalResourceConsole() {
                     <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">Effacer</button>
                   </div>}
                 </div>
-                {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
+                {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} onOpenInvoices={() => router.push(`/${locale}/hospital/billing?resource=invoices`)} onRefresh={() => void load()} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
                   {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto bg-white dark:bg-slate-950">
                     <ResizableTable storageKey={`resource:${selected.endpoint}`} className="w-full min-w-[1120px]">
                     <thead>
@@ -912,7 +972,6 @@ export default function HospitalResourceConsole() {
                         {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "ACTIVE" && <button type="button" disabled={posting} onClick={() => void closePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-amber-200 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50" title="Clôturer" aria-label="Clôturer"><CheckCircle2 className="size-4" /></button>}
                         {(selected.endpoint === "/pricing/services" || (selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT")) && hasHospitalModulePermission(user, module.key, selected.key, "DELETE") && <button type="button" disabled={posting} onClick={() => void deletePricingRow(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50" title="Supprimer" aria-label="Supprimer"><Trash2 className="size-4" /></button>}
                         {canPrintSelected && <button onClick={() => setPrintDialog({ row })} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900" title="Imprimer" aria-label="Imprimer"><Printer className="size-4" /></button>}
-                        {canCloseCashSession(row) && <button type="button" onClick={() => openOperation("close-cash-session", row)} className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50" title="Clôturer la caisse"><CheckCircle2 className="size-4" /><span>Clôturer</span></button>}
                         {getRowActions(selected.endpoint, row).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)).map((action) => {
                           const isPrimaryAction = action.kind === "pay-invoice" || action.kind === "consultation-ai" || action.kind === "resource-ai" || (selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice");
                           const actionLabel = action.kind === "pay-invoice" ? "Encaisser" : action.kind === "consultation-ai" || action.kind === "resource-ai" ? "IA" : selected.endpoint === "/billing/invoices/route" && action.kind === "generate-invoice" ? "Facturer" : "";
@@ -1121,18 +1180,28 @@ export default function HospitalResourceConsole() {
               <div role="dialog" aria-modal="true" aria-labelledby="hospital-form-title" className="ml-auto flex h-full w-full flex-col overflow-y-auto border-l border-border bg-card shadow-2xl xl:max-w-5xl">
                 <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
                   <div>
-                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
-                    <p className="mt-1 text-sm font-semibold text-muted-foreground">{selected.title}</p>
+                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{selected.endpoint === "/billing/cash-sessions" ? "Ma caisse" : editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
+                    <p className="mt-1 text-sm font-semibold text-muted-foreground">{selected.endpoint === "/billing/cash-sessions" ? (currentCashSession ? "Caisse ouverte aujourd’hui" : "Ouverture de la caisse du jour") : selected.title}</p>
                   </div>
                   <button type="button" aria-label="Fermer le formulaire" onClick={() => setFormOpen(false)} className="rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
-                  {(!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
+                  {selected.endpoint === "/billing/cash-sessions" && currentCashSession ? (
+                    <div className="space-y-5">
+                      <div className="grid gap-4 rounded-lg border border-emerald-200 bg-emerald-50 p-5 sm:grid-cols-2 lg:grid-cols-4">
+                        <div><p className="text-xs font-semibold uppercase text-emerald-700">État</p><p className="mt-1 font-semibold text-emerald-950">Ouverte</p></div>
+                        <div><p className="text-xs font-semibold uppercase text-emerald-700">Date</p><p className="mt-1 font-semibold text-emerald-950">{formatValue(currentCashSession.businessDate)}</p></div>
+                        <div><p className="text-xs font-semibold uppercase text-emerald-700">USD → CDF</p><p className="mt-1 font-semibold text-emerald-950">{formatValue(currentCashSession.usdToCdf)}</p></div>
+                        <div><p className="text-xs font-semibold uppercase text-emerald-700">EUR → CDF</p><p className="mt-1 font-semibold text-emerald-950">{formatValue(currentCashSession.eurToCdf)}</p></div>
+                      </div>
+                      <div><span className="mb-2 block text-sm font-semibold text-foreground">Note de clôture (facultative)</span><RichTextEditor value={form.closingNote ?? ""} onChange={(closingNote) => setForm({ ...form, closingNote })} minHeight="min-h-32" /></div>
+                    </div>
+                  ) : (!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-lg border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
-                    <button disabled={posting || (!editingRow && !canCreateSelected) || (Boolean(editingRow) && !canEditSelected)} onClick={submit} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
-                      {posting ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-4" /></>} {editingRow ? (locale === "en" ? "Save changes" : "Enregistrer les modifications") : hospitalUi(locale, "save")}
+                    <button disabled={posting || (selected.endpoint === "/billing/cash-sessions" && currentCashSession ? !canCloseCashSession(currentCashSession) : (!editingRow && !canCreateSelected) || (Boolean(editingRow) && !canEditSelected))} onClick={submit} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
+                      {posting ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-4" /></>} {selected.endpoint === "/billing/cash-sessions" ? (currentCashSession ? "Fermer ma caisse" : "Ouvrir ma caisse") : editingRow ? (locale === "en" ? "Save changes" : "Enregistrer les modifications") : hospitalUi(locale, "save")}
                     </button>
                   </div>
                 </div>
@@ -1362,7 +1431,7 @@ async function fetchPrintableRows(endpoint: string, search: string, from: string
   return { rows: rows.slice(0, maxRows), total };
 }
 
-function printListDocument({ title, description, endpoint, locale, filters, total, rows, columns, referenceLabels }: { title: string; description: string; endpoint: string; locale: string; filters: string[]; total: number; rows: any[]; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>> }) {
+function printListDocument({ title, description, endpoint, locale, filters, total, rows, columns, referenceLabels, exchangeRates }: { title: string; description: string; endpoint: string; locale: string; filters: string[]; total: number; rows: any[]; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>>; exchangeRates?: { usdToCdf: number; eurToCdf: number } | null }) {
   const brand = currentTenantPrintBrand();
   const printedAt = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
   const visibleColumns = printableColumns(endpoint, columns, rows);
@@ -1375,6 +1444,7 @@ function printListDocument({ title, description, endpoint, locale, filters, tota
   }));
   const totalLabel = total > rows.length ? `${rows.length} lignes sur ${total}` : `${rows.length} ligne${rows.length === 1 ? "" : "s"}`;
   const filtersLabel = filters.length ? filters.map((filter) => escapeHtml(withoutPrintIds(filter))).join(" · ") : "";
+  const financialSummary = printFinancialSummary(endpoint, rows, total, exchangeRates);
   const html = `<!doctype html>
 <html lang="${escapeHtml(locale)}">
 <head>
@@ -1405,6 +1475,12 @@ function printListDocument({ title, description, endpoint, locale, filters, tota
     td.amount, th.amount { text-align: right; }
     tr:nth-child(even) td { background: #f8fafc; }
     table { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .summary { margin-top: 18px; break-inside: avoid; }
+    .summary h3 { margin: 0 0 8px; font-size: 12px; color: #0f172a; }
+    .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .summary-card { border: 1px solid #cbd5e1; background: #f8fafc; padding: 10px; }
+    .summary-card strong { display: block; margin-bottom: 7px; font-size: 10px; color: #475569; text-transform: uppercase; }
+    .summary-card span { display: block; margin-top: 3px; font-size: 11px; font-weight: 700; color: #0f172a; }
     .footer { position: fixed; left: 0; right: 0; bottom: -10mm; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 7px; color: #94a3b8; font-size: 9px; }
     .footer .page::after { content: counter(page); }
     .empty { margin-top: 28px; border: 1px solid #dbe3ef; background: #f8fafc; padding: 24px; text-align: center; color: #64748b; font-weight: 800; }
@@ -1431,6 +1507,7 @@ function printListDocument({ title, description, endpoint, locale, filters, tota
     </div>
   </section>
   ${bodyRows.length && visibleColumns.length ? `<table><thead><tr>${visibleColumns.map((column) => `<th scope="col" class="${reportMoneyColumns.has(column.key) ? "amount" : ""}">${escapeHtml(column.label)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map((cells) => `<tr>${cells.map((cell, index) => `<td class="${reportMoneyColumns.has(visibleColumns[index].key) ? "amount" : ""}">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="empty">Aucune donnée métier à imprimer.</div>`}
+  ${financialSummary}
   <footer class="footer"><span>${escapeHtml([brand.address, brand.contacts].filter(Boolean).join(" · ") || brand.name)}</span><span class="page">Page </span></footer>
 </body>
 </html>`;
@@ -1463,6 +1540,38 @@ function currentTenantPrintBrand() {
     secondary: color(stored?.branding?.colors?.secondary, "--secondary", fallback.secondary),
     accent: color(stored?.branding?.colors?.accent, "--accent", fallback.accent),
   };
+}
+
+function printFinancialSummary(endpoint: string, rows: any[], totalRows: number, rates?: { usdToCdf: number; eurToCdf: number } | null) {
+  const preferred = endpoint === "/billing/invoices"
+    ? [{ key: "total", label: "Total facturé" }, { key: "paidAmount", label: "Total encaissé" }, { key: "balanceDue", label: "Solde dû" }]
+    : endpoint === "/billing/payments"
+      ? [{ key: "amount", label: "Total encaissé" }]
+      : [
+          { key: "total", label: "Total" }, { key: "paidAmount", label: "Total encaissé" }, { key: "balanceDue", label: "Solde dû" },
+          { key: "amount", label: "Montant total" }, { key: "debit", label: "Total débit" }, { key: "credit", label: "Total crédit" },
+          { key: "totalAmount", label: "Montant total" }, { key: "estimatedAmount", label: "Total estimé" },
+        ];
+  const fields = preferred.filter(({ key }) => rows.some((row) => row?.[key] !== null && row?.[key] !== undefined && row?.[key] !== "" && Number.isFinite(Number(row[key]))));
+  const rate = (currency: string) => currency === "USD" ? Number(rates?.usdToCdf) : currency === "EUR" ? Number(rates?.eurToCdf) : currency === "CDF" ? 1 : 0;
+  const display = (value: number, currency: string) => `${new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value).replace(/[\u202f\u00a0]/g, " ")} ${currency}`;
+  const countCard = `<div class="summary-card"><strong>Nombre total</strong><span>${escapeHtml(totalRows)} élément${totalRows === 1 ? "" : "s"}</span></div>`;
+  const moneyCards = fields.map(({ key, label }) => {
+    let cdf = 0;
+    let convertible = true;
+    for (const row of rows) {
+      const amount = Number(row?.[key] ?? 0);
+      if (!Number.isFinite(amount)) continue;
+      const currency = String(row?.currency ?? "CDF").toUpperCase();
+      const currencyRate = rate(currency);
+      if (!(currencyRate > 0)) { convertible = false; continue; }
+      cdf += amount * currencyRate;
+    }
+    const usd = Number(rates?.usdToCdf) > 0 ? cdf / Number(rates?.usdToCdf) : null;
+    const eur = Number(rates?.eurToCdf) > 0 ? cdf / Number(rates?.eurToCdf) : null;
+    return `<div class="summary-card"><strong>${escapeHtml(label)}</strong><span>${display(cdf, "CDF")}</span><span>${usd == null ? "USD : taux indisponible" : display(usd, "USD")}</span><span>${eur == null ? "EUR : taux indisponible" : display(eur, "EUR")}</span>${convertible ? "" : "<span>Conversion partielle</span>"}</div>`;
+  }).join("");
+  return `<section class="summary"><h3>Synthèse et totaux${fields.length ? " multidevises" : ""}</h3><div class="summary-grid">${countCard}${moneyCards}</div></section>`;
 }
 
 const reportMoneyColumns = new Set(["total", "paidAmount", "balanceDue", "amount", "debit", "credit", "totalAmount", "estimatedAmount"]);

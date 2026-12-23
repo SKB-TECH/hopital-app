@@ -17,6 +17,7 @@ import { ReferenceField, SelectField, TextAreaField, TextField } from "./Resourc
 const PAYMENT_CURRENCIES = ["CDF", "USD", "EUR"];
 
 export function OperationDialog({ operation, form, setForm, posting, locale = "fr", onClose, onSubmit }: { operation: OperationState; form: Record<string, any>; setForm: (form: Record<string, any>) => void; posting: boolean; locale?: string; onClose: () => void; onSubmit: () => void }) {
+  const [cashRates, setCashRates] = useState<{ usdToCdf: number; eurToCdf: number } | null>(null);
   const title = hospitalText(operationTitle(operation.kind), locale);
   const isInvoiceFlow = operation.kind === "preview-invoice" || operation.kind === "generate-invoice";
   const isRoutedInvoice = isInvoiceFlow && operation.endpoint === "/billing/invoices/route";
@@ -24,6 +25,37 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
   const isPharmacyPayment = operation.kind === "pay-invoice" && operation.endpoint === "/pharmacy/sales";
   const isWideDialog = isInvoiceFlow || operation.kind === "request-patient-service";
   const paymentDocumentNumber = operation.row?.invoiceNumber ?? operation.row?.saleNumber ?? operation.row?.documentNumber ?? "Document caisse";
+  const invoiceCurrency = normalizePaymentCurrency(operation.row?.currency) || "CDF";
+  const paymentCurrency = normalizePaymentCurrency(form.paymentCurrency);
+  const requiredPayment = invoiceBalance(operation.row);
+  const convertedInvoiceAmount = paymentCurrency === invoiceCurrency
+    ? requiredPayment
+    : cashRates && paymentCurrency ? convertPaymentAmount(requiredPayment, invoiceCurrency, paymentCurrency, cashRates) : null;
+  const receivedEquivalent = paymentCurrency === invoiceCurrency
+    ? Number(form.amount || 0)
+    : cashRates && paymentCurrency ? convertPaymentAmount(Number(form.amount || 0), paymentCurrency, invoiceCurrency, cashRates) : null;
+  const paymentTolerance = paymentCurrency === invoiceCurrency
+    ? 0.01
+    : cashRates && paymentCurrency ? Math.max(0.01, convertPaymentAmount(0.01, paymentCurrency, invoiceCurrency, cashRates) ?? 0.01) : 0.01;
+  const paymentAmountValid = operation.kind !== "pay-invoice" || Boolean(
+    paymentCurrency && form.method && Number(form.amount) > 0 && receivedEquivalent != null && Math.abs(receivedEquivalent - requiredPayment) <= paymentTolerance,
+  );
+
+  useEffect(() => {
+    if (operation.kind !== "pay-invoice") return;
+    let active = true;
+    api.get("/billing/cash-sessions/current").then((response) => {
+      if (!active || !response.data) return;
+      setCashRates({ usdToCdf: Number(response.data.usdToCdf), eurToCdf: Number(response.data.eurToCdf) });
+    }).catch(() => { if (active) setCashRates(null); });
+    return () => { active = false; };
+  }, [operation.kind]);
+
+  const selectPaymentCurrency = (currency: string) => {
+    const normalized = normalizePaymentCurrency(currency);
+    const converted = cashRates ? convertPaymentAmount(invoiceBalance(operation.row), invoiceCurrency, normalized, cashRates) : null;
+    setForm({ ...form, paymentCurrency: normalized, amount: converted == null ? "" : roundMoney(converted) });
+  };
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-950/40">
@@ -50,9 +82,20 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             </div>
             <div className="grid gap-4 md:grid-cols-3">
               <TextField type="number" label="Montant encaissé" value={form.amount} onChange={(value) => setForm({ ...form, amount: Number(value) })} />
-              <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={(value) => setForm({ ...form, paymentCurrency: value, amount: value === operation.row?.currency ? invoiceBalance(operation.row) : "" })} options={PAYMENT_CURRENCIES} />
+              <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={selectPaymentCurrency} options={PAYMENT_CURRENCIES} />
               <SelectField label="Méthode" value={form.method} onChange={(value) => setForm({ ...form, method: value })} options={["CASH", "CARD", "MOBILE_MONEY", "BANK_TRANSFER"]} />
             </div>
+            {paymentCurrency && paymentCurrency !== invoiceCurrency ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Calcul automatique de change</p>
+                {cashRates && convertedInvoiceAmount != null ? <>
+                  <p className="mt-2 text-lg font-semibold">{formatMoney(invoiceBalance(operation.row), invoiceCurrency)} = {formatMoney(roundMoney(convertedInvoiceAmount), paymentCurrency)}</p>
+                  <p className="mt-1 text-sm">Taux de la caisse : 1 USD = {cashRates.usdToCdf} CDF · 1 EUR = {cashRates.eurToCdf} CDF</p>
+                  <p className="mt-2 text-sm font-semibold">Montant saisi équivalent à {formatMoney(roundMoney(receivedEquivalent ?? 0), invoiceCurrency)}</p>
+                </> : <p className="mt-2 text-sm font-semibold text-amber-800">Les taux de change de la caisse ouverte sont indisponibles.</p>}
+              </div>
+            ) : null}
+            {!paymentAmountValid ? <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Le bouton restera désactivé jusqu’à ce que le montant reçu corresponde exactement au montant à encaisser.</p> : null}
             <div className="border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-900 dark:border-slate-700 dark:bg-slate-950 dark:text-blue-100">
               La référence du reçu est générée automatiquement par la caisse. Pour carte ou mobile money, elle peut être ajoutée depuis le reçu opérateur si nécessaire.
             </div>
@@ -170,7 +213,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </div>}
           <div className="flex justify-end gap-3 border-t border-border pt-5 dark:border-slate-700">
             <button onClick={onClose} className="h-12 rounded-lg border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800">Annuler</button>
-            <button disabled={posting || (isRoutedInvoice && !form.preview)} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
+            <button disabled={posting || (isRoutedInvoice && !form.preview) || !paymentAmountValid} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
           </div>
         </div>
       </div>
@@ -720,6 +763,24 @@ function invoiceItemsCount(value: any, preview: any) {
   const rows = Array.isArray(value) ? value.filter((row) => row?.serviceCode || row?.description) : [];
   if (rows.length) return rows.length;
   return normalizeRows(preview?.charges).length;
+}
+
+function normalizePaymentCurrency(value: unknown): "CDF" | "USD" | "EUR" | "" {
+  const currency = String(value ?? "").trim().toUpperCase();
+  return currency === "CDF" || currency === "USD" || currency === "EUR" ? currency : "";
+}
+
+function convertPaymentAmount(amount: number, from: string, to: string, rates: { usdToCdf: number; eurToCdf: number }) {
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const rate = (currency: string) => currency === "USD" ? rates.usdToCdf : currency === "EUR" ? rates.eurToCdf : currency === "CDF" ? 1 : 0;
+  const fromRate = rate(from);
+  const toRate = rate(to);
+  if (!(fromRate > 0) || !(toRate > 0)) return null;
+  return amount * fromRate / toRate;
+}
+
+function roundMoney(value: number) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 function formatMoney(value: number, currency: string) {
