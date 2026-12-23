@@ -32,7 +32,8 @@ export function ResizableTable({ storageKey, minimumColumnWidth = 96, children, 
         header.style.width = `${width}px`;
         header.style.minWidth = `${width}px`;
       });
-      table.style.width = `${savedWidths.reduce((total, width) => total + Math.max(minimumColumnWidth, Number(width) || 0), 0)}px`;
+      const savedTableWidth = savedWidths.reduce((total, width) => total + Math.max(minimumColumnWidth, Number(width) || 0), 0);
+      table.style.width = `max(100%, ${savedTableWidth}px)`;
     }
 
     const cleanups = headers.map((header) => {
@@ -57,7 +58,7 @@ export function ResizableTable({ storageKey, minimumColumnWidth = 96, children, 
           const nextWidth = Math.max(minimumColumnWidth, startWidth + moveEvent.clientX - startX);
           header.style.width = `${nextWidth}px`;
           header.style.minWidth = `${nextWidth}px`;
-          table.style.width = `${Math.max(startTableWidth + nextWidth - startWidth, table.parentElement?.clientWidth ?? 0)}px`;
+          table.style.width = `max(100%, ${Math.max(minimumColumnWidth, startTableWidth + nextWidth - startWidth)}px)`;
         };
 
         const onPointerUp = () => {

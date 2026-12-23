@@ -3,8 +3,8 @@
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import { Loader2, LockKeyhole, Moon, Save, Sun, UserRound } from "lucide-react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Bell, BellRing, Loader2, LockKeyhole, Monitor, Moon, Save, Sun, UserRound, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
@@ -12,18 +12,26 @@ import { useTheme } from "@/contexts/ThemeContext";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { useMe } from "@/shared/hooks/auth.hooks";
 import { authService } from "@/shared/services/auth.service";
+import { defaultNotificationPreferences, readNotificationPreferences, saveNotificationPreferences, type NotificationPreferences } from "@/shared/lib/notification-preferences";
 
 export default function SettingsPage() {
   const params = useParams<{ locale: string }>();
   const locale = params?.locale ?? "fr";
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { isDark, toggleTheme } = useTheme();
-  const [section, setSection] = useState<"profile" | "password" | "appearance">("profile");
+  const [section, setSection] = useState<"profile" | "password" | "notifications" | "appearance">("profile");
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(defaultNotificationPreferences);
   const { isCollapsed } = useSidebar();
   const { data: user, isLoading, refetch } = useMe();
   const [profile, setProfile] = useState({ firstName: "", lastName: "", email: "", phone: "", department: "" });
   const [passwords, setPasswords] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [saving, setSaving] = useState<"" | "profile" | "password">("");
+
+  useEffect(() => {
+    setNotificationPreferences(readNotificationPreferences());
+    if (searchParams.get("section") === "notifications") setSection("notifications");
+  }, [searchParams]);
 
   useEffect(() => {
     if (!user) return;
@@ -70,10 +78,24 @@ export default function SettingsPage() {
   const sections = [
     { key: "profile", label: "Mon profil", icon: UserRound },
     { key: "password", label: "Sécurité", icon: LockKeyhole },
+    { key: "notifications", label: "Notifications", icon: Bell },
     { key: "appearance", label: "Apparence", icon: Sun },
   ] as const;
   const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
   const initials = fullName.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
+  const updateNotificationPreference = async (key: keyof NotificationPreferences, value: boolean) => {
+    if (key === "browser" && value && typeof window !== "undefined" && "Notification" in window && window.Notification.permission === "default") {
+      const permission = await window.Notification.requestPermission();
+      if (permission !== "granted") {
+        toast.warning("Le navigateur n’a pas autorisé les notifications système.");
+        value = false;
+      }
+    }
+    const next = { ...notificationPreferences, [key]: value };
+    setNotificationPreferences(next);
+    saveNotificationPreferences(next);
+    toast.success("Préférences de notifications enregistrées.");
+  };
 
   return (
     <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
@@ -148,7 +170,7 @@ export default function SettingsPage() {
                   Changer le mot de passe
                 </button>
               </form>
-            ) : (
+            ) : section === "appearance" ? (
               <section className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-center">
                 <h2 className="text-base font-semibold text-foreground">Thème</h2>
                 <button type="button" onClick={toggleTheme}
@@ -157,10 +179,30 @@ export default function SettingsPage() {
                   {isDark ? "Passer au mode clair" : "Passer au mode sombre"}
                 </button>
               </section>
+            ) : (
+              <section>
+                <div className="mb-6"><h2 className="text-base font-semibold text-foreground">Préférences de notifications</h2><p className="mt-1 text-sm text-muted-foreground">Choisissez comment Doclyn vous informe des paiements, résultats, demandes et alertes métier.</p></div>
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  <PreferenceRow icon={BellRing} title="Notifications dans l’application" description="Afficher une alerte discrète lorsque vous utilisez Doclyn." checked={notificationPreferences.inApp} onChange={(value) => void updateNotificationPreference("inApp", value)} />
+                  <PreferenceRow icon={Volume2} title="Son de notification" description="Émettre un signal sonore pour les nouvelles informations." checked={notificationPreferences.sound} onChange={(value) => void updateNotificationPreference("sound", value)} />
+                  <PreferenceRow icon={Monitor} title="Notifications système" description="Afficher une notification du navigateur même lorsque le panneau est fermé." checked={notificationPreferences.browser} onChange={(value) => void updateNotificationPreference("browser", value)} />
+                </div>
+                <p className="mt-4 text-xs leading-5 text-muted-foreground">Les alertes critiques restent disponibles dans le centre de notifications, même si le son ou les notifications système sont désactivés.</p>
+              </section>
             )}
           </div>
         </main>
       </div>
+    </div>
+  );
+}
+
+function PreferenceRow({ icon: Icon, title, description, checked, onChange }: { icon: typeof Bell; title: string; description: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-4 px-4 py-4 sm:px-5">
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-orange-50 text-orange-800 dark:bg-orange-950 dark:text-orange-200"><Icon className="size-5" /></span>
+      <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-foreground">{title}</p><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>
+      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 focus-visible:ring-offset-2 ${checked ? "border-orange-600 bg-orange-600" : "border-slate-300 bg-slate-300 dark:border-slate-700 dark:bg-slate-700"}`}><span className={`absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${checked ? "translate-x-5" : "translate-x-0"}`} /></button>
     </div>
   );
 }
