@@ -391,6 +391,8 @@ export default function HospitalResourceConsole() {
         throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
       }
       const payload = cleanPayload(form, effectiveFields);
+      if (editingRow?.id && selected.endpoint === "/admissions/rooms") payload.dailyRate ??= null;
+      if (editingRow?.id && selected.endpoint === "/admissions/beds") payload.dailyRateOverride ??= null;
       if (selected.endpoint === "/pharmacy/sales" && !editingRow?.id && payload.paymentMethod) {
         if (!payload.paymentCurrency) throw new Error("Sélectionnez la devise reçue pour enregistrer cet encaissement.");
         if (payload.paymentCurrency !== payload.currency && Number(payload.paidAmount ?? 0) <= 0) {
@@ -1251,6 +1253,8 @@ function defaultPriceListEndDate(validFrom: unknown) {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
+  if (endpoint === "/admissions/rooms" && editing) return fields.filter((field) => ["name", "roomType", "dailyRate", "currency"].includes(field.name));
+  if (endpoint === "/admissions/beds") return fields.filter((field) => editing ? ["technicalStatus", "dailyRateOverride"].includes(field.name) : field.name !== "dailyRateOverride");
   if (endpoint === "/organizations") return fields.filter((field) => editing ? platformAdmin || field.name !== "active" : field.name !== "active");
   if (endpoint === "/care-team" && editing) return fields.filter((field) => field.name === "responsibility");
   if (endpoint === "/emergencies") {
