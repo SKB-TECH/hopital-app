@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Columns3, Ellipsis, Hash, ListChecks, MessageSquare, Plus, RefreshCcw, Search, Send, Smile, X } from "lucide-react";
 import { api } from "@/shared/lib/http/api";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
@@ -10,7 +11,7 @@ import { readError } from "./utils";
 
 type Contact = { id: string; name: string; roles?: string[]; preview?: string; latestAt?: string };
 const colleagueFunction = (person?: Contact) => person?.roles?.map((role) => hospitalValueLabel(role)).join(" · ");
-type Entry = { id: string; body?: string; mine?: boolean; senderName?: string; createdAt?: string; scheduledAt?: string; title?: string; description?: string; subject?: string; status?: string; priority?: string; assignee?: string; assigneeId?: string; editable?: boolean };
+type Entry = { id: string; kind?: "tasks" | "calendar"; body?: string; mine?: boolean; senderName?: string; createdAt?: string; scheduledAt?: string; title?: string; description?: string; subject?: string; status?: string; priority?: string; assignee?: string; assigneeId?: string; editable?: boolean };
 const dateText = (value?: string) => value ? new Date(value).toLocaleString("fr-CD", { dateStyle: "medium", timeStyle: "short" }) : "—";
 const inputClass = "min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm";
 const statuses = { PENDING: "À faire", IN_PROGRESS: "En cours", IN_REVIEW: "À valider", DONE: "Terminée" };
@@ -18,6 +19,8 @@ const priorities: Record<string, string> = { NORMAL: "Normale", HIGH: "Haute", U
 const messageEmojis = ["😀", "😊", "😂", "🙂", "😉", "🙏", "👍", "👏", "🙌", "💪", "❤️", "💙", "✅", "🎉", "👀", "💬", "📌", "📅", "⏰", "💡", "🩺", "🏥", "🚑", "✨"];
 
 export function StaffWorkspace({ section }: { section: string }) {
+  const linkedTask = useSearchParams().get("task");
+  const openedTask = useRef<string | null>(null);
   const [rows, setRows] = useState<Entry[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contact, setContact] = useState("");
@@ -52,11 +55,21 @@ export function StaffWorkspace({ section }: { section: string }) {
   const [statusFilter, setStatusFilter] = useState("");
   const [taskView, setTaskView] = useState<"board" | "list">("board");
   const [calendarView, setCalendarView] = useState<"day" | "week" | "month">("week");
+  const [showTaskDeadlines, setShowTaskDeadlines] = useState(true);
   const messages = section === "messages";
   const calendar = section === "calendar";
   const title = messages ? "Messagerie" : calendar ? "Calendrier d’équipe" : "Tâches";
   const Icon = messages ? MessageSquare : calendar ? CalendarDays : ListChecks;
   const threadEndpoint = channel ? `/workspace/channels/${channel}/messages` : `/workspace/${section}`;
+
+  useEffect(() => {
+    if (section !== "tasks" || !linkedTask || openedTask.current === linkedTask) return;
+    const task = rows.find((entry) => entry.id === linkedTask && entry.editable);
+    if (!task) return;
+    openedTask.current = linkedTask;
+    setEditingTask(task);
+    setCompose(true);
+  }, [section, linkedTask, rows]);
 
   useEffect(() => {
     if (!messages) return;
@@ -160,7 +173,8 @@ export function StaffWorkspace({ section }: { section: string }) {
   const moveCalendar = (step: number) => setMonth(calendarView === "month"
     ? new Date(month.getFullYear(), month.getMonth() + step, 1)
     : new Date(month.getFullYear(), month.getMonth(), month.getDate() + step * days));
-  const upcoming = rows.filter((item) => Date.parse(item.scheduledAt ?? "") >= Date.now()).slice(0, 5);
+  const calendarRows = rows.filter((item) => showTaskDeadlines || item.kind !== "tasks");
+  const upcoming = calendarRows.filter((item) => Date.parse(item.scheduledAt ?? "") >= Date.now()).slice(0, 5);
   const activeContact = contacts.find((person) => person.id === contact);
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const [activeThreadsOnly, setActiveThreadsOnly] = useState(false);
@@ -306,13 +320,16 @@ export function StaffWorkspace({ section }: { section: string }) {
         {calendarView === "month" && ["Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam.", "Dim."].map((day) => <div key={day} className="bg-muted p-2">{day}</div>)}
         {Array.from({ length: days }, (_, index) => {
           const day = new Date(calendarStart.getFullYear(), calendarStart.getMonth(), calendarStart.getDate() + index);
-          const events = rows.filter((item) => {
+          const events = calendarRows.filter((item) => {
             const date = new Date(item.scheduledAt ?? "");
             return date.toDateString() === day.toDateString();
           });
           return <div key={index} className={`space-y-2 border-r border-t p-2 ${calendarView === "month" ? "min-h-24" : "min-h-64"} ${calendarView === "month" && day.getMonth() !== month.getMonth() ? "bg-muted/50" : ""}`}>
             <span className={`inline-block rounded px-1 font-medium ${day.toDateString() === new Date().toDateString() ? "bg-primary/15" : ""}`}>{calendarView === "month" ? day.getDate() : day.toLocaleDateString("fr-CD", { weekday: "short", day: "numeric", month: "short" })}</span>
-            {events.map((item) => <div key={item.id} className="break-words rounded border-l-2 border-primary bg-primary/10 px-2 py-1 text-xs"><time className="block text-muted-foreground">{new Date(item.scheduledAt!).toLocaleTimeString("fr-CD", { hour: "2-digit", minute: "2-digit" })}</time>{item.title}</div>)}
+            {events.map((item) => <div key={item.id} className={`break-words rounded border-l-2 px-2 py-1 text-xs ${item.kind === "tasks" ? "border-muted-foreground bg-muted" : "border-primary bg-primary/10"}`}>
+              <time className="block text-muted-foreground">{new Date(item.scheduledAt!).toLocaleTimeString("fr-CD", { hour: "2-digit", minute: "2-digit" })}{item.kind === "tasks" ? " · Échéance" : ""}</time>
+              {item.kind === "tasks" ? <a href={`?resource=tasks&task=${encodeURIComponent(item.id)}`} className={`font-medium hover:underline ${item.status === "DONE" ? "line-through" : ""}`}>{item.title}</a> : item.title}
+            </div>)}
           </div>;
         })}
       </div>
@@ -320,8 +337,9 @@ export function StaffWorkspace({ section }: { section: string }) {
       </div>
       <aside className="self-start space-y-3 rounded-lg border bg-card p-4">
         <label className="grid gap-2 text-sm font-semibold">Aller à une date<input className={inputClass} type="date" onChange={(e) => { if (e.target.value) { const [y,m,d] = e.target.value.split("-").map(Number); setMonth(new Date(y,m - 1,d)); } }} /></label>
-        <h2 className="border-t pt-3 text-sm font-semibold">Prochains événements</h2>
-        {!upcoming.length && <p className="text-sm text-muted-foreground">Aucun événement à venir.</p>}
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showTaskDeadlines} onChange={(e) => setShowTaskDeadlines(e.target.checked)} />Afficher les échéances des tâches</label>
+        <h2 className="border-t pt-3 text-sm font-semibold">À venir</h2>
+        {!upcoming.length && <p className="text-sm text-muted-foreground">Aucun événement ni échéance à venir.</p>}
         {upcoming.map((item) => <button key={item.id} type="button" onClick={() => { setMonth(new Date(item.scheduledAt!)); setCalendarView("day"); }} className="block w-full rounded border-l-2 border-primary bg-muted/50 p-2 text-left text-sm hover:bg-muted">{item.title}<span className="block text-xs text-muted-foreground">{dateText(item.scheduledAt)}</span></button>)}
       </aside>
     </div> : <div className="space-y-4">
