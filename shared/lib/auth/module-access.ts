@@ -141,6 +141,7 @@ export function getModuleAssignments(user: any): ModulePermissionAssignment[] {
 export function hasHospitalModulePermission(user: any, moduleKey?: string, resourceKey?: string | null, action: ModulePermissionAction = "VIEW") {
   if (!moduleKey) return false;
   const roles = getUserRoles(user);
+  if (moduleKey === "workspace") return roles.length > 0 && !roles.includes("PATIENT") && !roles.includes("SUPER_ADMIN") && ["VIEW", "CREATE", "UPDATE"].includes(action);
   if (roles.includes("SUPER_ADMIN")) return moduleKey === "administration";
   if (roles.includes("HOSPITAL_ADMIN")) {
     if (moduleKey === "administration" && resourceKey === "backups") return false;

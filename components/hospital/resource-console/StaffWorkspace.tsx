@@ -1,0 +1,406 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight, Columns3, Ellipsis, Hash, ListChecks, MessageSquare, Plus, RefreshCcw, Search, Send, Smile, X } from "lucide-react";
+import { api } from "@/shared/lib/http/api";
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
+import { Button } from "@/components/ui/button";
+import { ProfessionalError } from "./ProfessionalError";
+import { readError } from "./utils";
+
+type Contact = { id: string; name: string; roles?: string[]; preview?: string; latestAt?: string };
+const colleagueFunction = (person?: Contact) => person?.roles?.map((role) => hospitalValueLabel(role)).join(" · ");
+type Entry = { id: string; body?: string; mine?: boolean; senderName?: string; createdAt?: string; scheduledAt?: string; title?: string; description?: string; subject?: string; status?: string; priority?: string; assignee?: string; assigneeId?: string; editable?: boolean };
+const dateText = (value?: string) => value ? new Date(value).toLocaleString("fr-CD", { dateStyle: "medium", timeStyle: "short" }) : "—";
+const inputClass = "min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm";
+const statuses = { PENDING: "À faire", IN_PROGRESS: "En cours", IN_REVIEW: "À valider", DONE: "Terminée" };
+const priorities: Record<string, string> = { NORMAL: "Normale", HIGH: "Haute", URGENT: "Urgente" };
+const messageEmojis = ["😀", "😊", "😂", "🙂", "😉", "🙏", "👍", "👏", "🙌", "💪", "❤️", "💙", "✅", "🎉", "👀", "💬", "📌", "📅", "⏰", "💡", "🩺", "🏥", "🚑", "✨"];
+
+export function StaffWorkspace({ section }: { section: string }) {
+  const [rows, setRows] = useState<Entry[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [contact, setContact] = useState("");
+  const [channels, setChannels] = useState<Array<{ id: string; name: string }>>([]);
+  const [channel, setChannel] = useState("");
+  const [newChannel, setNewChannel] = useState(false);
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refresh, setRefresh] = useState(0);
+  const [month, setMonth] = useState(() => new Date());
+  const [compose, setCompose] = useState(false);
+  const [editingTask, setEditingTask] = useState<Entry | null>(null);
+  const [draggingTask, setDraggingTask] = useState("");
+  const [dropColumn, setDropColumn] = useState("");
+  const [initialStatus, setInitialStatus] = useState("PENDING");
+  function openComposer(status = "PENDING") {
+    setEditingTask(null);
+    setInitialStatus(status);
+    setError("");
+    setCompose(true);
+  }
+  function openTask(task: Entry) {
+    setEditingTask(task);
+    setError("");
+    setCompose(true);
+  }
+  const dialog = useRef<HTMLDialogElement>(null);
+  const messageInput = useRef<HTMLTextAreaElement>(null);
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [taskView, setTaskView] = useState<"board" | "list">("board");
+  const [calendarView, setCalendarView] = useState<"day" | "week" | "month">("week");
+  const messages = section === "messages";
+  const calendar = section === "calendar";
+  const title = messages ? "Messagerie" : calendar ? "Calendrier d’équipe" : "Tâches";
+  const Icon = messages ? MessageSquare : calendar ? CalendarDays : ListChecks;
+  const threadEndpoint = channel ? `/workspace/channels/${channel}/messages` : `/workspace/${section}`;
+
+  useEffect(() => {
+    if (!messages) return;
+    const request = new AbortController();
+    api.get("/workspace/channels", { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setChannels(data); })
+      .catch((err) => { if (!request.signal.aborted) setError(readError(err)); });
+    return () => request.abort();
+  }, [messages, refresh]);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if ((compose || newChannel) && element && !element.open) element.showModal();
+    if (!compose && !newChannel && element?.open) element.close();
+  }, [compose, newChannel]);
+
+  useEffect(() => {
+    if (calendar) return;
+    const request = new AbortController();
+    api.get<Contact[]>("/workspace/contacts", { signal: request.signal })
+      .then(({ data }) => setContacts(data))
+      .catch((err) => { if (!request.signal.aborted) setError(readError(err)); });
+    return () => request.abort();
+  }, [calendar, refresh]);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setLoading(true);
+    setRows([]);
+    api.get(threadEndpoint, { params: messages && !channel ? { contact } : undefined, signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setRows(Array.isArray(data) ? data : data.data ?? []); })
+      .catch((err) => { if (!request.signal.aborted) setError(readError(err)); })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
+  }, [threadEndpoint, messages, contact, channel, refresh]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    setPending(true);
+    setError("");
+    try {
+      if (editingTask) {
+        await api.patch(`/workspace/tasks/${editingTask.id}`, {
+          ...data, scheduledAt: data.scheduledAt ? new Date(String(data.scheduledAt)).toISOString() : null,
+        });
+      } else await api.post(threadEndpoint, messages ? { body: data.body, recipientId: contact } : {
+        ...data, status: calendar ? undefined : initialStatus, scheduledAt: data.scheduledAt ? new Date(String(data.scheduledAt)).toISOString() : undefined,
+      });
+      form.reset();
+      setCompose(false);
+      setRefresh((n) => n + 1);
+    } catch (err) {
+      setError(readError(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function createChannel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setPending(true);
+    setError("");
+    try {
+      const { data: [created] } = await api.post("/workspace/channels", { name: data.get("name"), memberIds: data.getAll("memberIds") });
+      setChannels((items) => [...items, created]);
+      setContact("");
+      setRows([]);
+      setChannel(created.id);
+      setNewChannel(false);
+      setRefresh((value) => value + 1);
+    } catch (err) {
+      setError(readError(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function update(id: string, status?: string) {
+    setPending(true);
+    setError("");
+    try {
+      await api.patch(`/workspace/${section}/${id}`, { status });
+      setRefresh((n) => n + 1);
+    } catch (err) {
+      setError(readError(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const offset = (first.getDay() + 6) % 7;
+  const monthDays = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const cells = Math.ceil((offset + monthDays) / 7) * 7;
+  const days = calendarView === "month" ? cells : calendarView === "week" ? 7 : 1;
+  const calendarStart = calendarView === "month" ? new Date(first.getFullYear(), first.getMonth(), 1 - offset)
+    : new Date(month.getFullYear(), month.getMonth(), month.getDate() - (calendarView === "week" ? (month.getDay() + 6) % 7 : 0));
+  const moveCalendar = (step: number) => setMonth(calendarView === "month"
+    ? new Date(month.getFullYear(), month.getMonth() + step, 1)
+    : new Date(month.getFullYear(), month.getMonth(), month.getDate() + step * days));
+  const upcoming = rows.filter((item) => Date.parse(item.scheduledAt ?? "") >= Date.now()).slice(0, 5);
+  const activeContact = contacts.find((person) => person.id === contact);
+  const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
+  const [activeThreadsOnly, setActiveThreadsOnly] = useState(false);
+  const visibleContacts = contacts.filter((person) => (!activeThreadsOnly || person.latestAt)
+    && [person.name, colleagueFunction(person), person.preview].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  const channelLinks = channels.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase())).map((item) => (
+    <button type="button" key={item.id} aria-pressed={channel === item.id} onClick={() => { if (channel !== item.id) setRows([]); setContact(""); setChannel(item.id); }}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${channel === item.id ? "bg-primary/15 font-semibold" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
+      <Hash className="size-4 shrink-0" /><span className="truncate">{item.name}</span>
+    </button>
+  ));
+  function insertEmoji(emoji: string) {
+    const input = messageInput.current;
+    if (!input) return;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    if (input.value.length - (end - start) + emoji.length > input.maxLength) return;
+    input.setRangeText(emoji, start, end, "end");
+    input.focus();
+  }
+  const filtered = rows.filter((row) => (!priorityFilter || row.priority === priorityFilter)
+    && (taskView !== "list" || !statusFilter || row.status === statusFilter)
+    && [row.title, row.assignee].join(" ").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  return <section className="space-y-5">
+    {!messages && <header className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="flex items-center gap-3 text-2xl font-semibold"><Icon className="size-5" />{title}</h1>
+      <div className="flex gap-2">
+        {!messages && !calendar && <>
+          <Button variant={taskView === "board" ? "default" : "outline"} aria-label="Vue tableau" aria-pressed={taskView === "board"} onClick={() => setTaskView("board")}><Columns3 className="size-4" /></Button>
+          <Button variant={taskView === "list" ? "default" : "outline"} aria-label="Vue liste" aria-pressed={taskView === "list"} onClick={() => setTaskView("list")}><ListChecks className="size-4" /></Button>
+        </>}
+        {!messages && <Button onClick={() => openComposer()}><Plus className="size-4" />{calendar ? "Nouvel événement" : "Nouvelle tâche"}</Button>}
+        <Button variant="outline" aria-label="Actualiser" onClick={() => { setError(""); setRefresh((n) => n + 1); }}><RefreshCcw className="size-4" /></Button>
+      </div>
+    </header>}
+    {error && <ProfessionalError message={error} />}
+    <dialog ref={dialog} aria-labelledby="workspace-compose-title" onCancel={(event) => { event.preventDefault(); if (!pending) { setCompose(false); setNewChannel(false); } }} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-xl border border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/45">
+      {newChannel && <form onSubmit={createChannel}>
+        <h2 id="workspace-compose-title" className="border-b px-5 py-4 text-lg font-semibold">Nouveau canal</h2>
+        <div className="space-y-4 p-5">
+          {error && <ProfessionalError message={error} />}
+          <label className="grid gap-2 text-sm">Nom du canal<input className={inputClass} name="name" required maxLength={80} /></label>
+          <fieldset><legend className="mb-2 text-sm font-semibold">Membres</legend><div className="max-h-48 space-y-2 overflow-auto">
+            {contacts.map((person) => <label key={person.id} className="flex items-center gap-2 text-sm"><input type="checkbox" name="memberIds" value={person.id} />{person.name}</label>)}
+            {!contacts.length && <p className="text-sm text-muted-foreground">Aucun collègue disponible.</p>}
+          </div></fieldset>
+        </div>
+        <div className="flex justify-end gap-2 border-t p-4"><Button type="button" variant="outline" disabled={pending} onClick={() => setNewChannel(false)}>Annuler</Button><Button disabled={pending || !contacts.length} type="submit">Créer le canal</Button></div>
+      </form>}
+      {compose && <form key={editingTask?.id ?? "new"} onSubmit={submit}>
+        <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
+          <h2 id="workspace-compose-title" className="text-lg font-semibold">{editingTask ? "Modifier la tâche" : calendar ? "Nouvel événement" : "Nouvelle tâche"}</h2>
+          <Button type="button" size="sm" variant="ghost" aria-label="Fermer" disabled={pending} onClick={() => setCompose(false)}><X className="size-4" /></Button>
+        </div>
+        <div className="grid gap-5 px-5 py-5 sm:grid-cols-2">
+          {error && <div className="sm:col-span-2"><ProfessionalError message={error} /></div>}
+          <label className="grid gap-2 text-sm font-medium sm:col-span-2">Titre<input name="title" defaultValue={editingTask?.title} className={`${inputClass} h-11`} placeholder={calendar ? "Ex. Réunion de service" : "Ex. Vérifier le stock du service"} required maxLength={180} /></label>
+          {!calendar && <>
+            <label className="grid gap-2 text-sm font-medium sm:col-span-2">Description<textarea name="description" rows={4} maxLength={6000} defaultValue={editingTask?.description} className={inputClass} /></label>
+            <label className="grid gap-2 text-sm font-medium">Responsable<select name="assigneeId" defaultValue={contacts.some((person) => person.id === editingTask?.assigneeId) ? editingTask?.assigneeId : ""} className={`${inputClass} h-11`}><option value="">Moi</option>{contacts.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+            <label className="grid gap-2 text-sm font-medium">Priorité<select name="priority" defaultValue={editingTask?.priority ?? "NORMAL"} className={`${inputClass} h-11`}>{Object.entries(priorities).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            {editingTask && <label className="grid gap-2 text-sm font-medium">Statut<select name="status" defaultValue={editingTask.status} className={`${inputClass} h-11`}>{Object.entries(statuses).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+          </>}
+          <label className={`grid gap-2 text-sm font-medium ${editingTask ? "" : "sm:col-span-2"}`}>{calendar ? "Date et heure" : "Échéance (facultatif)"}<input name="scheduledAt" type="datetime-local" defaultValue={editingTask?.scheduledAt ? localDateTime(editingTask.scheduledAt) : ""} required={calendar} className={`${inputClass} h-11`} /></label>
+        </div>
+        <div className="flex justify-end gap-2 border-t bg-muted/30 px-5 py-4">
+          <Button type="button" variant="outline" disabled={pending} onClick={() => setCompose(false)}>Annuler</Button>
+          <Button disabled={pending} type="submit">{pending ? "Enregistrement…" : editingTask ? "Enregistrer" : calendar ? "Créer l’événement" : "Créer la tâche"}</Button>
+        </div>
+      </form>}
+    </dialog>
+    {messages ? <div className="grid h-[calc(100dvh-9rem)] min-h-[22rem] grid-rows-[minmax(0,36%)_minmax(0,1fr)] overflow-hidden rounded-xl border bg-card md:grid-cols-[clamp(17rem,30%,23rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] xl:grid-cols-[13rem_minmax(17rem,24%)_minmax(0,1fr)]">
+      <nav aria-label="Canaux de messagerie" className="hidden min-h-0 flex-col border-r bg-muted/25 xl:flex">
+        <div className="flex h-14 shrink-0 items-center justify-between border-b px-3">
+          <h2 className="text-sm font-semibold">Canaux</h2>
+          <Button type="button" size="sm" variant="ghost" aria-label="Nouveau canal" title="Nouveau canal" onClick={() => { setError(""); setNewChannel(true); }}><Plus className="size-4" /></Button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+          {channelLinks.length ? channelLinks : <p className="p-2 text-xs text-muted-foreground">Aucun canal.</p>}
+        </div>
+      </nav>
+      <aside className="flex min-h-0 min-w-0 flex-col border-b md:border-b-0 md:border-r">
+        <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+          <h1 className="flex items-center gap-2 font-semibold"><MessageSquare className="size-4 text-muted-foreground" />Messagerie</h1>
+          <div className="flex items-center gap-1">
+            <Button type="button" size="sm" className="xl:hidden" onClick={() => { setError(""); setNewChannel(true); }}><Plus className="size-4" />Nouveau canal</Button>
+            <Button type="button" size="sm" variant="ghost" aria-label="Actualiser les conversations" onClick={() => { setError(""); setRefresh((n) => n + 1); }}><RefreshCcw className="size-4" /></Button>
+          </div>
+        </div>
+        <div className="space-y-2 p-3">
+          <label className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 focus-within:ring-2 focus-within:ring-ring/40"><Search className="size-4 shrink-0 text-muted-foreground" /><input className="min-w-0 flex-1 !bg-transparent py-2 text-sm outline-none" placeholder="Rechercher dans la messagerie" aria-label="Rechercher dans la messagerie" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+          <div className="flex gap-1" role="group" aria-label="Affichage des contacts">
+            <Button size="sm" variant={activeThreadsOnly ? "secondary" : "ghost"} aria-pressed={activeThreadsOnly} onClick={() => setActiveThreadsOnly(true)}>Conversations</Button>
+            <Button size="sm" variant={activeThreadsOnly ? "ghost" : "secondary"} aria-pressed={!activeThreadsOnly} onClick={() => setActiveThreadsOnly(false)}>Collègues</Button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 divide-y overflow-y-auto">
+          <div className="p-3 xl:hidden">
+            <h2 className="mb-2 text-sm font-semibold">Canaux</h2>
+            {channelLinks}
+          </div>
+          {visibleContacts.map((person) => <button key={person.id} aria-pressed={contact === person.id} onClick={() => { if (contact !== person.id) setRows([]); setChannel(""); setContact(person.id); }} className={`flex w-full items-center gap-3 border-l-2 px-4 py-3 text-left text-sm ${contact === person.id ? "border-primary bg-primary/10" : "border-transparent hover:bg-muted"}`}>
+            <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/15 font-semibold">{initials(person.name)}</span>
+            <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{person.name}</span><span className="block truncate text-xs font-medium text-muted-foreground">{colleagueFunction(person)}</span><span className="block truncate text-xs text-muted-foreground">{person.preview || "Démarrer un échange"}</span></span>
+            {person.latestAt && <time title={dateText(person.latestAt)} className="shrink-0 text-xs text-muted-foreground">{new Date(person.latestAt).toLocaleDateString("fr-CD", { day: "numeric", month: "short" })}</time>}
+          </button>)}
+          {!visibleContacts.length && <p className="p-4 text-sm text-muted-foreground">{activeThreadsOnly ? "Aucune conversation trouvée." : "Aucun collègue trouvé."}</p>}
+        </div>
+      </aside>
+      {contact || channel ? <div className="flex min-h-0 min-w-0 flex-col">
+        <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-4">
+          <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/15 text-sm font-semibold">{channel ? "#" : initials(activeContact?.name ?? "")}</span>
+          <div className="min-w-0"><h2 className="truncate font-semibold">{channel ? channels.find((item) => item.id === channel)?.name : activeContact?.name}</h2><p className="truncate text-xs text-muted-foreground">{channel ? "Canal privé" : colleagueFunction(activeContact)}</p></div>
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6" aria-live="polite">
+          {loading ? <p className="text-sm text-muted-foreground">Chargement…</p> : !rows.length && <p className="text-sm text-muted-foreground">Aucun message dans cette conversation.</p>}
+          {rows.map((row) => <div key={row.id} className={`w-fit max-w-[85%] ${row.mine ? "ml-auto text-right" : ""}`}>{channel && !row.mine && <p className="pb-1 text-xs font-semibold">{row.senderName}</p>}<p className={`whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm ${row.mine ? "bg-primary text-primary-foreground" : "bg-muted"}`}>{row.body}</p><time className="text-xs text-muted-foreground">{dateText(row.createdAt)}</time></div>)}
+        </div>
+        <form key={channel || contact} onSubmit={submit} className="m-3 flex shrink-0 flex-col rounded-xl border bg-background focus-within:ring-2 focus-within:ring-ring/40 sm:mx-6">
+          <textarea ref={messageInput} name="body" required maxLength={4000} aria-label="Message" placeholder={channel ? "Écrire dans le canal…" : "Écrire un message…"} rows={2} className="max-h-28 resize-none !bg-transparent px-3 pt-2 text-sm outline-none" />
+          <div className="flex items-center justify-between px-2 pb-2">
+            <details className="relative">
+              <summary aria-label="Choisir un émoji" title="Choisir un émoji" className="grid size-9 cursor-pointer list-none place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden"><Smile className="size-5" /></summary>
+              <div className="absolute bottom-full left-0 z-20 mb-2 grid w-48 grid-cols-6 gap-0.5 rounded-lg border bg-popover p-2 text-popover-foreground shadow-lg">
+                {messageEmojis.map((emoji) => <button key={emoji} type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); insertEmoji(emoji); }} className="grid aspect-square place-items-center rounded text-base hover:bg-muted">{emoji}</button>)}
+              </div>
+            </details>
+            <Button size="sm" type="submit" disabled={pending}><Send className="size-4" />Envoyer</Button>
+          </div>
+        </form>
+      </div> : <p className="m-auto p-6 text-sm text-muted-foreground">Sélectionnez un collègue pour commencer.</p>}
+    </div> : calendar ? <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="overflow-hidden rounded-lg border bg-card">
+      <div className="flex flex-wrap items-center gap-2 p-3">
+        <Button variant="outline" size="sm" onClick={() => setMonth(new Date())}>Aujourd’hui</Button>
+        {[-1, 1].map((direction) => <Button key={direction} variant="outline" size="sm" aria-label={direction < 0 ? "Période précédente" : "Période suivante"} onClick={() => moveCalendar(direction)}>{direction < 0 ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}</Button>)}
+        <h2 className="mr-auto font-semibold capitalize">{calendarView === "month" ? month.toLocaleDateString("fr-CD", { month: "long", year: "numeric" }) : calendarStart.toLocaleDateString("fr-CD", { day: "numeric", month: "long", year: "numeric" })}</h2>
+        {([["day", "Jour"], ["week", "Semaine"], ["month", "Mois"]] as const).map(([value, label]) => <Button key={value} size="sm" variant={calendarView === value ? "default" : "outline"} aria-pressed={calendarView === value} onClick={() => setCalendarView(value)}>{label}</Button>)}
+      </div>
+      {loading && <p className="px-3 pb-3 text-sm">Chargement…</p>}
+      <div className="overflow-x-auto">
+      <div className={`grid border-t text-sm ${days === 1 ? "grid-cols-1" : "min-w-[620px] grid-cols-7"}`}>
+        {calendarView === "month" && ["Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam.", "Dim."].map((day) => <div key={day} className="bg-muted p-2">{day}</div>)}
+        {Array.from({ length: days }, (_, index) => {
+          const day = new Date(calendarStart.getFullYear(), calendarStart.getMonth(), calendarStart.getDate() + index);
+          const events = rows.filter((item) => {
+            const date = new Date(item.scheduledAt ?? "");
+            return date.toDateString() === day.toDateString();
+          });
+          return <div key={index} className={`space-y-2 border-r border-t p-2 ${calendarView === "month" ? "min-h-24" : "min-h-64"} ${calendarView === "month" && day.getMonth() !== month.getMonth() ? "bg-muted/50" : ""}`}>
+            <span className={`inline-block rounded px-1 font-medium ${day.toDateString() === new Date().toDateString() ? "bg-primary/15" : ""}`}>{calendarView === "month" ? day.getDate() : day.toLocaleDateString("fr-CD", { weekday: "short", day: "numeric", month: "short" })}</span>
+            {events.map((item) => <div key={item.id} className="break-words rounded border-l-2 border-primary bg-primary/10 px-2 py-1 text-xs"><time className="block text-muted-foreground">{new Date(item.scheduledAt!).toLocaleTimeString("fr-CD", { hour: "2-digit", minute: "2-digit" })}</time>{item.title}</div>)}
+          </div>;
+        })}
+      </div>
+      </div>
+      </div>
+      <aside className="self-start space-y-3 rounded-lg border bg-card p-4">
+        <label className="grid gap-2 text-sm font-semibold">Aller à une date<input className={inputClass} type="date" onChange={(e) => { if (e.target.value) { const [y,m,d] = e.target.value.split("-").map(Number); setMonth(new Date(y,m - 1,d)); } }} /></label>
+        <h2 className="border-t pt-3 text-sm font-semibold">Prochains événements</h2>
+        {!upcoming.length && <p className="text-sm text-muted-foreground">Aucun événement à venir.</p>}
+        {upcoming.map((item) => <button key={item.id} type="button" onClick={() => { setMonth(new Date(item.scheduledAt!)); setCalendarView("day"); }} className="block w-full rounded border-l-2 border-primary bg-muted/50 p-2 text-left text-sm hover:bg-muted">{item.title}<span className="block text-xs text-muted-foreground">{dateText(item.scheduledAt)}</span></button>)}
+      </aside>
+    </div> : <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border px-3"><Search className="size-4 shrink-0 text-muted-foreground" /><input className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" aria-label="Rechercher une tâche" placeholder="Rechercher une tâche" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+        <select className={inputClass} aria-label="Filtrer par priorité" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}><option value="">Toutes les priorités</option>{Object.entries(priorities).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+        {taskView === "list" && <select className={inputClass} aria-label="Filtrer par statut" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="">Tous les statuts</option>{Object.entries(statuses).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>}
+      </div>
+      {loading ? <p className="text-sm text-muted-foreground">Chargement…</p> : taskView === "board" ? <div className="grid items-start gap-4 overflow-x-auto pb-3 [grid-template-columns:repeat(4,minmax(13rem,1fr))]">
+        {Object.entries(statuses).map(([status, label]) => {
+          const tasks = filtered.filter((row) => row.status === status);
+          const columnColor = status === "IN_PROGRESS" ? "border-primary/30 bg-primary/15 text-foreground"
+            : status === "IN_REVIEW" ? "border-primary/20 bg-primary/8 text-foreground"
+              : "border-border bg-muted text-foreground";
+          return <section key={status} className={`min-w-0 space-y-2 rounded-md ${dropColumn === status ? "bg-primary/10 ring-2 ring-inset ring-primary/40" : ""}`}
+            onDragOver={(event) => { if (draggingTask && !pending) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(status); } }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const task = rows.find((row) => row.id === draggingTask);
+              setDraggingTask("");
+              setDropColumn("");
+              if (task?.editable && task.status !== status && !pending) void update(task.id, status);
+            }}>
+            <div className={`flex min-h-10 items-center justify-between rounded-md border px-3 ${columnColor}`}>
+              <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide">{status === "DONE" ? "Terminées" : label}<span className="rounded-full bg-background/75 px-2 py-0.5 tabular-nums text-muted-foreground" aria-label={`${tasks.length} tâches`}>{tasks.length}</span></h2>
+              {status !== "DONE" && <button type="button" aria-label={`Ajouter dans ${label}`} className="rounded p-1 hover:bg-background/70" onClick={() => openComposer(status)}><Plus className="size-4" /></button>}
+            </div>
+            <div className="space-y-2">
+              {!tasks.length && <p className="p-2 text-xs text-muted-foreground">Aucune tâche.</p>}
+              {tasks.map((row) => <article key={row.id} draggable={Boolean(row.editable && !pending)}
+                onDragStart={(event) => { event.dataTransfer.setData("text/plain", row.id); event.dataTransfer.effectAllowed = "move"; setDraggingTask(row.id); }}
+                onDragEnd={() => { setDraggingTask(""); setDropColumn(""); }}
+                className={`flex items-start gap-2.5 rounded-md border border-l-[3px] bg-card px-3 py-2.5 shadow-sm ${row.editable ? "cursor-grab" : ""} ${row.priority === "URGENT" ? "border-l-destructive" : row.priority === "HIGH" ? "border-l-primary" : "border-l-border"}`}>
+                <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-[10px] font-bold text-foreground">{initials(row.assignee ?? "") || "—"}</span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="break-words text-sm font-semibold leading-snug">{row.editable ? <button type="button" onClick={() => openTask(row)} className="text-left hover:underline">{row.title}</button> : row.title}</h3>
+                  {row.description && <p className="line-clamp-2 whitespace-pre-line break-words text-xs text-muted-foreground">{row.description}</p>}
+                  <p className="truncate text-xs text-muted-foreground">{row.assignee || "Sans responsable"}{row.priority && row.priority !== "NORMAL" ? ` · ${priorities[row.priority]}` : ""}</p>
+                  {row.scheduledAt && <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><CalendarDays className="size-3 shrink-0" />{dateText(row.scheduledAt)}</p>}
+                </div>
+                {row.editable && <details className="relative shrink-0">
+                  <summary aria-label={`Déplacer ${row.title}`} className="grid size-7 cursor-pointer list-none place-items-center rounded hover:bg-muted [&::-webkit-details-marker]:hidden"><Ellipsis className="size-4" /></summary>
+                  <div className="absolute right-0 z-10 mt-1 w-36 rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+                    {Object.entries(statuses).filter(([value]) => value !== status).map(([value,text]) => <button key={value} type="button" disabled={pending} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); void update(row.id, value); }} className="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-muted disabled:opacity-50">{text}</button>)}
+                  </div>
+                </details>}
+              </article>)}
+              {status !== "DONE" && <button type="button" onClick={() => openComposer(status)} className="flex w-full items-center gap-2 rounded-md bg-muted px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"><Plus className="size-4" />Ajouter une tâche</button>}
+            </div>
+          </section>;
+        })}
+      </div> : <div className="overflow-hidden rounded-lg border bg-card">
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
+          <h2 className="font-semibold">Liste des tâches</h2>
+          <p className="text-sm text-muted-foreground">{filtered.length} sur {rows.length}</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[42rem] text-left text-sm">
+            <thead className="border-y bg-muted/50 text-muted-foreground"><tr>
+              {["Tâche", "Responsable", "Priorité", "Échéance", "Statut"].map((label) => <th key={label} scope="col" className="px-4 py-3 font-semibold">{label}</th>)}
+            </tr></thead>
+            <tbody className="divide-y">
+              {!filtered.length && <tr><td colSpan={5} className="px-4 py-6 text-center text-muted-foreground">Aucune tâche.</td></tr>}
+              {filtered.map((row) => <tr key={row.id} className="hover:bg-muted/30">
+                <th scope="row" className="max-w-xs break-words px-4 py-3 font-semibold">{row.editable ? <button type="button" onClick={() => openTask(row)} className="text-left hover:underline">{row.title}</button> : row.title}</th>
+                <td className="px-4 py-3"><span className="inline-flex items-center gap-2"><span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-[10px] font-bold">{initials(row.assignee ?? "") || "—"}</span>{row.assignee || "Sans responsable"}</span></td>
+                <td className="px-4 py-3">{priorities[row.priority ?? ""] ?? "—"}</td>
+                <td className="whitespace-nowrap px-4 py-3">{dateText(row.scheduledAt)}</td>
+                <td className="px-4 py-3"><select aria-label={`Statut de ${row.title}`} className={inputClass} value={row.status} disabled={!row.editable || pending} onChange={(e) => void update(row.id, e.target.value)}>{Object.entries(statuses).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+      </div>}
+    </div>}
+  </section>;
+}
+
+function localDateTime(value: string) {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}

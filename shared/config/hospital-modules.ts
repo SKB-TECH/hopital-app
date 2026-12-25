@@ -788,6 +788,11 @@ const PRENATAL_VISIT_TYPES = ["CPN_1", "CPN_2", "CPN_3", "CPN_4", "CPN_5", "CPN_
 const REMINDER_HOURS_OPTIONS = ["24", "48", "72", "168", "24,72", "24,72,168", "48,168"];
 
 export const HOSPITAL_MODULES: HospitalModule[] = [
+  { key: "workspace", title: "Espace de travail", description: "Coordination du personnel", group: "operations", resources: [
+    resource("messages", "Messagerie", "/workspace/messages", []),
+    resource("calendar", "Calendrier", "/workspace/calendar", []),
+    resource("tasks", "Tâches", "/workspace/tasks", []),
+  ] },
   { key: "patients", title: "Gestion des Patients", description: "Dossier patient, identité et historique.", group: "clinical", resources: [dashboard("dashboard", "Tableau de bord patients", "/patients/dashboard/summary", ["newPatientsToday", "activePatients", "patientsByGender", "patientsByAgeGroup", "frequentPatients"], "Identité, croissance patientèle et fréquentation."), resource("patients", "Patients", "/patients", [text("firstName", "Prénom", true), text("lastName", "Nom", true), date("dateOfBirth", "Date de naissance"), select("gender", "Genre", ["MALE", "FEMALE", "OTHER", "UNKNOWN"]), select("nationality", "Nationalité", NATIONALITIES, false, true), select("maritalStatus", "État civil", ["SINGLE", "MARRIED", "DIVORCED", "WIDOWED"]), text("phone", "Téléphone"), text("email", "Email"), json("address", "Adresse", '{"province":"","city":"","street":""}'), json("emergencyContact", "Contact urgence"), select("bloodGroup", "Groupe sanguin", BLOOD_GROUPS), image("photoUrl", "Photo patient")], cols("createdAt", "medicalRecordNumber", "firstName", "lastName", "phone", "gender"))] },
   { key: "reception", title: "Réception & Admission", description: "Accueil, check-in rapide, file d’attente et orientation.", group: "operations", resources: [
     resource("check-in", "Check-in rendez-vous", "/reception/check-in", [id("appointmentId", "Rendez-vous"), select("admissionType", "Type admission", ["AMBULATORY", "EMERGENCY", "PLANNED_HOSPITALIZATION"]), num("triagePriority", "Priorité tri")], cols("queueNumber", "patientName", "medicalRecordNumber", "status", "checkedInAt"), { description: "Valide la présence, crée l’admission d’accueil et notifie le praticien." }),

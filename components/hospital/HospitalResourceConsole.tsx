@@ -17,6 +17,7 @@ import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
 import { hospitalBooleanLabel, hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
+import { StaffWorkspace } from "./resource-console/StaffWorkspace";
 import { isDoclynDesktop, printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
 import { canAccessHospitalModule, canAccessHospitalResource, getAccessibleHospitalResources, getFirstAccessibleHospitalModule, getUserRoles, hasHospitalModulePermission } from "@/shared/lib/auth/module-access";
@@ -113,6 +114,8 @@ export default function HospitalResourceConsole() {
   const [badgeDialog, setBadgeDialog] = useState<{ row: any } | null>(null);
   const [aiDialog, setAiDialog] = useState<{ row: any; result?: any; loading: boolean; title?: string; subtitle?: string } | null>(null);
   const [scheduleView, setScheduleView] = useState<"board" | "list">("board");
+  const [accommodationView, setAccommodationView] = useState<"cards" | "list">("cards");
+  const isAccommodation = ["/admissions/rooms", "/admissions/beds"].includes(selected?.endpoint ?? "");
   const [referenceLabels, setReferenceLabels] = useState<Record<string, Record<string, string>>>({});
   const [importingWho, setImportingWho] = useState(false);
   const [sortColumn, setSortColumn] = useState("");
@@ -120,6 +123,7 @@ export default function HospitalResourceConsole() {
   const [currentCashSession, setCurrentCashSession] = useState<any | null>(null);
 
   const load = async (options?: { silent?: boolean }) => {
+    if (module.key === "workspace") return;
     if (!selected) return;
     if (userLoading || !user || !canAccessModule || !canAccessSelected) {
       setLoading(false);
@@ -879,6 +883,16 @@ export default function HospitalResourceConsole() {
     );
   }
 
+  if (module.key === "workspace" && canAccessSelected) {
+    return <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
+      <DashboardSidebar />
+      <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
+        <DashboardNavbar />
+        <main className="p-5 lg:p-8"><StaffWorkspace key={selected.key} section={selected.key} /></main>
+      </div>
+    </div>;
+  }
+
   return (
     <div className="min-h-screen bg-muted/55 dark:bg-slate-950">
       <DashboardSidebar />
@@ -896,6 +910,9 @@ export default function HospitalResourceConsole() {
                       <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{selected.description}</p>
                     </div>
                     <div className="flex min-w-0 flex-wrap gap-2 xl:flex-1 xl:justify-end">
+                      {isAccommodation && <button type="button" className="h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted" onClick={() => setAccommodationView(accommodationView === "cards" ? "list" : "cards")}>
+                        {accommodationView === "cards" ? "Vue liste" : "Vue cartes"}
+                      </button>}
                       {isStaffSchedule && <button type="button" onClick={() => setScheduleView(scheduleView === "board" ? "list" : "board")}
                         className="h-11 rounded-md border border-border bg-card px-4 text-sm font-semibold">
                         {scheduleView === "board" ? "Vue liste" : "Vue planning"}
@@ -952,7 +969,9 @@ export default function HospitalResourceConsole() {
                   </div>}
                 </div>
                 {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} onOpenInvoices={() => router.push(`/${locale}/hospital/billing?resource=invoices`)} onRefresh={() => void load()} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
-                  {isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto bg-white dark:bg-slate-950">
+                  {isAccommodation && accommodationView === "cards" ? (
+                    <AccommodationCards rooms={selected.endpoint === "/admissions/rooms"} rows={filtered} loading={loading} onView={openView} onEdit={canEditSelected ? openEdit : undefined} />
+                  ) : isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto bg-white dark:bg-slate-950">
                     <ResizableTable storageKey={`resource:${selected.endpoint}`} className="w-full min-w-[1120px]">
                     <thead>
                       <tr>{selected.columns.map((column) => {
@@ -1250,6 +1269,64 @@ function defaultPriceListEndDate(validFrom: unknown) {
   if (!Number.isFinite(nextDay.getTime())) return today;
   nextDay.setUTCDate(nextDay.getUTCDate() + 1);
   return nextDay.toISOString().slice(0, 10) > today ? nextDay.toISOString().slice(0, 10) : today;
+}
+
+function AccommodationCards({ rooms, rows, loading, onView, onEdit }: {
+  rooms: boolean;
+  rows: any[];
+  loading: boolean;
+  onView: (row: any) => void;
+  onEdit?: (row: any) => void;
+}) {
+  const [filter, setFilter] = useState<"all" | "free" | "occupied">("all");
+  const occupancy = (row: any) => {
+    const occupied = row.occupancyStatus === "OCCUPIED" || row.status === "OCCUPIED";
+    const reserved = row.occupancyStatus === "RESERVED" || Boolean(row.reservedUntil && Date.parse(row.reservedUntil) > Date.now());
+    const free = row.occupancyStatus === "FREE" && row.status === "AVAILABLE" && row.technicalStatus === "OPERATIONAL" && !reserved && !occupied;
+    return { occupied, reserved, free };
+  };
+  const visible = rows.filter((row) => filter === "all" || (rooms
+    ? Number(filter === "free" ? row.freeBeds : row.occupiedBeds) > 0
+    : occupancy(row)[filter]));
+  return (
+    <>
+    <div className="flex flex-wrap gap-2 px-5 pt-4" role="group" aria-label="Filtrer par occupation">
+      {([["all", "Tous"], ["free", rooms ? "Avec lits libres" : "Libres"], ["occupied", rooms ? "Avec lits occupés" : "Occupés"]] as const).map(([value, label]) => (
+        <Button key={value} size="sm" variant={filter === value ? "default" : "outline"} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</Button>
+      ))}
+    </div>
+    {loading || !visible.length ? <p className="p-5 text-sm text-muted-foreground">{loading ? "Chargement…" : "Aucun résultat pour ce filtre sur cette page."}</p> : (
+    <div className="grid grid-cols-1 gap-2 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+      {visible.map((row) => {
+        const { occupied, reserved, free } = occupancy(row);
+        const state = rooms
+          ? row.bedCount == null ? "Occupation indisponible" : row.bedCount === 0 ? "Aucun lit" : row.occupiedBeds === row.bedCount ? "Complète" : row.freeBeds === 0 ? "Aucun lit libre" : row.occupiedBeds === 0 ? "Lits disponibles" : "Partiellement occupée"
+          : occupied ? "Occupé" : reserved ? "Réservé" : free ? "Libre" : "Indisponible";
+        const color = rooms && Number(row.freeBeds) > 0 && Number(row.occupiedBeds) > 0
+          ? "bg-teal-700 text-white"
+          : (rooms ? Number(row.freeBeds) > 0 : free)
+            ? "bg-emerald-700 text-white"
+            : (rooms ? row.bedCount > 0 && row.occupiedBeds === row.bedCount : occupied)
+              ? "bg-rose-700 text-white"
+              : !rooms && reserved ? "bg-amber-300 text-amber-950" : "bg-slate-600 text-white";
+        return (
+          <article key={row.id} className={`min-w-0 rounded-md px-3 py-2.5 ${color}`}>
+            <div className="flex items-start justify-between gap-3">
+              <button type="button" onClick={() => onView(row)} className="min-w-0 break-words text-left text-sm font-semibold hover:underline">
+                {rooms ? row.name || `Chambre ${row.roomNumber ?? row.code}` : row.code}
+              </button>
+              {onEdit && <button type="button" aria-label={rooms ? "Modifier la chambre" : "Modifier le lit"} title="Modifier" onClick={() => onEdit(row)} className="shrink-0 rounded border border-current p-1.5 hover:opacity-75"><Edit3 className="size-3.5" /></button>}
+            </div>
+            <p className="text-sm font-medium">{state}</p>
+            <p className="mt-1 text-xs">{[row.wardName, !rooms && row.roomNumber ? `Chambre ${row.roomNumber}` : null].filter(Boolean).join(" · ")}</p>
+            {rooms && row.bedCount != null && row.bedCount > 0 && <p className="mt-1 text-xs">{row.freeBeds} libre(s) · {row.occupiedBeds} occupé(s) · {row.bedCount} lit(s)</p>}
+          </article>
+        );
+      })}
+    </div>
+    )}
+    </>
+  );
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
