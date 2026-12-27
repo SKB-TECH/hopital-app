@@ -72,7 +72,7 @@ export default function HospitalResourceConsole() {
   const printLocale: "fr" | "en" = locale === "en" ? "en" : "fr";
   const baseModule = findHospitalModule(params.module);
   const module = useMemo(() => localizeHospitalModule(baseModule, locale), [baseModule, locale]);
-  const { data: user, isLoading: userLoading } = useMe();
+  const { data: user, isLoading: userLoading, refetch: refreshProfile } = useMe();
   const accessibleResources = useMemo(() => (user ? getAccessibleHospitalResources(user, module) : module.resources), [module, user]);
   const selectedKey = searchParams.get("resource") || accessibleResources[0]?.key || module.resources[0]?.key;
   const selected = accessibleResources.find((item) => item.key === selectedKey) || accessibleResources[0] || module.resources[0];
@@ -86,7 +86,7 @@ export default function HospitalResourceConsole() {
     ? hasHospitalModulePermission(user, "billing", "invoices", "CREATE")
     : hasHospitalModulePermission(user, module.key, selected?.key, "CREATE");
   const canCreateBloodRequest = hasHospitalModulePermission(user, "blood-bank", "requests", "CREATE");
-  const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
+  const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && selected?.endpoint !== "/specialties/settings" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
 
   const canCloseCashSession = (row: any) =>
     selected?.endpoint === "/billing/cash-sessions" &&
@@ -262,7 +262,15 @@ export default function HospitalResourceConsole() {
       }
     }
     setEditingRow(row);
-    setForm(defaultForm(selected?.fields ?? [], row));
+    const values = defaultForm(selected?.fields ?? [], row);
+    if (isSpecialtyEncounter(selected.endpoint) && row.scheduledAt) {
+      const date = new Date(row.scheduledAt);
+      if (Number.isFinite(date.getTime())) {
+        const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+        values.scheduledAt = local.toISOString().slice(0, 16);
+      }
+    }
+    setForm(values);
     setFormOpen(true);
   };
 
@@ -399,6 +407,17 @@ export default function HospitalResourceConsole() {
         throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
       }
       let payload = cleanPayload(form, effectiveFields);
+      if (isSpecialtyEncounter(selected.endpoint)) {
+        const date = new Date(payload.scheduledAt);
+        if (!Number.isFinite(date.getTime())) throw new Error("Renseignez une date et une heure valides.");
+        payload.scheduledAt = date.toISOString();
+        if (editingRow?.id) {
+          payload.expectedUpdatedAt = editingRow.updatedAt;
+          for (const field of effectiveFields) {
+            if (!field.required && field.name !== "status" && form[field.name] === "") payload[field.name] = "";
+          }
+        }
+      }
       if (selected.endpoint === "/blood-bank/transfusions") {
         payload = { bloodRequestId: payload.transfusionRequestId, bloodProductId: payload.transfusionProductId };
       }
@@ -434,6 +453,7 @@ export default function HospitalResourceConsole() {
           savedRow = activated.data;
         }
       }
+      if (selected.endpoint === "/specialties/settings") await refreshProfile();
       setForm(defaultForm(selected.fields));
       setFormOpen(false);
       setEditingRow(null);
@@ -1196,7 +1216,9 @@ export default function HospitalResourceConsole() {
             <RecordDetailsDrawer
               title={selected.title}
               row={viewRow}
-              columns={selected.columns}
+              columns={isSpecialtyEncounter(selected.endpoint)
+                ? [...selected.columns, ...selected.fields.map(({ name, label }) => ({ key: name, label }))]
+                : selected.columns}
               referenceLabels={referenceLabels}
               actions={selected.endpoint === "/imaging/orders" ? (
                 <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
@@ -1336,7 +1358,12 @@ function friendlyAiError(error: any) {
   return readError(error);
 }
 
+function isSpecialtyEncounter(endpoint: string) {
+  return endpoint.startsWith("/specialties/") && endpoint.endsWith("/encounters");
+}
+
 function allowsResourceEdit(endpoint: string, status: unknown) {
+  if (isSpecialtyEncounter(endpoint)) return status === "SCHEDULED" || status === "IN_PROGRESS";
   if (endpoint === "/blood-bank/collections") return status === "COLLECTED";
   if (endpoint === "/blood-bank/products") return status === "AVAILABLE";
   if (endpoint === "/blood-bank/requests") return ["REQUESTED", "APPROVED"].includes(String(status));
@@ -1415,6 +1442,8 @@ function AccommodationCards({ rooms, rows, loading, onView, onEdit }: {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
+  if (isSpecialtyEncounter(endpoint)) return fields.filter((field) => field.name !== (editing ? "patientId" : "status"));
+
   if (editing && (endpoint.startsWith("/icu/") || endpoint.startsWith("/blood-bank/"))) {
     const immutable = ["patientId", "admissionId", "donorId", "bagNumber", "collectionId"];
     return fields.filter((field) => !immutable.includes(field.name));
@@ -2284,6 +2313,8 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   if (["heartRate", "respiratoryRate", "spo2"].includes(key) && row?.measurements?.[key] != null) {
     return formatValue(row.measurements[key]);
   }
+  if (key === "specialty") return findHospitalModule(String(row.specialty)).title;
+  if (key === "enabled" && typeof row?.enabled === "boolean") return row.enabled ? "Activée" : "Désactivée";
   if (key === "weekday" && Number.isInteger(Number(row?.weekday))) {
     const day = Number(row.weekday);
     if (day >= 1 && day <= 7) {

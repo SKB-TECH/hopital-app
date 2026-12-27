@@ -8,6 +8,7 @@ export type AuthUser = {
     createdAt?: string;
     updatedAt?: string;
     roles?: unknown[];
+    enabledSpecialties?: string[];
 };
 
 export type AuthResponse = {

@@ -1,4 +1,4 @@
-import { HOSPITAL_MODULES } from "@/shared/config/hospital-modules";
+import { HOSPITAL_MODULES, HOSPITAL_SPECIALTY_KEYS } from "@/shared/config/hospital-modules";
 import type { HospitalModule } from "@/shared/types/hospital.types";
 
 export type HospitalRole =
@@ -153,6 +153,9 @@ export function getModuleAssignments(user: any): ModulePermissionAssignment[] {
 export function hasHospitalModulePermission(user: any, moduleKey?: string, resourceKey?: string | null, action: ModulePermissionAction = "VIEW") {
   if (!moduleKey) return false;
   const roles = getUserRoles(user);
+  if (moduleKey === "administration" && resourceKey === "specialty-settings") return roles.includes("HOSPITAL_ADMIN");
+  if (HOSPITAL_SPECIALTY_KEYS.has(moduleKey) &&
+      (!Array.isArray(user?.enabledSpecialties) || !user.enabledSpecialties.includes(moduleKey))) return false;
   if (moduleKey === "workspace") return roles.length > 0 && !roles.includes("PATIENT") && !usesPlatformNavigation(user) && ["VIEW", "CREATE", "UPDATE"].includes(action);
   if (usesPlatformNavigation(user)) return moduleKey === "administration";
   if (roles.includes("HOSPITAL_ADMIN")) {

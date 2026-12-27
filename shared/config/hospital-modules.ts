@@ -473,6 +473,35 @@ const HOSPITAL_LABELS: Record<string, string> = {
   cancelledByName: "Annulée par",
   cancellationReason: "Motif de l’annulation",
   refundReference: "Référence du remboursement",
+  specialty: "Spécialité",
+  enabled: "Activation",
+  monitoring: "Surveillance",
+  recovery: "Réveil",
+  incubator: "Couveuse",
+  observations: "Observations",
+  handover: "Transmission de garde",
+  prescriptionReference: "Référence de la prescription",
+  objectives: "Objectifs",
+  sessionReport: "Compte rendu de la séance",
+  progress: "Évolution",
+  diet: "Régime prescrit",
+  dietaryAssessment: "Bilan nutritionnel",
+  mealInstructions: "Consignes pour les repas",
+  followUp: "Suivi",
+  machine: "Machine",
+  sessionPrescription: "Prescription de séance",
+  toothReference: "Dents concernées",
+  dentalFindings: "Observations dentaires",
+  treatment: "Traitement",
+  visualAssessment: "Évaluation visuelle",
+  examFindings: "Résultats de l’examen",
+  protocolReference: "Référence du protocole",
+  cycleReference: "Cycle ou séance",
+  carePlan: "Plan de soins",
+  workstation: "Poste de travail",
+  fitnessConclusion: "Conclusion d’aptitude",
+  painAssessment: "Évaluation de la douleur",
+  support: "Accompagnement",
   icuOccupancyRate: "Occupation des lits de réanimation",
   availableIcuBeds: "Lits de réanimation disponibles",
   ventilatorUsage: "Ventilateurs utilisés",
@@ -814,6 +843,66 @@ const VACCINE_NAMES = ["BCG", "Polio oral", "Pentavalent", "Pneumocoque", "Rotav
 const PRENATAL_VISIT_TYPES = ["CPN_1", "CPN_2", "CPN_3", "CPN_4", "CPN_5", "CPN_6", "CPN_7", "CPN_8", "CONSULTATION_RISQUE", "ECHOGRAPHIE", "LABORATOIRE", "AUTRE"];
 const REMINDER_HOURS_OPTIONS = ["24", "48", "72", "168", "24,72", "24,72,168", "48,168"];
 
+const specialtyDefinitions: Array<{ key: string; title: string; description: string; fields: HospitalField[] }> = [
+  { key: "anesthesia", title: "Anesthésie", description: "Évaluation préanesthésique, surveillance peropératoire et suivi du réveil.", fields: [
+    ref("surgeryId", "Intervention"), area("assessment", "Évaluation préanesthésique"),
+    area("monitoring", "Surveillance peropératoire"), area("recovery", "Suivi du réveil"),
+  ] },
+  { key: "neonatology", title: "Néonatologie", description: "Suivi du nouveau-né et transmissions de garde.", fields: [
+    ref("admissionId", "Séjour"), text("incubator", "Référence de la couveuse"),
+    area("observations", "Observations néonatales"), area("handover", "Transmission de garde"),
+  ] },
+  { key: "rehabilitation", title: "Kinésithérapie et réadaptation", description: "Planification des séances et suivi de la récupération.", fields: [
+    text("prescriptionReference", "Référence de la prescription"), area("objectives", "Objectifs de réadaptation"),
+    area("sessionReport", "Compte rendu de la séance"), area("progress", "Évolution"),
+  ] },
+  { key: "nutrition", title: "Nutrition et diététique", description: "Régimes, bilan nutritionnel et suivi des repas thérapeutiques.", fields: [
+    text("diet", "Régime prescrit"), area("dietaryAssessment", "Bilan nutritionnel"),
+    area("mealInstructions", "Consignes pour les repas"), area("followUp", "Suivi"),
+  ] },
+  { key: "dialysis", title: "Dialyse", description: "Planification des séances et suivi du patient dialysé.", fields: [
+    text("machine", "Référence de la machine"), area("sessionPrescription", "Prescription de séance"),
+    area("sessionReport", "Compte rendu de la séance"), area("observations", "Observations"),
+  ] },
+  { key: "dentistry", title: "Odontologie", description: "Suivi dentaire, examens et traitements.", fields: [
+    text("toothReference", "Dents concernées · numérotation FDI"), area("dentalFindings", "Observations dentaires"),
+    area("treatment", "Traitement"), area("followUp", "Suivi"),
+  ] },
+  { key: "ophthalmology", title: "Ophtalmologie", description: "Examens visuels, prescriptions et suivi.", fields: [
+    area("visualAssessment", "Évaluation visuelle"), area("examFindings", "Résultats de l’examen"),
+    area("prescription", "Prescription"), area("followUp", "Suivi"),
+  ] },
+  { key: "oncology", title: "Oncologie", description: "Suivi des protocoles et des séances.", fields: [
+    text("protocolReference", "Référence du protocole"), text("cycleReference", "Cycle ou séance"),
+    area("sessionReport", "Compte rendu de la séance"), area("followUp", "Suivi"),
+  ] },
+  { key: "mental-health", title: "Psychiatrie et psychologie", description: "Consultations, évaluations et suivi psychologique.", fields: [
+    area("assessment", "Évaluation"), area("carePlan", "Plan de soins"),
+    area("sessionReport", "Compte rendu de la séance"), area("followUp", "Suivi"),
+  ] },
+  { key: "occupational-health", title: "Médecine du travail", description: "Suivi des visites de santé au travail.", fields: [
+    text("visitType", "Type de visite"), text("workstation", "Poste de travail"),
+    area("fitnessConclusion", "Conclusion d’aptitude"), area("followUp", "Suivi"),
+  ] },
+  { key: "palliative-care", title: "Soins palliatifs", description: "Suivi de la douleur, plan de soins et accompagnement.", fields: [
+    area("painAssessment", "Évaluation de la douleur"), area("carePlan", "Plan de soins"),
+    area("support", "Accompagnement"), area("followUp", "Suivi"),
+  ] },
+];
+
+export const HOSPITAL_SPECIALTY_KEYS = new Set(specialtyDefinitions.map(({ key }) => key));
+
+const specialtyModules: HospitalModule[] = specialtyDefinitions.map(({ key, title, description, fields }) => ({
+  key, title, description, group: "clinical",
+  resources: [
+    resource("encounters", title, `/specialties/${key}/encounters`, [
+      id("patientId", "Patient"), text("title", "Motif du suivi", true), dt("scheduledAt", "Date et heure", true),
+      ...fields,
+      select("status", "Statut", ["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]),
+    ], cols("patientName", "medicalRecordNumber", "title", "scheduledAt", "status"), { description }),
+  ],
+}));
+
 export const HOSPITAL_MODULES: HospitalModule[] = [
   { key: "workspace", title: "Espace de travail", description: "Coordination du personnel", group: "operations", resources: [
     resource("messages", "Messagerie", "/workspace/messages", []),
@@ -944,6 +1033,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("materials", "Matériel consommé", "/surgery/materials", [id("surgeryId", "Intervention"), text("name", "Matériel", true), num("quantity", "Quantité", true), select("unit", "Unité", STOCK_UNITS), text("reference", "Référence")], cols("procedure", "name", "quantity", "unit", "reference")),
     resource("recoveries", "Récupération postopératoire", "/surgery/recoveries", [id("surgeryId", "Intervention"), id("patientId", "Patient"), dt("startedAt", "Début récupération", true), json("monitoring", "Surveillance"), json("complications", "Complications"), area("followUpPlan", "Plan de suivi")], cols("patientName", "medicalRecordNumber", "procedure", "status", "startedAt")),
   ] },
+  ...specialtyModules,
   { key: "technical-platform", title: "Plateau technique", shortTitle: "LIS/RIS/PACS", description: "Demandes diagnostiques, prélèvements, résultats critiques, worklist DICOM et comptes rendus d’imagerie.", group: "diagnostics", resources: [
     resource("requests", "Demandes diagnostiques", "/diagnostics/requests", [id("patientId", "Patient"), id("prescriberId", "Prescripteur"), select("requestType", "Type", ["LABORATORY", "IMAGING"], true), select("urgencyLevel", "Urgence", ["ROUTINE", "URGENCE", "VITALE"], true), text("actCode", "Code LOINC / CCAM", true), select("actSystem", "Référentiel", ["LOINC", "CCAM", "SNOMED", "LOCAL"], false, true), text("actLabel", "Acte demandé"), area("clinicalIndication", "Indication clinique"), dt("requestedAt", "Demandé le")], cols("requestNumber", "patientName", "requestType", "urgencyLevel", "actCode", "status", "requestedAt")),
     resource("samples", "Prélèvements et codes-barres", "/diagnostics/samples", [id("diagnosticRequestId", "Demande diagnostique"), id("patientId", "Patient"), auto("sampleUid", "Code-barres échantillon"), select("sampleType", "Type prélèvement", ["SANG", "URINE", "LCR", "SELLES", "TISSU", "AUTRE"], true), select("status", "Statut", ["PRINTED", "PRELEVE", "ACHEMINE", "EN_ANALYSE", "REJETE"]), ref("collectedBy", "Prélevé par"), dt("collectedAt", "Prélevé le"), dt("receivedAt", "Reçu le"), text("analyzerCode", "Automate"), text("storageLocation", "Emplacement")], cols("sampleUid", "requestNumber", "patientName", "sampleType", "status", "collectedAt")),
@@ -1130,6 +1220,10 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     resource("hardware-triggers", "Imprimantes sécurisées", "/value-documents/hardware-triggers", [text("printerId", "ID imprimante", true), text("printerName", "Nom imprimante", true), text("secureTrayName", "Bac sécurisé", true), select("documentType", "Type document", ["FACTURE", "RECU_CAISSE", "ORDONNANCE_STUPEFIANT", "CONSTAT_NAISSANCE", "CERTIFICAT_DECES"], true), text("authorizedRole", "Rôle autorisé", true), text("cupsQueue", "File CUPS"), text("networkUri", "URI réseau"), select("active", "Actif", ["true", "false"])], cols("printerName", "secureTrayName", "documentType", "authorizedRole", "cupsQueue", "active")),
   ] },
   { key: "administration", title: "Administration & Sécurité", description: "Sites, configuration système, documents de valeur et audit.", group: "admin", resources: [
+    resource("specialty-settings", "Spécialités de l’hôpital", "/specialties/settings", [
+      select("enabled", "Accès à la spécialité", ["true", "false"], true),
+    ], cols("specialty", "enabled"), { canCreate: false, view: "table",
+      description: "Activez les spécialités proposées par votre hôpital." }),
     resource("organizations", "Hôpitaux", "/organizations", [text("name", "Nom hôpital", true), text("code", "Code hôpital", true), logo("logoUrl", "Logo officiel"), area("address", "Adresse complète"), text("phone", "Téléphone"), text("email", "E-mail"), text("website", "Site web"), color("primaryColor", "Couleur principale", "#1d4ed8"), color("secondaryColor", "Couleur secondaire", "#0f172a"), color("accentColor", "Couleur accent", "#0284c7"), select("active", "Actif", ["true", "false"])], cols("name", "code", "address", "phone", "email", "active", "tenantStatus")),
     resource("facilities", "Sites / établissements", "/organizations/facilities", [id("organizationId", "Hôpital"), text("name", "Nom du site", true), auto("code", "Code site"), text("address", "Adresse"), text("timezone", "Fuseau horaire")], cols("name", "code", "organizationName", "address", "timezone"), { canUpdate: false, description: "Sites physiques rattachés à un hôpital: site principal, annexe, maternité, clinique." }),
     resource("users", "Utilisateurs", "/users", [
