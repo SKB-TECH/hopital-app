@@ -537,7 +537,7 @@ export default function HospitalResourceConsole() {
     setPosting(true);
     setError("");
     try {
-      validateOperation(operation.kind, operationForm);
+      validateOperation(operation.kind, operationForm, operation.endpoint);
       if (operation.kind === "close-cash-session") {
         if (!canCloseCashSession(operation.row)) return;
         await api.patch(`/billing/cash-sessions/${operation.row.id}/close`, cleanObject(operationForm));

@@ -345,7 +345,7 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
   return {};
 }
 
-export function validateOperation(kind: OperationKind, form: Record<string, any>) {
+export function validateOperation(kind: OperationKind, form: Record<string, any>, endpoint?: string) {
   if (kind === "sign-imaging-study" && !String(form.finalReport ?? "").trim()) throw new Error("Saisissez le compte rendu avant de le signer.");
   if ((kind === "preview-invoice" || kind === "generate-invoice") && !form.patientId) throw new Error("Sélectionnez le patient pour calculer la facture.");
   if ((kind === "preview-invoice" || kind === "generate-invoice") && form.from && form.to && new Date(form.to).getTime() < new Date(form.from).getTime()) throw new Error("La date de fin de facture doit être après la date de début.");
@@ -383,7 +383,7 @@ export function validateOperation(kind: OperationKind, form: Record<string, any>
     if (!reason || reason.length > 2000) throw new Error("Saisissez un motif d’annulation de 1 à 2 000 caractères.");
   }
   if (kind === "change-status" && !String(form.status ?? "").trim()) throw new Error("Sélectionnez le nouveau statut.");
-  if (kind === "change-status" && form.status === "ADMINISTERED" && "administeredAt" in form && !String(form.administeredAt ?? "").trim()) throw new Error("La date d’administration est obligatoire.");
+  if (kind === "change-status" && endpoint === "/nursing/medications" && form.status === "ADMINISTERED" && !String(form.administeredAt ?? "").trim()) throw new Error("La date d’administration est obligatoire.");
 }
 
 export function invoiceBalance(row: any) {
