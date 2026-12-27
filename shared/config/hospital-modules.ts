@@ -520,7 +520,7 @@ const HOSPITAL_LABELS: Record<string, string> = {
   policyNumber: "N° police",
   authorizationNumber: "N° accord PEC",
   authorizationStatus: "Statut PEC",
-  claimNumber: "N° claim",
+  claimNumber: "N° de réclamation",
   errorCode: "Code rejet",
   rejectionReason: "Motif rejet",
   protocol: "Protocole",
@@ -922,7 +922,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
   { key: "insurance", title: "Assurance & Mutuelles", description: "Prises en charge, droits patients, rejets et télétransmission.", group: "finance", resources: [
     resource("providers", "Assureurs", "/insurance/providers", [text("name", "Nom", true), text("code", "Code interne"), text("officialCode", "Code officiel"), select("payerType", "Type payeur", ["PUBLIC", "PRIVATE", "MUTUELLE", "COMPANY"], true, true), select("transmissionProtocol", "Protocole télétransmission", ["FHIR_CLAIM", "B2", "NOEMIE", "SFTP_BATCH", "REST_API"], true, true), num("standardCoverageRate", "Taux couverture standard %"), json("contacts", "Contacts", '{"phone":"","email":"","endpoint":""}'), select("active", "Actif", ["true", "false"])], cols("name", "code", "officialCode", "payerType", "transmissionProtocol", "standardCoverageRate", "active")),
     resource("coverages", "Droits patient / Tiers-payant", "/insurance/coverages", [id("patientId", "Patient"), id("providerId", "Assureur"), text("memberNumber", "N° adhérent", true), text("policyNumber", "N° police"), date("validFrom", "Début validité", true), date("validTo", "Fin validité"), num("coverageRate", "Taux couverture %"), select("thirdPartyEnabled", "Tiers-payant", ["true", "false"]), text("authorizationNumber", "N° accord PEC"), select("authorizationStatus", "Statut PEC", ["PENDING", "APPROVED", "REJECTED", "EXPIRED"], false, true)], cols("patientFirstName", "patientLastName", "medicalRecordNumber", "providerName", "memberNumber", "coverageRate", "thirdPartyEnabled", "authorizationStatus")),
-    resource("claims", "Réclamations", "/insurance/claims", [id("patientId", "Patient"), id("invoiceId", "Facture"), id("providerId", "Assureur"), text("policyNumber", "N° police", true), num("amount", "Montant", true)], cols("claimNumber", "patientName", "medicalRecordNumber", "providerName", "status", "amount", "errorCode")),
+    resource("claims", "Réclamations", "/insurance/claims", [id("patientId", "Patient"), id("invoiceId", "Facture"), id("providerId", "Assureur"), text("policyNumber", "N° police", true), num("amount", "Montant", true)], cols("claimNumber", "patientName", "medicalRecordNumber", "providerName", "invoiceNumber", "policyNumber", "status", "amount", "errorCode")),
     resource("rejections", "Rejets assurance", "/insurance/rejections", [], cols("claimNumber", "invoiceNumber", "patientFirstName", "patientLastName", "providerName", "amount", "currency", "errorCode", "rejectionReason"), { view: "table", canCreate: false, canEditDetails: false }),
     resource("transmissions", "Lots de télétransmission", "/insurance/transmissions/batches", [ref("providerId", "Assureur")], cols("batchNumber", "providerName", "protocol", "status", "invoiceCount", "totalAmount", "sentAt"), { canUpdate: false }),
   ] },

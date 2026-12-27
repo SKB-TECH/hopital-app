@@ -6,6 +6,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Columns3, Ellipsis, Hash, List
 import { api } from "@/shared/lib/http/api";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { Button } from "@/components/ui/button";
+import { StatusIndicator } from "@/components/ui/status-indicator";
 import { ProfessionalError } from "./ProfessionalError";
 import { readError } from "./utils";
 
@@ -420,7 +421,7 @@ export function StaffWorkspace({ section }: { section: string }) {
                 <td className="px-4 py-3"><span className="inline-flex items-center gap-2"><span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-[10px] font-bold">{initials(row.assignee ?? "") || "—"}</span>{row.assignee || "Sans responsable"}</span></td>
                 <td className="px-4 py-3">{priorities[row.priority ?? ""] ?? "—"}</td>
                 <td className="whitespace-nowrap px-4 py-3">{dateText(row.scheduledAt)}</td>
-                <td className="px-4 py-3">{statuses[row.status as keyof typeof statuses] ?? "—"}</td>
+                <td className="px-4 py-3"><StatusIndicator value={row.status}>{statuses[row.status as keyof typeof statuses] ?? "—"}</StatusIndicator></td>
               </tr>)}
             </tbody>
           </table>

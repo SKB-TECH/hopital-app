@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
 import { ResizableTable } from "@/components/ui/resizable-table";
+import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
 export function PatientRecordTable({ title, rows, billing, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; unavailable?: boolean; locale?: string }) {
   const columns = readablePatientColumns(rows);
@@ -59,7 +60,9 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
                   {billing && <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={locale === "en" ? `Select invoice ${index + 1}` : `Sélectionner la facture ${index + 1}`} checked={invoice === row} onChange={(event) => setInvoiceSelection(event.target.checked ? { row, title } : null)} /></td>}
                   {columns.map((column) => (
                     <td key={column} className="whitespace-normal break-words font-medium">
-                      {typeof row[column] === "string" && /^(status|type|gender|priority|method)$/.test(column) ? hospitalValueLabel(row[column], locale) : formatPatientValue(row[column])}
+                      {typeof row[column] === "string" && isStatusField(column)
+                        ? <StatusIndicator value={row[column]}>{hospitalValueLabel(row[column], locale)}</StatusIndicator>
+                        : typeof row[column] === "string" && /^(type|gender|priority|method)$/.test(column) ? hospitalValueLabel(row[column], locale) : formatPatientValue(row[column])}
                     </td>
                   ))}
                 </tr>

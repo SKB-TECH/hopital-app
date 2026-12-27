@@ -4,6 +4,7 @@ import { Select, SelectOption } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ResizableTable } from "@/components/ui/resizable-table";
+import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
 import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/HospitalPrintIdentity";
 
@@ -2191,6 +2192,14 @@ function cleanMissingDescription(description: string, code: string) {
 }
 
 function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {
+  if (row?.providerId && row?.invoiceId && "policyNumber" in row) {
+    const value = row[key];
+    if (key === "amount" && value != null && Number.isFinite(Number(value))) {
+      return [Number(value).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), row.currency].filter(Boolean).join(" ");
+    }
+    if (key === "errorCode" && !value) return row.status === "REJECTED" ? "Code non renseigné" : "Sans rejet";
+    if (["patientName", "medicalRecordNumber", "providerName", "invoiceNumber", "policyNumber"].includes(key) && (!value || value === "NON_RENSEIGNE")) return "Non renseigné";
+  }
   if (key === "weekday" && Number.isInteger(Number(row?.weekday))) {
     const day = Number(row.weekday);
     if (day >= 1 && day <= 7) {
@@ -2234,6 +2243,9 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
 
 function TableCellValue({ row, columnKey, referenceLabels, locale }: { row: any; columnKey: string; referenceLabels: Record<string, Record<string, string>>; locale: string }) {
   const value = row?.[columnKey];
+  if (typeof value === "string" && isStatusField(columnKey)) {
+    return <StatusIndicator value={value}>{safeCellText(displayCell(row, columnKey, referenceLabels, locale))}</StatusIndicator>;
+  }
   const url = (isPhotoDetailKey(columnKey) || isImageAttachment(value) || isImageUrl(value)) ? attachmentUrl(value) || (typeof value === "string" ? value : "") : "";
   if (url) {
     const name = [row?.firstName, row?.lastName].filter(Boolean).join(" ").trim() || row?.patientName || row?.employeeName || "Photo";
@@ -2341,6 +2353,7 @@ function RecordDetailsDrawer({ title, row, columns, referenceLabels, actions, on
 }
 
 function DetailValue({ value, fieldKey = "" }: { value: any; fieldKey?: string }) {
+  if (typeof value === "string" && isStatusField(fieldKey)) return <StatusIndicator value={value}>{hospitalValueLabel(value)}</StatusIndicator>;
   if (Array.isArray(value) && value.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
     const columns = Array.from(new Set(value.flatMap((item) => Object.keys(item).filter((key) => !isTechnicalDetailKey(key))))).slice(0, 6);
     return (
