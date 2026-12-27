@@ -53,6 +53,7 @@ export function StaffWorkspace({ section }: { section: string }) {
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const [priorityFilter, setPriorityFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [taskView, setTaskView] = useState<"board" | "list">("board");
   const [calendarView, setCalendarView] = useState<"day" | "week" | "month">("week");
   const [showTaskDeadlines, setShowTaskDeadlines] = useState(true);
@@ -198,6 +199,7 @@ export function StaffWorkspace({ section }: { section: string }) {
   const filtered = rows.filter((row) => (!priorityFilter || row.priority === priorityFilter)
     && (taskView !== "list" || !statusFilter || row.status === statusFilter)
     && [row.title, row.assignee].join(" ").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const selectedTask = taskView === "list" ? filtered.find((row) => row.id === selectedTaskId) : undefined;
   return <section className="space-y-5">
     {!messages && <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="flex items-center gap-3 text-2xl font-semibold"><Icon className="size-5" />{title}</h1>
@@ -396,19 +398,29 @@ export function StaffWorkspace({ section }: { section: string }) {
           <h2 className="font-semibold">Liste des tâches</h2>
           <p className="text-sm text-muted-foreground">{filtered.length} sur {rows.length}</p>
         </div>
+        {selectedTask && <div role="region" aria-label="Actions de la tâche sélectionnée" className="flex flex-wrap items-center gap-3 border-t bg-muted/40 px-4 py-2 text-sm">
+          <span className="font-semibold">1 tâche sélectionnée</span>
+          {selectedTask.editable && <>
+            <Button type="button" size="sm" variant="outline" onClick={() => openTask(selectedTask)}>Modifier</Button>
+            <select aria-label="Changer le statut de la tâche sélectionnée" className={inputClass} value={selectedTask.status} disabled={pending} onChange={(e) => void update(selectedTask.id, e.target.value)}>{Object.entries(statuses).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+          </>}
+          <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={() => setSelectedTaskId(null)}>Désélectionner</Button>
+        </div>}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[42rem] text-left text-sm">
             <thead className="border-y bg-muted/50 text-muted-foreground"><tr>
+              <th scope="col" className="w-12"><span className="sr-only">Sélection</span></th>
               {["Tâche", "Responsable", "Priorité", "Échéance", "Statut"].map((label) => <th key={label} scope="col" className="px-4 py-3 font-semibold">{label}</th>)}
             </tr></thead>
             <tbody className="divide-y">
-              {!filtered.length && <tr><td colSpan={5} className="px-4 py-6 text-center text-muted-foreground">Aucune tâche.</td></tr>}
-              {filtered.map((row) => <tr key={row.id} className="hover:bg-muted/30">
-                <th scope="row" className="max-w-xs break-words px-4 py-3 font-semibold">{row.editable ? <button type="button" onClick={() => openTask(row)} className="text-left hover:underline">{row.title}</button> : row.title}</th>
+              {!filtered.length && <tr><td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">Aucune tâche.</td></tr>}
+              {filtered.map((row) => <tr key={row.id} className={selectedTask?.id === row.id ? "bg-primary/10" : "hover:bg-muted/30"}>
+                <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={`Sélectionner la tâche ${row.title}`} checked={selectedTask?.id === row.id} onChange={(event) => setSelectedTaskId(event.target.checked ? row.id : null)} /></td>
+                <th scope="row" className="max-w-xs break-words px-4 py-3 font-semibold">{row.title}</th>
                 <td className="px-4 py-3"><span className="inline-flex items-center gap-2"><span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-[10px] font-bold">{initials(row.assignee ?? "") || "—"}</span>{row.assignee || "Sans responsable"}</span></td>
                 <td className="px-4 py-3">{priorities[row.priority ?? ""] ?? "—"}</td>
                 <td className="whitespace-nowrap px-4 py-3">{dateText(row.scheduledAt)}</td>
-                <td className="px-4 py-3"><select aria-label={`Statut de ${row.title}`} className={inputClass} value={row.status} disabled={!row.editable || pending} onChange={(e) => void update(row.id, e.target.value)}>{Object.entries(statuses).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></td>
+                <td className="px-4 py-3">{statuses[row.status as keyof typeof statuses] ?? "—"}</td>
               </tr>)}
             </tbody>
           </table>

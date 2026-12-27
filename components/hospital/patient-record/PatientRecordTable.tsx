@@ -9,6 +9,7 @@ import { ResizableTable } from "@/components/ui/resizable-table";
 export function PatientRecordTable({ title, rows, billing, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; unavailable?: boolean; locale?: string }) {
   const columns = readablePatientColumns(rows);
   const [query, setQuery] = useState("");
+  const [invoiceSelection, setInvoiceSelection] = useState<{ row: any; title: string } | null>(null);
   const [sortColumn, setSortColumn] = useState("");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const displayedRows = useMemo(() => {
@@ -19,6 +20,7 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
     if (!sortColumn) return matchingRows;
     return [...matchingRows].sort((left, right) => String(left?.[sortColumn] ?? "").localeCompare(String(right?.[sortColumn] ?? ""), locale, { numeric: true, sensitivity: "base" }) * (sortDirection === "asc" ? 1 : -1));
   }, [columns, locale, query, rows, sortColumn, sortDirection]);
+  const invoice = billing && invoiceSelection?.title === title && displayedRows.includes(invoiceSelection.row) ? invoiceSelection.row : null;
 
   return (
     <div>
@@ -31,9 +33,15 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
       </div>
       {rows.length ? (
         <div className="overflow-x-auto rounded-lg border border-slate-200">
-          <ResizableTable storageKey={`patient-record:${title}`} className="w-full min-w-[900px]">
+          {invoice && <div role="region" aria-label="Actions de la facture" className="flex flex-wrap items-center gap-3 border-b bg-muted/40 px-4 py-2 text-sm">
+            <span className="font-semibold">{locale === "en" ? "1 invoice selected" : "1 facture sélectionnée"}</span>
+            <button type="button" onClick={() => window.open(`/api/proxy/api/v1/billing/invoices/${invoice.id}/pdf`, "_blank", "noopener,noreferrer")} className="rounded-md border bg-card px-3 py-1.5 font-medium hover:bg-muted">PDF</button>
+            <button type="button" onClick={() => setInvoiceSelection(null)} className="ml-auto rounded-md px-2 py-1 hover:bg-muted">{locale === "en" ? "Clear selection" : "Désélectionner"}</button>
+          </div>}
+          <ResizableTable storageKey={`patient-record:${billing ? "selection:" : ""}${title}`} className="w-full min-w-[900px]">
             <thead className="border-b border-border bg-muted">
               <tr>
+                {billing && <th scope="col" className="w-12"><span className="sr-only">{locale === "en" ? "Selection" : "Sélection"}</span></th>}
                 {columns.map((column) => {
                   const active = sortColumn === column;
                   const SortIcon = active ? (sortDirection === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
@@ -43,24 +51,17 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
                     </button>
                   </th>
                 })}
-                {billing && <th className="text-right">Actions</th>}
               </tr>
             </thead>
             <tbody>
-              {displayedRows.map((row) => (
-                <tr key={row.id}>
+              {displayedRows.map((row, index) => (
+                <tr key={row.id} className={invoice === row ? "bg-primary/10" : undefined}>
+                  {billing && <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={locale === "en" ? `Select invoice ${index + 1}` : `Sélectionner la facture ${index + 1}`} checked={invoice === row} onChange={(event) => setInvoiceSelection(event.target.checked ? { row, title } : null)} /></td>}
                   {columns.map((column) => (
                     <td key={column} className="whitespace-normal break-words font-medium">
                       {typeof row[column] === "string" && /^(status|type|gender|priority|method)$/.test(column) ? hospitalValueLabel(row[column], locale) : formatPatientValue(row[column])}
                     </td>
                   ))}
-                  {billing && (
-                    <td className="px-4 py-3 text-right">
-                      <button onClick={() => window.open(`/api/proxy/api/v1/billing/invoices/${row.id}/pdf`, "_blank")} className="border border-slate-300 px-3 py-2 text-xs font-black">
-                        PDF
-                      </button>
-                    </td>
-                  )}
                 </tr>
               ))}
               {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
