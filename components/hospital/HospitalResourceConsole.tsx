@@ -397,7 +397,12 @@ export default function HospitalResourceConsole() {
       if (selected.endpoint === "/emergencies" && !editingRow?.id && form.unidentifiedPatient !== true && !form.patientId) {
         throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
       }
-      const payload = cleanPayload(form, effectiveFields);
+      let payload = cleanPayload(form, effectiveFields);
+      if (selected.endpoint === "/icu/observations") {
+        const { patientId, admissionId, recordedAt, ...measurements } = payload;
+        if (!Object.keys(measurements).length) throw new Error("Renseignez au moins une mesure ou une observation.");
+        payload = { patientId, admissionId, recordedAt, measurements };
+      }
       if (editingRow?.id && selected.endpoint === "/admissions/rooms") payload.dailyRate ??= null;
       if (editingRow?.id && selected.endpoint === "/admissions/beds") payload.dailyRateOverride ??= null;
       if (selected.endpoint === "/pharmacy/sales" && !editingRow?.id && payload.paymentMethod) {
@@ -2229,6 +2234,9 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
     if (key === "errorCode" && !value) return row.status === "REJECTED" ? "Code non renseigné" : "Sans rejet";
     if (["patientName", "medicalRecordNumber", "providerName", "invoiceNumber", "policyNumber"].includes(key) && (!value || value === "NON_RENSEIGNE")) return "Non renseigné";
   }
+  if (["heartRate", "respiratoryRate", "spo2"].includes(key) && row?.measurements?.[key] != null) {
+    return formatValue(row.measurements[key]);
+  }
   if (key === "weekday" && Number.isInteger(Number(row?.weekday))) {
     const day = Number(row.weekday);
     if (day >= 1 && day <= 7) {
@@ -2257,6 +2265,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
     }).join(" / ");
   }
   if (key === "roles" && Array.isArray(value)) return value.map((role) => hospitalValueLabel(String(role?.name ?? role), locale)).join(", ");
+  if (key === "result" && row?.bloodProductId && row?.bloodRequestId && typeof value === "string") return hospitalValueLabel(value, locale);
   if (typeof value === "string" && /(?:status|gender|role|type|method|priority|source|state|category|unit|sourceModule|sourceEvent|modality|bodyPart)$/i.test(key)) {
     const label = hospitalValueLabel(value, locale);
     if (label !== value) return label;
@@ -2272,7 +2281,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
 
 function TableCellValue({ row, columnKey, referenceLabels, locale }: { row: any; columnKey: string; referenceLabels: Record<string, Record<string, string>>; locale: string }) {
   const value = row?.[columnKey];
-  if (typeof value === "string" && isStatusField(columnKey)) {
+  if (typeof value === "string" && (isStatusField(columnKey) || (columnKey === "result" && row?.bloodProductId && row?.bloodRequestId))) {
     return <StatusIndicator value={value}>{safeCellText(displayCell(row, columnKey, referenceLabels, locale))}</StatusIndicator>;
   }
   const url = (isPhotoDetailKey(columnKey) || isImageAttachment(value) || isImageUrl(value)) ? attachmentUrl(value) || (typeof value === "string" ? value : "") : "";
