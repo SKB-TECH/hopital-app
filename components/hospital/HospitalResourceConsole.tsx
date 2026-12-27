@@ -175,7 +175,7 @@ export default function HospitalResourceConsole() {
   }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
 
   useEffect(() => {
-    if (!selected?.endpoint.startsWith("/pricing/service-requests") || !user || !canAccessModule || !canAccessSelected) return;
+    if (!(selected?.endpoint.startsWith("/pricing/service-requests") || selected?.listEndpoint?.includes("paidOnly=true")) || !user || !canAccessModule || !canAccessSelected) return;
     const refresh = () => { if (document.visibilityState === "visible") void load({ silent: true }); };
     const timer = window.setInterval(refresh, 5_000);
     window.addEventListener("focus", refresh);
@@ -185,7 +185,7 @@ export default function HospitalResourceConsole() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [selected?.endpoint, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
+  }, [selected?.endpoint, selected?.listEndpoint, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 350);
@@ -833,7 +833,9 @@ export default function HospitalResourceConsole() {
   };
 
   const moduleActions = getModuleActions(selected.endpoint).filter((action) => canRunOperation(action.kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions));
-  const actionRow = !loading && rowSelection?.endpoint === selected.endpoint && rowSelection.page === page && filtered.includes(rowSelection.row) ? rowSelection.row : null;
+  const actionRow = !loading && rowSelection?.endpoint === selected.endpoint && rowSelection.page === page
+    ? filtered.find((row) => rowSelection.row?.id ? row.id === rowSelection.row.id : row === rowSelection.row) ?? null
+    : null;
   const isStaffSchedule = ["/hr/shifts", "/appointments/practitioner-schedules"].includes(selected.endpoint);
   const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
@@ -1346,6 +1348,7 @@ function AccommodationCards({ rooms, rows, loading, onView, onEdit }: {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
+  if (endpoint === "/consultations") return fields.filter((field) => field.name !== "billingServiceCode" && (!editing || field.name !== "patientId"));
   if (endpoint === "/admissions/rooms" && editing) return fields.filter((field) => ["name", "roomType", "dailyRate", "currency"].includes(field.name));
   if (endpoint === "/admissions/beds") return fields.filter((field) => editing ? ["technicalStatus", "dailyRateOverride"].includes(field.name) : field.name !== "dailyRateOverride");
   if (endpoint === "/organizations") return fields.filter((field) => editing ? platformAdmin || field.name !== "active" : field.name !== "active");
