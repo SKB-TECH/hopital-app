@@ -836,6 +836,20 @@ export default function HospitalResourceConsole() {
   const actionRow = !loading && rowSelection?.endpoint === selected.endpoint && rowSelection.page === page
     ? filtered.find((row) => rowSelection.row?.id ? row.id === rowSelection.row.id : row === rowSelection.row) ?? null
     : null;
+  const imagingTreatment = selected.endpoint === "/imaging/orders";
+  const laboratoryTreatment = selected.endpoint === "/laboratory/orders";
+  const consultationTreatment = module.key === "consultations" && selected.key === "requests";
+  const treatmentQueue = imagingTreatment || laboratoryTreatment || consultationTreatment;
+  const treatmentPayment = String(actionRow?.billingStatus ?? actionRow?.paymentStatus ?? "").toUpperCase();
+  const canTreat = Boolean(actionRow && canUpdateSelected && ["PAID", "PAYE", "PAYÉ"].includes(treatmentPayment)
+    && (consultationTreatment ? actionRow.serviceStatus === "WAITING" : !["VALIDATED", "CANCELLED"].includes(actionRow.status))
+    && (!imagingTreatment || canEditSelected));
+  function treatSelectedRequest() {
+    if (!canTreat || !actionRow) return;
+    if (consultationTreatment) openOperation("start-service-consultation", actionRow);
+    else if (imagingTreatment) void openEdit(actionRow);
+    else void openView(actionRow);
+  }
   const isStaffSchedule = ["/hr/shifts", "/appointments/practitioner-schedules"].includes(selected.endpoint);
   const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
@@ -934,7 +948,8 @@ export default function HospitalResourceConsole() {
                         }} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
                           <BadgeDollarSign className="size-4" />Gérer ma caisse
                         </button>
-                      ) : canCreateSelected && <button onClick={openCreate} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
+                      ) : treatmentQueue ? <button type="button" onClick={treatSelectedRequest} disabled={!canTreat || posting} title={canTreat ? "Traiter la demande sélectionnée" : "Sélectionnez une demande réglée et à traiter"} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45"><CheckCircle2 className="size-4" />Traiter</button>
+                        : canCreateSelected && <button onClick={openCreate} className="inline-flex min-h-10 rounded-lg items-center gap-2 bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><Plus className="size-4" />{hospitalUi(locale, "new")}</button>}
                       {selected.endpoint === "/pediatrics/who-growth-standards" && canCreateSelected && <label className="inline-flex min-h-10 rounded-lg cursor-pointer items-center gap-2 border border-emerald-600 bg-emerald-50 px-4 text-sm font-black text-emerald-800 hover:bg-emerald-100">
                         {importingWho ? <Loader2 className="size-4 animate-spin" /> : <UploadCloud className="size-4" />}
                         Importer OMS
@@ -983,7 +998,7 @@ export default function HospitalResourceConsole() {
                         <span className="text-sm font-semibold">1 ligne sélectionnée</span>
                         <div className="flex flex-wrap items-center gap-1.5">
                   <button onClick={() => openView(row)} className={`inline-flex shrink-0 items-center justify-center rounded-md border transition-colors ${selected.endpoint === "/patients" ? "h-9 gap-2 border-blue-200 bg-blue-50 px-3 text-blue-800 hover:border-blue-300 hover:bg-blue-100" : "size-9 border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"}`} title={selected.endpoint === "/patients" ? "Ouvrir le dossier patient" : selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"} aria-label={selected.endpoint === "/patients" ? "Ouvrir le dossier patient" : selected.endpoint === "/billing/invoices/route" ? "Voir les actes" : "Voir"}>{selected.endpoint === "/patients" ? <><FolderOpen className="size-4" /><span className="text-xs font-bold">Dossier</span></> : <Eye className="size-4" />}</button>
-                  {canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-blue-200 bg-blue-50 text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100 hover:text-blue-900" title="Modifier" aria-label="Modifier"><Edit3 className="size-4" strokeWidth={2.25} /></button>}
+                  {!treatmentQueue && canEditSelected && allowsResourceEdit(selected.endpoint, row.status) && <button onClick={() => openEdit(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-blue-200 bg-blue-50 text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100 hover:text-blue-900" title="Modifier" aria-label="Modifier"><Edit3 className="size-4" strokeWidth={2.25} /></button>}
                   {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT" && <button type="button" disabled={posting} onClick={() => void activatePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50" title="Activer" aria-label="Activer"><CheckCircle2 className="size-4" /></button>}
                   {canUpdateSelected && selected.endpoint === "/pricing/price-lists" && row.status === "ACTIVE" && <button type="button" disabled={posting} onClick={() => void closePriceList(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-amber-200 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50" title="Clôturer" aria-label="Clôturer"><CheckCircle2 className="size-4" /></button>}
                   {(selected.endpoint === "/pricing/services" || (selected.endpoint === "/pricing/price-lists" && row.status === "DRAFT")) && hasHospitalModulePermission(user, module.key, selected.key, "DELETE") && <button type="button" disabled={posting} onClick={() => void deletePricingRow(row)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50" title="Supprimer" aria-label="Supprimer"><Trash2 className="size-4" /></button>}
@@ -1145,6 +1160,11 @@ export default function HospitalResourceConsole() {
               referenceLabels={referenceLabels}
               actions={selected.endpoint === "/imaging/orders" ? (
                 <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
+              ) : laboratoryTreatment && ["PAID", "PAYE", "PAYÉ"].includes(String(viewRow.billingStatus ?? "").toUpperCase()) ? (
+                <div className="flex flex-wrap gap-2">
+                  {canAccessHospitalResource(user, module.key, "samples") && <Button type="button" variant="outline" onClick={() => { setViewRow(null); router.push(`/${locale}/hospital/laboratory?resource=samples`); }}>Prélèvements</Button>}
+                  {canAccessHospitalResource(user, module.key, "results") && <Button type="button" variant="outline" onClick={() => { setViewRow(null); router.push(`/${locale}/hospital/laboratory?resource=results`); }}>Résultats</Button>}
+                </div>
               ) : selected.endpoint === "/emergencies" ? (
                 <>
                   {viewRow.emergencyIdentityPending && canUpdateSelected && (
@@ -1219,12 +1239,16 @@ export default function HospitalResourceConsole() {
               <div role="dialog" aria-modal="true" aria-labelledby="hospital-form-title" className="ml-auto flex h-full w-full flex-col overflow-y-auto border-l border-border bg-card shadow-2xl xl:max-w-5xl">
                 <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
                   <div>
-                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{selected.endpoint === "/billing/cash-sessions" ? "Ma caisse" : editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
+                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{selected.endpoint === "/billing/cash-sessions" ? "Ma caisse" : editingRow && imagingTreatment ? "Traiter la demande d’imagerie" : editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
                     <p className="mt-1 text-sm font-semibold text-muted-foreground">{selected.endpoint === "/billing/cash-sessions" ? (currentCashSession ? "Caisse ouverte aujourd’hui" : "Ouverture de la caisse du jour") : selected.title}</p>
                   </div>
                   <button type="button" aria-label="Fermer le formulaire" onClick={() => setFormOpen(false)} className="rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
+                  {editingRow?.id && imagingTreatment && <div className="mb-5">
+                    <p className="mb-3 text-sm font-semibold">{editingRow.patientName || editingRow.medicalRecordNumber || "Demande sélectionnée"}</p>
+                    <ImagingImagePanel key={editingRow.id} orderId={editingRow.id} canUpload={canTreat || canUpdateSelected} />
+                  </div>}
                   {selected.endpoint === "/billing/cash-sessions" && currentCashSession ? (
                     <div className="space-y-5">
                       <div className="grid gap-4 rounded-lg border border-emerald-200 bg-emerald-50 p-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -1348,6 +1372,7 @@ function AccommodationCards({ rooms, rows, loading, onView, onEdit }: {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
+  if (endpoint === "/imaging/orders" && editing) return fields.filter((field) => ["dicomStudyUid", "report", "status"].includes(field.name));
   if (endpoint === "/consultations") return fields.filter((field) => field.name !== "billingServiceCode" && (!editing || field.name !== "patientId"));
   if (endpoint === "/admissions/rooms" && editing) return fields.filter((field) => ["name", "roomType", "dailyRate", "currency"].includes(field.name));
   if (endpoint === "/admissions/beds") return fields.filter((field) => editing ? ["technicalStatus", "dailyRateOverride"].includes(field.name) : field.name !== "dailyRateOverride");
@@ -2231,7 +2256,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
     }).join(" / ");
   }
   if (key === "roles" && Array.isArray(value)) return value.map((role) => hospitalValueLabel(String(role?.name ?? role), locale)).join(", ");
-  if (typeof value === "string" && /(?:status|gender|role|type|method|priority|source|state|category|unit|sourceModule|sourceEvent)$/i.test(key)) {
+  if (typeof value === "string" && /(?:status|gender|role|type|method|priority|source|state|category|unit|sourceModule|sourceEvent|modality|bodyPart)$/i.test(key)) {
     const label = hospitalValueLabel(value, locale);
     if (label !== value) return label;
   }

@@ -1124,6 +1124,8 @@ if (imagingModule && !imagingModule.resources.some((item) => item.key === "payme
 const consultationRequests = HOSPITAL_MODULES.find((module) => module.key === "consultations")?.resources.find((item) => item.key === "requests");
 if (consultationRequests) {
   consultationRequests.view = "table";
+  consultationRequests.canUpdate = true;
+  consultationRequests.canEditDetails = false;
   consultationRequests.title = "Consultations prêtes";
   consultationRequests.endpoint = "/pricing/service-requests?category=CONSULTATION&readyOnly=true";
   consultationRequests.description = "Demandes réglées à la caisse et en attente de prise en charge.";
