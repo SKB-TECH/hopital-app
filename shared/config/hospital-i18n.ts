@@ -461,6 +461,7 @@ const frenchValues: Record<string, string> = {
   ADMITTED: "Admis", DISCHARGED: "Sorti", CANCELLED: "Annulé", CANCELED: "Annulé", IN_PROGRESS: "En cours",
   COMPLETED: "Terminé", WAITING: "En attente", CALLED: "Appelé", CHECKED_IN: "Arrivé", CONFIRMED: "Confirmé",
   NO_SHOW: "Absent", REQUESTED: "Demandé", BOOKED: "Réservé", COMPLETED_BY_DOCTOR: "Terminé", MISSED: "Manqué", DONE: "Terminé", PENDING: "En attente", ACTIVE: "Actif", INACTIVE: "Inactif",
+  REMBOURSEMENT: "Remboursement",
   ELIGIBLE: "Admissible", DISCARDED: "Écarté", COMPATIBLE: "Compatible", INCOMPATIBLE: "Incompatible",
   DECEASED: "Décédé", ADMINISTERED: "Administré", REACTION: "Réaction signalée",
   ORDERED: "Demandé", DRAFT: "Brouillon", VALIDATED: "Validé", SIGNED: "Signé", PRELIMINARY: "Préliminaire", APPROVED: "Approuvé",

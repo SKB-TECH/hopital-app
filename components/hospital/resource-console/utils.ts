@@ -338,6 +338,8 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
     receiptQuantities: Array.isArray(row?.items) ? row.items.map(() => "") : [],
     expectedVersion: Number(row?.version),
   };
+  if (kind === "start-paid-blood-request") return { bloodGroup: "", componentType: "", indication: "", emergency: false };
+  if (kind === "refund-transfusion-invoice") return { notes: "", confirmed: false };
   if (kind === "cancel-transfusion-reservation" || kind === "void-transfusion-invoice") return { notes: "" };
   if (kind === "change-status") return { status: nextStatuses(endpoint, row?.status ?? row?.result)[0] ?? "", administeredAt: "", notes: "" };
   return {};
@@ -371,7 +373,12 @@ export function validateOperation(kind: OperationKind, form: Record<string, any>
   if (kind === "validate-oms-step" && !String(form.step ?? "").trim()) throw new Error("Sélectionnez l’étape OMS à valider.");
   if (kind === "administer-medication" && !String(form.scannedBarcode ?? "").trim()) throw new Error("Scannez le code-barres du médicament.");
   if (kind === "complete-nursing-task" && !String(form.status ?? "").trim()) throw new Error("Sélectionnez le statut de clôture.");
-  if (kind === "cancel-transfusion-reservation" || kind === "void-transfusion-invoice") {
+  if (kind === "start-paid-blood-request" &&
+      ![form.bloodGroup, form.componentType, form.indication].every((value) => String(value ?? "").trim())) {
+    throw new Error("Renseignez le groupe sanguin, le composant et l’indication.");
+  }
+  if (kind === "refund-transfusion-invoice" && form.confirmed !== true) throw new Error("Confirmez la sortie de caisse.");
+  if (kind === "cancel-transfusion-reservation" || kind === "void-transfusion-invoice" || kind === "refund-transfusion-invoice") {
     const reason = String(form.notes ?? "").trim();
     if (!reason || reason.length > 2000) throw new Error("Saisissez un motif d’annulation de 1 à 2 000 caractères.");
   }

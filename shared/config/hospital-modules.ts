@@ -472,6 +472,7 @@ const HOSPITAL_LABELS: Record<string, string> = {
   cancelledAt: "Annulée le",
   cancelledByName: "Annulée par",
   cancellationReason: "Motif de l’annulation",
+  refundReference: "Référence du remboursement",
   icuOccupancyRate: "Occupation des lits de réanimation",
   availableIcuBeds: "Lits de réanimation disponibles",
   ventilatorUsage: "Ventilateurs utilisés",
@@ -896,6 +897,9 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     ], cols("patientName", "medicalRecordNumber", "fromUnit", "toUnit", "status", "approvedByName", "transferredAt")),
   ] },
   { key: "blood-bank", title: "Banque de sang", description: "Donneurs, collectes, poches, demandes et suivi transfusionnel.", group: "diagnostics", resources: [
+    resource("payment-requests", "Demandes et paiements", "/blood-bank/payment-requests", [],
+      cols("patientName", "medicalRecordNumber", "serviceName", "quantity", "total", "currency", "invoiceNumber", "paymentStatus", "serviceStatus", "requestedAt"),
+      { view: "table", canCreate: false, canUpdate: false, description: "Demandes envoyées par l’accueil et statut de leur paiement. Sélectionnez une demande payée pour la traiter." }),
     dashboard("dashboard", "Tableau de bord de la banque de sang", "/blood-bank/dashboard", ["availableUnits", "expiringUnits", "donationsToday", "transfusionsToday", "emergencyRequests", "bloodStockByGroup"], "Stock par groupe sanguin et activité de la banque de sang."),
     resource("donors", "Donneurs", "/blood-bank/donors", [
       auto("donorNumber", "N° donneur"), text("firstName", "Prénom", true), text("lastName", "Nom", true),

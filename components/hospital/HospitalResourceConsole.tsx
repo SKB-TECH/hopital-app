@@ -85,6 +85,7 @@ export default function HospitalResourceConsole() {
   const canUseBillingActions = selected?.endpoint === "/pharmacy/dispensations"
     ? hasHospitalModulePermission(user, "billing", "invoices", "CREATE")
     : hasHospitalModulePermission(user, module.key, selected?.key, "CREATE");
+  const canCreateBloodRequest = hasHospitalModulePermission(user, "blood-bank", "requests", "CREATE");
   const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
 
   const canCloseCashSession = (row: any) =>
@@ -175,7 +176,7 @@ export default function HospitalResourceConsole() {
   }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
 
   useEffect(() => {
-    if (!(selected?.endpoint.startsWith("/pricing/service-requests") || selected?.listEndpoint?.includes("paidOnly=true")) || !user || !canAccessModule || !canAccessSelected) return;
+    if (!(selected?.endpoint.startsWith("/pricing/service-requests") || selected?.listEndpoint?.includes("paidOnly=true") || selected?.endpoint === "/blood-bank/payment-requests" || selected?.endpoint === "/blood-bank/transfusions") || !user || !canAccessModule || !canAccessSelected) return;
     const refresh = () => { if (document.visibilityState === "visible") void load({ silent: true }); };
     const timer = window.setInterval(refresh, 5_000);
     window.addEventListener("focus", refresh);
@@ -505,7 +506,8 @@ export default function HospitalResourceConsole() {
   const openOperation = (kind: OperationKind, row?: any) => {
     if (kind === "close-cash-session"
       ? !canCloseCashSession(row)
-      : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)) return;
+      : kind === "start-paid-blood-request" ? !canCreateBloodRequest
+        : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)) return;
     setOperation({ kind, row, endpoint: selected.endpoint });
     setOperationForm(defaultOperationForm(kind, row, selected.endpoint));
   };
@@ -562,6 +564,17 @@ export default function HospitalResourceConsole() {
         setOperationForm((current) => ({ ...current, preview: response.data }));
         setPosting(false);
         return;
+      }
+      if (operation.kind === "refund-transfusion-invoice" && operation.row?.id) {
+        const { data } = await api.patch(`/billing/invoices/${operation.row.id}/refund-transfusion`, {
+          reason: String(operationForm.notes).trim(),
+          confirmed: operationForm.confirmed,
+        });
+        if (data.alreadyRecorded) {
+          toast.info(`Le remboursement ${data.reference} a déjà été enregistré.`);
+        } else {
+          toast.success(`Remboursement ${data.reference} enregistré. Vous pouvez remettre les espèces au patient.`);
+        }
       }
       if (operation.kind === "void-transfusion-invoice" && operation.row?.id) {
         await api.patch(`/billing/invoices/${operation.row.id}/void-transfusion`, { reason: String(operationForm.notes).trim() });
@@ -704,9 +717,16 @@ export default function HospitalResourceConsole() {
         if (status === "SENT") toast.success("Invitation envoyée par email.");
         else toast.warning("L’invitation n’a pas été envoyée.");
       }
+      if (operation.kind === "start-paid-blood-request" && operation.row?.id) {
+        await api.post("/blood-bank/requests", {
+          paidChargeId: operation.row.id,
+          ...cleanObject(operationForm),
+        });
+        toast.success("Demande reprise avec son paiement. Retrouvez-la dans Demandes de produits sanguins.");
+      }
       if (operation.kind === "cancel-transfusion-reservation" && operation.row?.id) {
         await api.patch(`/blood-bank/transfusions/${operation.row.id}`, { status: "CANCELLED", notes: String(operationForm.notes).trim() });
-        toast.success("Réservation annulée et charge retirée des frais à facturer.");
+        toast.success(operation.row.prepaid ? "Réservation annulée. Le paiement reste lié à la demande." : "Réservation annulée et charge retirée des frais à facturer.");
       }
       if (operation.kind === "change-status" && operation.row?.id && operation.endpoint) {
         const statusField = operation.endpoint === "/blood-bank/crossmatches" ? "result" : "status";
@@ -856,14 +876,16 @@ export default function HospitalResourceConsole() {
   const imagingTreatment = selected.endpoint === "/imaging/orders";
   const laboratoryTreatment = selected.endpoint === "/laboratory/orders";
   const consultationTreatment = module.key === "consultations" && selected.key === "requests";
-  const treatmentQueue = imagingTreatment || laboratoryTreatment || consultationTreatment;
+  const bloodTreatment = selected.endpoint === "/blood-bank/payment-requests";
+  const treatmentQueue = imagingTreatment || laboratoryTreatment || consultationTreatment || bloodTreatment;
   const treatmentPayment = String(actionRow?.billingStatus ?? actionRow?.paymentStatus ?? "").toUpperCase();
-  const canTreat = Boolean(actionRow && canUpdateSelected && ["PAID", "PAYE", "PAYÉ"].includes(treatmentPayment)
-    && (consultationTreatment ? actionRow.serviceStatus === "WAITING" : !["VALIDATED", "CANCELLED"].includes(actionRow.status))
+  const canTreat = Boolean(actionRow && (bloodTreatment ? canCreateBloodRequest : canUpdateSelected) && ["PAID", "PAYE", "PAYÉ"].includes(treatmentPayment)
+    && (consultationTreatment || bloodTreatment ? actionRow.serviceStatus === "WAITING" : !["VALIDATED", "CANCELLED"].includes(actionRow.status))
     && (!imagingTreatment || canEditSelected));
   function treatSelectedRequest() {
     if (!canTreat || !actionRow) return;
-    if (consultationTreatment) openOperation("start-service-consultation", actionRow);
+    if (bloodTreatment) openOperation("start-paid-blood-request", actionRow);
+    else if (consultationTreatment) openOperation("start-service-consultation", actionRow);
     else if (imagingTreatment) void openEdit(actionRow);
     else void openView(actionRow);
   }
@@ -2269,7 +2291,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   }
   if (key === "id") return recordReference(row);
   if (key === "status" && row?.chargeCount !== undefined) return billingQueueStatusLabel(row?.status);
-  if (key === "status" && row?.invoiceNumber) return invoiceStatusLabel(row?.status);
+  if (key === "status" && row?.invoiceNumber) return row?.refundReference ? "Remboursée" : invoiceStatusLabel(row?.status);
   if (key === "billingState") return emergencyBillingLabel(row?.billingState);
   if (key === "alertStatus" && row?.alertStatus === "NON_INTERPRETE") return "Sans plage de référence applicable";
   if (key === "services") return cleanServicesText(String(row?.services ?? ""));
@@ -2530,7 +2552,9 @@ function formatFileSize(value: any) {
 
 const hiddenDetailKeys = new Set([
   "canCancelReservation",
+  "prepaid",
   "canVoidTransfusionInvoice",
+  "canRefundTransfusionInvoice",
   "id",
   "organizationId",
   "organization_id",
@@ -2629,6 +2653,7 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/billing/invoices") {
     const invoiceActions: OperationAction[] = [];
     if (canPayInvoice(row)) invoiceActions.push({ kind: "pay-invoice", label: "Encaisser", icon: CreditCard });
+    if (row.canRefundTransfusionInvoice === true) invoiceActions.push({ kind: "refund-transfusion-invoice", label: "Rembourser en espèces", icon: Receipt });
     if (row.canVoidTransfusionInvoice === true) invoiceActions.push({ kind: "void-transfusion-invoice", label: "Annuler la facture de transfusion", icon: X });
     return invoiceActions;
   }
@@ -2731,7 +2756,7 @@ function canRunOperation(kind: OperationKind, canCreate: boolean, canUpdate: boo
   if (kind === "print-invoice") return canPrint;
   if (kind === "print-employee-badge") return canPrint;
   if (kind === "download-backup") return true;
-  if (kind === "void-transfusion-invoice") return canUpdate;
+  if (kind === "void-transfusion-invoice" || kind === "refund-transfusion-invoice") return canUpdate;
   if (kind === "preview-invoice" || kind === "generate-invoice" || kind === "pay-invoice") return canUseBillingActions;
   if (kind === "stock-movement") return canCreate;
   if (kind === "patient-record") return true;

@@ -20,6 +20,9 @@ const PAYMENT_CURRENCIES = ["CDF", "USD", "EUR"];
 export function OperationDialog({ operation, form, setForm, posting, locale = "fr", onClose, onSubmit }: { operation: OperationState; form: Record<string, any>; setForm: (form: Record<string, any>) => void; posting: boolean; locale?: string; onClose: () => void; onSubmit: () => void }) {
   const [cashRates, setCashRates] = useState<{ usdToCdf: number; eurToCdf: number } | null>(null);
   const title = hospitalText(operationTitle(operation.kind), locale);
+  const [refundPreview, setRefundPreview] = useState<{ amount: string; currency: string } | null>(null);
+  const [refundError, setRefundError] = useState("");
+  const refundingTransfusionInvoice = operation.kind === "refund-transfusion-invoice";
   const voidingTransfusionInvoice = operation.kind === "void-transfusion-invoice";
   const cancellingReservation = operation.kind === "cancel-transfusion-reservation";
   const cancellationBlocked = cancellingReservation && !operation.row?.canCancelReservation;
@@ -54,6 +57,19 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
     }).catch(() => { if (active) setCashRates(null); });
     return () => { active = false; };
   }, [operation.kind]);
+
+  useEffect(() => {
+    if (!refundingTransfusionInvoice || !operation.row?.id) return;
+    const controller = new AbortController();
+    setRefundPreview(null);
+    setRefundError("");
+    api.get(`/billing/invoices/${operation.row.id}/refund-transfusion`, { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setRefundPreview(data); })
+      .catch((error) => {
+        if (!controller.signal.aborted) setRefundError(userErrorMessage(error, { fallback: "Impossible de vérifier votre caisse." }));
+      });
+    return () => controller.abort();
+  }, [refundingTransfusionInvoice, operation.row?.id]);
 
   const selectPaymentCurrency = (currency: string) => {
     const normalized = normalizePaymentCurrency(currency);
@@ -173,6 +189,44 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <TextField type="number" label="Quantité" value={form.quantity} onChange={(value) => setForm({ ...form, quantity: Number(value) })} />
             <TextField label="Référence" value={form.reference} onChange={(value) => setForm({ ...form, reference: value })} />
           </> : null}
+          {operation.kind === "start-paid-blood-request" ? <>
+            <div className="rounded-lg border border-border bg-muted/55 p-4 text-sm">
+              <p className="font-semibold">{operation.row?.patientName} · {operation.row?.medicalRecordNumber}</p>
+              <p className="mt-1 text-muted-foreground">{operation.row?.serviceName} · Facture {operation.row?.invoiceNumber}</p>
+              <p className="mt-1 text-muted-foreground">Quantité payée · {operation.row?.quantity}</p>
+            </div>
+            <SelectField label="Groupe sanguin" value={form.bloodGroup}
+              onChange={(value) => setForm({ ...form, bloodGroup: value })}
+              options={["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]} />
+            <TextField label="Composant sanguin" value={form.componentType}
+              onChange={(value) => setForm({ ...form, componentType: value })} />
+            <div>
+              <p className="mb-2 text-sm font-semibold">Indication clinique</p>
+              <RichTextEditor value={form.indication ?? ""} onChange={(value) => setForm({ ...form, indication: value })} minHeight="min-h-40" />
+            </div>
+            <label className="flex items-center gap-3 text-sm font-medium">
+              <input type="checkbox" className="size-4 accent-primary" checked={form.emergency === true}
+                onChange={(event) => setForm({ ...form, emergency: event.target.checked })} />
+              Demande urgente
+            </label>
+          </> : null}
+          {refundingTransfusionInvoice ? <>
+            <div className="rounded-lg border border-border bg-muted/55 p-4 text-sm">
+              <p className="font-semibold">{operation.row?.invoiceNumber} · {operation.row?.patientName}</p>
+              {refundPreview ? <>
+                <p className="mt-2 text-lg font-semibold tabular-nums">
+                  {new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2 }).format(Number(refundPreview.amount))} {refundPreview.currency}
+                </p>
+                <p className="mt-1 text-muted-foreground">Le remboursement sera inscrit comme sortie dans votre caisse ouverte.</p>
+              </> : <p role={refundError ? "alert" : "status"} className="mt-2 text-muted-foreground">{refundError || "Vérification de votre caisse…"}</p>}
+            </div>
+            <TextAreaField label="Motif du remboursement" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
+            <label className="flex items-center gap-3 text-sm font-medium">
+              <input type="checkbox" className="size-4 accent-primary" disabled={!refundPreview} checked={form.confirmed === true}
+                onChange={(event) => setForm({ ...form, confirmed: event.target.checked })} />
+              Je confirme la sortie de caisse avant de remettre les espèces au patient.
+            </label>
+          </> : null}
           {voidingTransfusionInvoice ? <>
             <div className="rounded-lg border border-border bg-muted/55 p-4 text-sm">
               <p className="font-semibold">{operation.row?.invoiceNumber} · {operation.row?.patientName}</p>
@@ -187,7 +241,9 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
                 ? operation.row?.invoiceNumber
                   ? `La caisse doit régulariser la facture ${operation.row.invoiceNumber} avant la libération de la poche.`
                   : "La caisse doit vérifier la charge associée à cette réservation."
-                : "La charge ne sera plus facturable et la poche sera libérée selon sa date de péremption."}</p>
+                : operation.row?.prepaid
+                  ? "La poche sera libérée selon sa date de péremption. Le paiement restera lié à la demande."
+                  : "La charge ne sera plus facturable et la poche sera libérée selon sa date de péremption."}</p>
             </div>
             {!cancellationBlocked && <TextAreaField label="Motif de l’annulation" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />}
           </> : null}
@@ -237,7 +293,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </div>}
           <div className="flex justify-end gap-3 border-t border-border pt-5 dark:border-slate-700">
             <button onClick={onClose} className="h-12 rounded-lg border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800">Annuler</button>
-            <button disabled={posting || cancellationBlocked || ((voidingTransfusionInvoice || cancellingReservation) && !String(form.notes ?? "").trim()) || (isRoutedInvoice && !form.preview) || !paymentAmountValid} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
+            <button disabled={posting || (refundingTransfusionInvoice && (!refundPreview || !form.confirmed || !String(form.notes ?? "").trim())) || cancellationBlocked || ((voidingTransfusionInvoice || cancellingReservation) && !String(form.notes ?? "").trim()) || (isRoutedInvoice && !form.preview) || !paymentAmountValid} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
           </div>
         </div>
       </div>
