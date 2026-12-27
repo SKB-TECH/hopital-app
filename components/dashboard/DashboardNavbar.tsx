@@ -71,7 +71,9 @@ export default function DashboardNavbar() {
         if (notificationPreferences.inApp) toast.info(latest.subject || "Nouvelle notification", { description: stripHtml(latest.body || "Une nouvelle information est disponible.") });
         if (notificationPreferences.browser && typeof window !== "undefined" && "Notification" in window && window.Notification.permission === "granted") {
             new window.Notification(latest.subject || "Doclyn — Nouvelle notification", {
-                body: stripHtml(latest.body || "Une nouvelle information est disponible."),
+                body: hasPaymentDetails(latest.body)
+                    ? "Consultez Doclyn pour voir les détails de l’encaissement."
+                    : stripHtml(latest.body || "Une nouvelle information est disponible."),
                 icon: "/icons/icon-192x192.png",
                 tag: String(latest.id),
             });
@@ -163,7 +165,13 @@ export default function DashboardNavbar() {
                                                     className="min-w-0 flex-1 text-left"
                                                 >
                                                     <p className="text-sm font-semibold text-foreground">{item.subject || "Notification"}</p>
-                                                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{stripHtml(item.body)}</p>
+                                                    {hasPaymentDetails(item.body) ? (
+                                                        <div className="mt-1 space-y-0.5 break-words text-xs leading-5 text-muted-foreground">
+                                                            {String(item.body).split("\n").map((line, index) => (
+                                                                <p key={index}>{stripHtml(line)}</p>
+                                                            ))}
+                                                        </div>
+                                                    ) : <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{stripHtml(item.body)}</p>}
                                                     <p className="mt-1.5 text-[11px] font-medium text-muted-foreground">{formatDate(item.createdAt, locale)} · {notificationChannelLabel(item.channel)}</p>
                                                 </button>
                                                 <div className="flex shrink-0 items-center gap-1.5">
@@ -272,6 +280,10 @@ function notificationChannelLabel(channel: unknown) {
     if (value === "EMAIL") return "E-mail";
     if (value === "SMS") return "SMS";
     return "Application";
+}
+
+function hasPaymentDetails(body?: string) {
+    return typeof body === "string" && body.startsWith("Patient — ") && body.includes("\nMontant encaissé — ");
 }
 
 function stripHtml(value?: string) {

@@ -541,6 +541,7 @@ export default function HospitalResourceConsole() {
               method: paymentMethod || "CASH",
               paymentCurrency,
               reference: paymentReference || autoPaymentReference(paymentMethod || "CASH"),
+              payerName: String(operationForm.payerName ?? "").trim() || undefined,
             }));
             paymentRecorded = true;
           } catch (error) {

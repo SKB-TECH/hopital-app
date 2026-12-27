@@ -105,6 +105,8 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={selectPaymentCurrency} options={PAYMENT_CURRENCIES} />
               <SelectField label="Méthode" value={form.method} onChange={(value) => setForm({ ...form, method: value })} options={["CASH", "CARD", "MOBILE_MONEY", "BANK_TRANSFER"]} />
             </div>
+            {!isPharmacyPayment && <TextField label="Nom du payeur (facultatif)" value={form.payerName ?? ""}
+              onChange={(value) => setForm({ ...form, payerName: String(value).slice(0, 120) })} />}
             {paymentCurrency && paymentCurrency !== invoiceCurrency ? (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
                 <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Calcul automatique de change</p>
@@ -657,6 +659,8 @@ function InvoiceWorkflow({ operationKind, form, setForm }: { operationKind: stri
                 <TextField type="number" label="Montant à encaisser" value={form.paymentAmount} onChange={(value) => setForm({ ...form, paymentAmount: Number(value) })} />
                 <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={(value) => setForm({ ...form, paymentCurrency: value })} options={PAYMENT_CURRENCIES} />
                 <SelectField label="Méthode" value={form.paymentMethod} onChange={(value) => setForm({ ...form, paymentMethod: value })} options={["CASH", "CARD", "MOBILE_MONEY", "BANK_TRANSFER"]} />
+                <TextField label="Nom du payeur (facultatif)" value={form.payerName ?? ""}
+                  onChange={(value) => setForm({ ...form, payerName: String(value).slice(0, 120) })} />
                 <div className="flex items-center gap-2 bg-white px-3 py-2 text-xs font-bold text-emerald-700 dark:bg-slate-900 dark:text-emerald-300">
                   <CheckCircle2 className="size-4" />La référence caisse sera générée automatiquement au moment du paiement.
                 </div>
@@ -769,6 +773,8 @@ function PharmacySaleWorkflow({ operationKind, form, setForm, previewLoading, pr
               <TextField type="number" label="Montant encaissé" value={form.paymentAmount} onChange={(value) => setForm({ ...form, paymentAmount: Number(value), collectNow: true })} />
               <SelectField label="Devise reçue" value={form.paymentCurrency ?? ""} onChange={(value) => setForm({ ...form, paymentCurrency: value, collectNow: true })} options={PAYMENT_CURRENCIES} />
               <SelectField label="Méthode" value={form.paymentMethod} onChange={(value) => setForm({ ...form, paymentMethod: value, collectNow: true })} options={["CASH", "CARD", "MOBILE_MONEY", "BANK_TRANSFER"]} />
+              <TextField label="Nom du payeur (facultatif)" value={form.payerName ?? ""}
+                onChange={(value) => setForm({ ...form, payerName: String(value).slice(0, 120) })} />
               <div className="flex items-center gap-2 bg-card px-3 py-2 text-xs font-bold text-emerald-700">
                 <CheckCircle2 className="size-4" />La vente sera facturée et encaissée en une seule action.
               </div>
