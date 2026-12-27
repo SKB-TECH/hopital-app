@@ -23,6 +23,7 @@ export type OperationKind =
   | "consultation-ai"
   | "resource-ai"
   | "resend-user-invitation"
+  | "cancel-transfusion-reservation"
   | "change-status"
   | "close-queue"
   | "print-invoice"

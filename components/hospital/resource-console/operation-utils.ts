@@ -23,6 +23,7 @@ export function operationTitle(kind: OperationKind) {
     "administer-medication": "Administrer le médicament",
     "complete-nursing-task": "Clôturer le soin",
     "resend-user-invitation": "Renvoyer l’invitation",
+    "cancel-transfusion-reservation": "Annuler la réservation",
     "change-status": "Changer le statut",
     "print-invoice": "Impression",
     "patient-record": "Dossier patient",

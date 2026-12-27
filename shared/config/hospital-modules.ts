@@ -469,6 +469,9 @@ const HOSPITAL_LABELS: Record<string, string> = {
   approvedByName: "Approuvé par",
   administeredByName: "Administré par",
   measurements: "Mesures relevées",
+  cancelledAt: "Annulée le",
+  cancelledByName: "Annulée par",
+  cancellationReason: "Motif de l’annulation",
   icuOccupancyRate: "Occupation des lits de réanimation",
   availableIcuBeds: "Lits de réanimation disponibles",
   ventilatorUsage: "Ventilateurs utilisés",
@@ -920,7 +923,7 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
     ], cols("patientName", "medicalRecordNumber", "bagNumber", "result", "performedByName", "performedAt"), { canEditDetails: false }),
     resource("transfusions", "Transfusions", "/blood-bank/transfusions", [
       id("transfusionRequestId", "Demande approuvée"), id("transfusionProductId", "Poche disponible"),
-    ], cols("patientName", "medicalRecordNumber", "bagNumber", "billingStatus", "status", "issuedAt", "administeredAt", "administeredByName"),
+    ], cols("patientName", "medicalRecordNumber", "bagNumber", "billingStatus", "invoiceNumber", "status", "issuedAt", "administeredAt", "administeredByName"),
       { canEditDetails: false, description: "Réservez une poche avec une épreuve compatible, puis confirmez sa délivrance après le paiement." }),
   ] },
   { key: "surgery", title: "Chirurgie / Bloc Opératoire", shortTitle: "Chirurgie", description: "Demandes chirurgicales, salles, intervention, récupération et compte rendu.", group: "operations", resources: [

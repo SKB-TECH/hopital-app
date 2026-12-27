@@ -700,6 +700,10 @@ export default function HospitalResourceConsole() {
         if (status === "SENT") toast.success("Invitation envoyée par email.");
         else toast.warning("L’invitation n’a pas été envoyée.");
       }
+      if (operation.kind === "cancel-transfusion-reservation" && operation.row?.id) {
+        await api.patch(`/blood-bank/transfusions/${operation.row.id}`, { status: "CANCELLED", notes: String(operationForm.notes).trim() });
+        toast.success("Réservation annulée et charge retirée des frais à facturer.");
+      }
       if (operation.kind === "change-status" && operation.row?.id && operation.endpoint) {
         const statusField = operation.endpoint === "/blood-bank/crossmatches" ? "result" : "status";
         const payload: Record<string, any> = { [statusField]: operationForm.status };
@@ -2520,6 +2524,7 @@ function formatFileSize(value: any) {
 }
 
 const hiddenDetailKeys = new Set([
+  "canCancelReservation",
   "id",
   "organizationId",
   "organization_id",
@@ -2665,6 +2670,7 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
       : status === "ISSUED" && row.billingStatus === "PAYE" ? "Confirmer l’administration"
       : status === "ADMINISTERED" ? "Signaler une réaction" : "";
     if (label) actions.push({ kind: "change-status", label, icon: CheckCircle2 });
+    if (status === "ORDERED") actions.push({ kind: "cancel-transfusion-reservation", label: "Annuler la réservation", icon: X });
   }
 
   if (status && !["/nursing/medications", "/nursing/tasks", "/blood-bank/transfusions"].includes(endpoint) && nextStatuses(endpoint, status).length) {
