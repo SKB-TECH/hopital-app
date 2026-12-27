@@ -55,7 +55,7 @@ export const hospitalReferences: Record<string, HospitalField["reference"]> = {
   requestingServiceId: { endpoint: "/hr/org-units", labelKeys: ["code", "name", "type"], descriptionKeys: ["status"] },
   invoiceId: { endpoint: "/billing/invoices", labelKeys: ["invoiceNumber", "patientId"], descriptionKeys: ["status", "balanceDue"] },
   insuranceProviderId: { endpoint: "/insurance/providers", labelKeys: ["name", "code"], descriptionKeys: ["active"] },
-  billingServiceCode: { endpoint: "/pricing/services", labelKeys: ["name", "code"], descriptionKeys: ["category", "unit"], valueKey: "code" },
+  billingServiceCode: { endpoint: "/pricing/catalog", labelKeys: ["name", "code"], descriptionKeys: ["category", "unit"], valueKey: "code" },
   organizationId: { endpoint: "/organizations", labelKeys: ["name", "code"], descriptionKeys: ["tenantStatus"] },
   facilityId: { endpoint: "/organizations/facilities", labelKeys: ["name", "code"], descriptionKeys: ["address", "timezone"] },
   pregnancyId: { endpoint: "/pregnancies", labelKeys: ["patientName", "expectedDeliveryDate", "status"], descriptionKeys: ["highRisk"] },
@@ -74,7 +74,7 @@ const bedNightReference: HospitalField = {
       const category = String(row.category ?? "").trim().toUpperCase();
       const unit = String(row.unit ?? "").trim().toUpperCase();
       const event = String(row.sourceEvent ?? "").trim().toUpperCase();
-      return active && unit === "NIGHT" && (category === "HOSPITALISATION" || event === "BED_NIGHT");
+      return active && unit === "NIGHT" && (["HOSPITALISATION", "HOSPITALIZATION"].includes(category) || event === "BED_NIGHT");
     },
   },
 };
