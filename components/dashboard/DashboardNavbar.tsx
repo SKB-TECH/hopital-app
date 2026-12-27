@@ -36,6 +36,15 @@ export default function DashboardNavbar() {
     const removeNotification = useMutation({ mutationFn: notificationsService.remove, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["notifications"] }); } });
 
     useEffect(() => {
+        if (!user?.organizationId || !user?.id) return;
+        const stream = new EventSource("/api/proxy/api/v1/notifications/stream");
+        stream.addEventListener("notifications-changed", () => {
+            void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+        });
+        return () => stream.close();
+    }, [queryClient, user?.organizationId, user?.id]);
+
+    useEffect(() => {
         setNotificationPreferences(readNotificationPreferences());
         const update = (event: Event) => setNotificationPreferences((event as CustomEvent<NotificationPreferences>).detail ?? readNotificationPreferences());
         window.addEventListener("doclyn-notification-preferences", update);

@@ -17,6 +17,7 @@ import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
 import { hospitalBooleanLabel, hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
+import { ImagingImagePanel } from "./resource-console/ImagingImagePanel";
 import { StaffWorkspace } from "./resource-console/StaffWorkspace";
 import { isDoclynDesktop, printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -1139,7 +1140,9 @@ export default function HospitalResourceConsole() {
               row={viewRow}
               columns={selected.columns}
               referenceLabels={referenceLabels}
-              actions={selected.endpoint === "/emergencies" ? (
+              actions={selected.endpoint === "/imaging/orders" ? (
+                <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
+              ) : selected.endpoint === "/emergencies" ? (
                 <>
                   {viewRow.emergencyIdentityPending && canUpdateSelected && (
                     <EmergencyIdentityPanel

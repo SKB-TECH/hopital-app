@@ -139,9 +139,14 @@ async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
       upstream = await fetch(buildUpstreamUrl(["api", "v1", ...path], req.nextUrl.search), init);
     }
     if (upstream.status >= 500) return serviceUnavailable(upstream.status);
-    const body = [204, 205, 304].includes(upstream.status) ? null : await upstream.arrayBuffer();
+    const streaming = method === "GET" && namespace === "notifications" && action === "stream" && upstream.headers.get("content-type")?.startsWith("text/event-stream");
+    const body = [204, 205, 304].includes(upstream.status) ? null : streaming ? upstream.body : await upstream.arrayBuffer();
     const responseHeaders: Record<string, string> = { "content-type": upstream.headers.get("content-type") || "application/json", ...privateHeaders };
     const contentDisposition = upstream.headers.get("content-disposition");
+    if (streaming) {
+      responseHeaders["cache-control"] = "private, no-cache, no-transform";
+      responseHeaders["x-accel-buffering"] = "no";
+    }
     if (contentDisposition) responseHeaders["content-disposition"] = contentDisposition;
     const res = new NextResponse(body, { status: upstream.status, headers: responseHeaders });
     if (namespace === "auth" && action === "change-password" && upstream.ok) clearSession(req, res);
