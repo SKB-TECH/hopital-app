@@ -108,6 +108,11 @@ function normalizeRoleName(value: any) {
   return ROLE_ALIASES[role] ?? role;
 }
 
+export function usesPlatformNavigation(user: unknown) {
+  const roles = getUserRoles(user);
+  return roles.includes("SUPER_ADMIN") && !roles.includes("HOSPITAL_ADMIN");
+}
+
 export function canAccessHospitalModule(user: any, moduleKey?: string) {
   if (!moduleKey) return false;
   const module = HOSPITAL_MODULES.find((item) => item.key === moduleKey);
@@ -141,8 +146,8 @@ export function getModuleAssignments(user: any): ModulePermissionAssignment[] {
 export function hasHospitalModulePermission(user: any, moduleKey?: string, resourceKey?: string | null, action: ModulePermissionAction = "VIEW") {
   if (!moduleKey) return false;
   const roles = getUserRoles(user);
-  if (moduleKey === "workspace") return roles.length > 0 && !roles.includes("PATIENT") && !roles.includes("SUPER_ADMIN") && ["VIEW", "CREATE", "UPDATE"].includes(action);
-  if (roles.includes("SUPER_ADMIN")) return moduleKey === "administration";
+  if (moduleKey === "workspace") return roles.length > 0 && !roles.includes("PATIENT") && !usesPlatformNavigation(user) && ["VIEW", "CREATE", "UPDATE"].includes(action);
+  if (usesPlatformNavigation(user)) return moduleKey === "administration";
   if (roles.includes("HOSPITAL_ADMIN")) {
     if (moduleKey === "administration" && resourceKey === "backups") return false;
     if (moduleKey === "administration" && resourceKey === "organizations" && ["CREATE", "DELETE"].includes(action)) return false;

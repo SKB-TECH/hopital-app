@@ -7,7 +7,7 @@ import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { api } from "@/shared/lib/http/api";
 import { useMe } from "@/shared/hooks/auth.hooks";
-import { getUserRoles } from "@/shared/lib/auth/module-access";
+import { usesPlatformNavigation } from "@/shared/lib/auth/module-access";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
 
@@ -16,7 +16,7 @@ export default function OverviewPage() {
   const router = useRouter();
   const locale = useLocale();
   const { data: user, isLoading: userLoading } = useMe();
-  const isPlatformAdmin = getUserRoles(user).includes("SUPER_ADMIN");
+  const isPlatformAdmin = usesPlatformNavigation(user);
   const [data, setData] = useState<any>(null);
   const [health, setHealth] = useState("checking");
   const [loading, setLoading] = useState(true);

@@ -39,7 +39,7 @@ import { HOSPITAL_GROUPS } from "@/shared/config/hospital-modules";
 import { hospitalText, hospitalUi, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import Image from "next/image";
 import { useMe } from "@/shared/hooks/auth.hooks";
-import { getAccessibleHospitalModules, getAccessibleHospitalResources, getUserRoles } from "@/shared/lib/auth/module-access";
+import { getAccessibleHospitalModules, getAccessibleHospitalResources, usesPlatformNavigation } from "@/shared/lib/auth/module-access";
 import { useTenantConfig } from "@/providers/TenantConfigProvider";
 
 const icons: Record<string, LucideIcon> = {
@@ -100,7 +100,7 @@ export default function DashboardSidebar() {
   const tenantConfig = useTenantConfig();
   const tenantLogo = tenantConfig.branding.logoUrl;
   const tenantName = tenantConfig.tenant.name || "Doclyn";
-  const isPlatformAdmin = getUserRoles(user).includes("SUPER_ADMIN");
+  const isPlatformAdmin = usesPlatformNavigation(user);
   const homeHref = isPlatformAdmin ? `/${locale}/hospital/administration` : `/${locale}/overview`;
   const accessibleModules = getAccessibleHospitalModules(user).map((module) => localizeHospitalModule(module, locale));
 

@@ -41,7 +41,7 @@ export default function LoginPage() {
         onSuccess: ({ user }) => {
           toast.success("Connexion réussie", { description: "Redirection vers votre espace..." });
           const roles = Array.isArray(user?.roles) ? user.roles.map((role: any) => String(role?.name ?? role).toUpperCase()) : [];
-          router.replace(roles.includes("SUPER_ADMIN") ? `/${locale}/hospital/administration` : overviewPath);
+          router.replace(roles.includes("SUPER_ADMIN") && !roles.includes("HOSPITAL_ADMIN") ? `/${locale}/hospital/administration` : overviewPath);
         },
         onError: (error: any) => {
           const message = userErrorMessage(error, { login: true });
