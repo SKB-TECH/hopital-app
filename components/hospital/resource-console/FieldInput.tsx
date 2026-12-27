@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { BadgeDollarSign, Camera, Loader2, Plus, Trash2, UploadCloud } from "lucide-react";
 import type { HospitalField } from "@/shared/types/hospital.types";
 import { api } from "@/shared/lib/http/api";
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
+import { examServiceType } from "@/shared/lib/pricing-catalog";
 import Autocomplete, { type AutocompleteOption } from "@/components/ui/autocomplete";
 import RichTextEditor from "@/components/forms/RichTextEditor";
 import { formatValue, normalizeRows, relationLabel } from "./utils";
@@ -315,9 +317,9 @@ function LabTestItemsField({ value, onChange, locale }: { value: any; onChange: 
   const [services, setServices] = useState<any[]>([]);
   useEffect(() => {
     let mounted = true;
-    api.get("/pricing/services").then((response) => {
+    api.get("/pricing/catalog").then((response) => {
       if (!mounted) return;
-      setServices(normalizeRows(response.data).filter((service) => service.active !== false && (String(service.category).toUpperCase() === "LABORATOIRE" || String(service.code).toUpperCase().startsWith("LAB:"))));
+      setServices(normalizeRows(response.data).filter((service) => examServiceType(service) === "LABORATORY"));
     }).catch(() => mounted && setServices([]));
     return () => { mounted = false; };
   }, []);
@@ -703,7 +705,7 @@ function PriceListItemsField({ value, onChange, locale, form }: { value: any; on
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    api.get("/pricing/services")
+    api.get("/pricing/catalog")
       .then((response) => mounted && setServices(normalizeRows(response.data).map((service) => {
         const code = String(service.code ?? "");
         const name = String(service.name ?? "");
@@ -712,7 +714,7 @@ function PriceListItemsField({ value, onChange, locale, form }: { value: any; on
           code,
           name,
           label: [name, code].filter(Boolean).join(" · "),
-          description: [service.category, service.unit, service.sourceModule, service.sourceEvent].filter(Boolean).join(" · "),
+          description: [service.category, service.unit, service.sourceModule, service.sourceEvent].filter(Boolean).map((value) => hospitalValueLabel(String(value).toUpperCase(), locale)).join(" · "),
         };
       }).filter((service) => service.id)))
       .catch(() => mounted && setServices([]))

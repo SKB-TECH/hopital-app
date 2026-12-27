@@ -2219,7 +2219,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
     }).join(" / ");
   }
   if (key === "roles" && Array.isArray(value)) return value.map((role) => hospitalValueLabel(String(role?.name ?? role), locale)).join(", ");
-  if (typeof value === "string" && /(?:status|gender|role|type|method|priority|source|state)$/i.test(key)) {
+  if (typeof value === "string" && /(?:status|gender|role|type|method|priority|source|state|category|unit|sourceModule|sourceEvent)$/i.test(key)) {
     const label = hospitalValueLabel(value, locale);
     if (label !== value) return label;
   }

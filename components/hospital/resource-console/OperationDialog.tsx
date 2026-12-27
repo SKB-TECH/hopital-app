@@ -6,8 +6,9 @@ import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, Baby, CalendarRange, CheckCircle2, CreditCard, Loader2, Pill, Plus, Receipt, Search, Send, Trash2, UserRound, WalletCards, X } from "lucide-react";
-import { hospitalText } from "@/shared/config/hospital-i18n";
+import { hospitalText, hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
+import { examServiceType } from "@/shared/lib/pricing-catalog";
 import RichTextEditor from "@/components/forms/RichTextEditor";
 import type { OperationState } from "./types";
 import { formatValue, invoiceApiPayload, invoiceBalance, isTechnicalKey, isUuid, nextStatuses, nextSurgeryStatuses, normalizeRows } from "./utils";
@@ -224,19 +225,20 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
 function PatientServiceRequestWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (value: Record<string, any>) => void; row: any }) {
   const [services, setServices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState(false);
   const [search, setSearch] = useState("");
   useEffect(() => {
     let mounted = true;
-    api.get("/pricing/services").then((response) => {
+    api.get("/pricing/catalog").then((response) => {
       if (mounted) setServices(normalizeRows(response.data).filter((service) => service.active !== false));
-    }).finally(() => mounted && setLoading(false));
+    }).catch(() => { if (mounted) setCatalogError(true); }).finally(() => mounted && setLoading(false));
     return () => { mounted = false; };
   }, []);
   const selected = Array.isArray(form.services) ? form.services : [];
   const filteredServices = services.filter((service) => {
     const query = search.trim().toLowerCase();
     if (!query) return true;
-    return [service.name, service.code, service.category].some((value) => String(value ?? "").toLowerCase().includes(query));
+    return [service.name, service.code, service.category, hospitalValueLabel(String(service.category ?? "").toUpperCase())].some((value) => String(value ?? "").toLowerCase().includes(query));
   });
   const toggle = (service: any) => {
     if (service.unitPrice === null || service.unitPrice === undefined || service.unitPrice === "") return;
@@ -259,12 +261,12 @@ function PatientServiceRequestWorkflow({ form, setForm, row }: { form: Record<st
       {search ? <button type="button" onClick={() => setSearch("")} className="text-xs font-black text-blue-700">Effacer</button> : null}
     </div>
     <div className="max-h-[60vh] overflow-y-auto rounded-lg border border-border">
-      {loading ? <p className="p-5 text-sm text-muted-foreground">Chargement des prestations...</p> : filteredServices.map((service) => {
+      {loading ? <p className="p-5 text-sm text-muted-foreground">Chargement des prestations...</p> : catalogError ? <p role="alert" className="p-5 text-sm text-destructive">Le catalogue est indisponible. Rouvrez le formulaire pour réessayer.</p> : !filteredServices.length ? <p className="p-5 text-sm text-muted-foreground">Aucune prestation ne correspond à la recherche.</p> : filteredServices.map((service) => {
         const item = selected.find((entry: any) => entry.code === service.code);
         return <div key={service.id || service.code} className={`grid gap-3 border-b border-border p-4 last:border-0 md:grid-cols-[1fr_110px_150px] ${item ? "bg-blue-50/70" : "bg-card"}`}>
           <label className="flex cursor-pointer items-start gap-3">
             <input type="checkbox" checked={Boolean(item)} disabled={service.unitPrice === null || service.unitPrice === undefined || service.unitPrice === ""} onChange={() => toggle(service)} className="mt-1 size-4 disabled:cursor-not-allowed" />
-            <span><span className="block font-black text-slate-950">{service.name}</span><span className="text-xs font-semibold text-muted-foreground">{service.category} · {service.code}</span></span>
+            <span><span className="block font-black text-slate-950">{service.name}</span><span className="text-xs font-semibold text-muted-foreground">{hospitalValueLabel(String(service.category ?? "").toUpperCase())} · {service.code}</span></span>
           </label>
           {item ? <input type="number" min="1" value={item.quantity} onChange={(event) => setForm({ ...form, services: selected.map((entry: any) => entry.code === service.code ? { ...entry, quantity: Math.max(1, Number(event.target.value)) } : entry) })} className="h-10 rounded-md border border-border px-3 text-center font-bold" /> : <span />}
           <span className={`flex h-10 items-center justify-end px-3 font-black ${service.unitPrice ? "bg-slate-950 text-white" : "bg-amber-100 text-amber-900"}`}>{service.unitPrice ? formatMoney(Number(service.unitPrice), service.currency || "CDF") : "Tarif manquant"}</span>
@@ -280,17 +282,13 @@ function PatientServiceRequestWorkflow({ form, setForm, row }: { form: Record<st
 function ExamRequestWorkflow({ form, setForm, row }: { form: Record<string, any>; setForm: (form: Record<string, any>) => void; row?: any }) {
   const [services, setServices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState(false);
   useEffect(() => {
     let active = true;
-    api.get("/pricing/services").then((response) => {
+    api.get("/pricing/catalog").then((response) => {
       if (!active) return;
-      setServices(normalizeRows(response.data).filter((service) => {
-        if (service.active === false) return false;
-        const category = String(service.category ?? "").toUpperCase();
-        const code = String(service.code ?? "").toUpperCase();
-        return category === "LABORATOIRE" || category === "IMAGERIE" || code.startsWith("LAB:") || code.startsWith("IMAGING:");
-      }));
-    }).catch(() => active && setServices([])).finally(() => active && setLoading(false));
+      setServices(normalizeRows(response.data).filter((service) => Boolean(examServiceType(service))));
+    }).catch(() => { if (active) setCatalogError(true); }).finally(() => active && setLoading(false));
     return () => { active = false; };
   }, []);
   const exams = Array.isArray(form.exams) ? form.exams : [];
@@ -309,8 +307,7 @@ function ExamRequestWorkflow({ form, setForm, row }: { form: Record<string, any>
         <label className="text-sm font-medium">Prestation
           <Select value={exam.serviceCode ?? ""} onValueChange={(code) => {
             const service = services.find((item) => item.code === code);
-            const category = String(service?.category ?? "").toUpperCase();
-            update(index, { serviceCode: code, label: service?.name ?? code, requestType: category === "IMAGERIE" || String(code).startsWith("IMAGING:") ? "IMAGING" : "LABORATORY" });
+            update(index, { serviceCode: code, label: service?.name ?? code, requestType: service ? examServiceType(service) : "" });
           }} className="mt-2 w-full">
             <SelectOption value="">{loading ? "Chargement des prestations…" : "Choisir une prestation"}</SelectOption>
             {services.map((service) => <SelectOption key={service.id} value={service.code}>{service.name} · {service.code}</SelectOption>)}
@@ -320,7 +317,7 @@ function ExamRequestWorkflow({ form, setForm, row }: { form: Record<string, any>
         <button type="button" onClick={() => remove(index)} disabled={exams.length === 1} className="mt-7 flex size-10 items-center justify-center rounded-md border border-border text-slate-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-30" title="Retirer"><Trash2 className="size-4" /></button>
       </div>)}
     </div>
-    {!loading && !services.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">Aucune prestation de laboratoire ou d’imagerie n’est configurée. Ajoutez-les d’abord dans Tarification → Prestations.</p> : null}
+    {catalogError ? <p role="alert" className="text-sm text-destructive">Le catalogue est indisponible. Rouvrez le formulaire pour réessayer.</p> : !loading && !services.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">Aucune prestation active de laboratoire ou d’imagerie. Vérifiez la catégorie dans Tarification → Prestations.</p> : null}
     <button type="button" onClick={add} className="inline-flex h-10 items-center gap-2 rounded-md border border-blue-300 bg-white px-4 text-sm font-semibold text-blue-800 hover:bg-blue-50"><Plus className="size-4" />Ajouter un examen</button>
   </div>;
 }
@@ -796,7 +793,7 @@ function InvoiceItemsField({ value, onChange, currency }: { value: any; onChange
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    api.get("/pricing/services")
+    api.get("/pricing/catalog")
       .then((response) => mounted && setServices(normalizeRows(response.data).map((service) => ({
         code: String(service.code ?? ""),
         name: String(service.name ?? service.code ?? ""),
