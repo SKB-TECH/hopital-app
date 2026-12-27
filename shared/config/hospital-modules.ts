@@ -33,6 +33,8 @@ export const hospitalReferences: Record<string, HospitalField["reference"]> = {
   diagnosticRequestId: { endpoint: "/diagnostics/requests", labelKeys: ["requestNumber", "patientName", "actCode", "urgencyLevel"], descriptionKeys: ["requestType", "status"] },
   diagnosticSampleId: { endpoint: "/diagnostics/samples", labelKeys: ["sampleUid", "patientName", "sampleType"], descriptionKeys: ["requestNumber", "status"] },
   collectionId: { endpoint: "/blood-bank/collections?status=VALIDATED", labelKeys: ["bagNumber", "donorName", "bloodGroup", "componentType"], descriptionKeys: ["collectionAt"] },
+  transfusionRequestId: { endpoint: "/blood-bank/requests", labelKeys: ["patientName", "medicalRecordNumber", "bloodGroup", "componentType"], descriptionKeys: ["status", "neededAt"], filter: (row) => ["APPROVED", "RESERVED"].includes(String(row.status)) },
+  transfusionProductId: { endpoint: "/blood-bank/products?status=AVAILABLE", labelKeys: ["bagNumber", "bloodGroup", "componentType"], descriptionKeys: ["expiresAt"] },
   bloodProductId: { endpoint: "/blood-bank/products", labelKeys: ["bagNumber", "bloodGroup", "componentType"], descriptionKeys: ["status"] },
   donorId: { endpoint: "/blood-bank/donors", labelKeys: ["donorNumber", "firstName", "lastName", "bloodGroup"], descriptionKeys: ["phone", "status"] },
   bloodRequestId: { endpoint: "/blood-bank/requests", labelKeys: ["bloodGroup", "componentType", "quantity"], descriptionKeys: ["status", "emergency"] },
@@ -916,9 +918,10 @@ export const HOSPITAL_MODULES: HospitalModule[] = [
       dt("performedAt", "Date et heure du test"),
       select("result", "Résultat constaté", ["COMPATIBLE", "INCOMPATIBLE"], true), area("notes", "Observations"),
     ], cols("patientName", "medicalRecordNumber", "bagNumber", "result", "performedByName", "performedAt"), { canEditDetails: false }),
-    resource("transfusions", "Historique des transfusions", "/blood-bank/transfusions", [],
-      cols("patientName", "medicalRecordNumber", "bagNumber", "administeredByName", "administeredAt", "status"),
-      { canCreate: false, canUpdate: false, canEditDetails: false, view: "table" }),
+    resource("transfusions", "Transfusions", "/blood-bank/transfusions", [
+      id("transfusionRequestId", "Demande approuvée"), id("transfusionProductId", "Poche disponible"),
+    ], cols("patientName", "medicalRecordNumber", "bagNumber", "billingStatus", "status", "issuedAt", "administeredAt", "administeredByName"),
+      { canEditDetails: false, description: "Réservez une poche avec une épreuve compatible, puis confirmez sa délivrance après le paiement." }),
   ] },
   { key: "surgery", title: "Chirurgie / Bloc Opératoire", shortTitle: "Chirurgie", description: "Demandes chirurgicales, salles, intervention, récupération et compte rendu.", group: "operations", resources: [
     dashboard("dashboard", "Tableau de bord bloc", "/surgery/dashboard", ["surgeriesToday", "emergencySurgeries", "operatingRoomsOccupied", "materialMismatches", "averageSurgeryDurationMinutes", "roomControl", "upcomingSlots", "surgicalTeamUtilization", "surgerySuccessRate", "pendingRequests", "activeRecoveries"], "Vue temps réel du bloc opératoire, sécurité OMS et comptage matériel."),

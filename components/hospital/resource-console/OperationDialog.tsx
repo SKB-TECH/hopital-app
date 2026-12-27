@@ -177,7 +177,9 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             </div>
             <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextStatuses(operation.endpoint ?? "", operation.row?.status ?? operation.row?.result)} />
             {operation.endpoint === "/nursing/medications" && form.status === "ADMINISTERED" ? <TextField type="datetime-local" label="Administré le" value={form.administeredAt} onChange={(value) => setForm({ ...form, administeredAt: value })} /> : null}
-            <TextAreaField label="Notes / justification" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
+            {operation.endpoint !== "/blood-bank/transfusions" || form.status === "REACTION" ? (
+              <TextAreaField label={operation.endpoint === "/blood-bank/transfusions" ? "Réaction observée" : "Notes / justification"} value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
+            ) : null}
           </> : null}
           {operation.kind === "recycle-claim" || operation.kind === "transfer-claim-to-patient" ? (
             <div className="rounded border border-border p-4">

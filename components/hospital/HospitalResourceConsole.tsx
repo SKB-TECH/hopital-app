@@ -398,6 +398,9 @@ export default function HospitalResourceConsole() {
         throw new Error(locale === "en" ? "Select a patient or mark the identity as unknown." : "Sélectionnez un patient ou cochez Identité inconnue.");
       }
       let payload = cleanPayload(form, effectiveFields);
+      if (selected.endpoint === "/blood-bank/transfusions") {
+        payload = { bloodRequestId: payload.transfusionRequestId, bloodProductId: payload.transfusionProductId };
+      }
       if (selected.endpoint === "/icu/observations") {
         const { patientId, admissionId, recordedAt, ...measurements } = payload;
         if (!Object.keys(measurements).length) throw new Error("Renseignez au moins une mesure ou une observation.");
@@ -701,7 +704,7 @@ export default function HospitalResourceConsole() {
         const statusField = operation.endpoint === "/blood-bank/crossmatches" ? "result" : "status";
         const payload: Record<string, any> = { [statusField]: operationForm.status };
         if (operation.endpoint === "/nursing/medications" && operationForm.administeredAt) payload.administeredAt = operationForm.administeredAt;
-        if (operation.row && Object.prototype.hasOwnProperty.call(operation.row, "notes") && operationForm.notes) payload.notes = operationForm.notes;
+        if ((operation.endpoint === "/blood-bank/transfusions" || Object.prototype.hasOwnProperty.call(operation.row, "notes")) && operationForm.notes) payload.notes = operationForm.notes;
         await api.patch(`${operation.endpoint}/${operation.row.id}`, payload);
         toast.success("Statut mis à jour.");
       }
@@ -1304,6 +1307,8 @@ function friendlyAiError(error: any) {
 
 function allowsResourceEdit(endpoint: string, status: unknown) {
   if (endpoint === "/blood-bank/collections") return status === "COLLECTED";
+  if (endpoint === "/blood-bank/products") return status === "AVAILABLE";
+  if (endpoint === "/blood-bank/requests") return ["REQUESTED", "APPROVED"].includes(String(status));
   if (endpoint === "/pricing/price-lists") return status === "DRAFT";
   if (endpoint === "/accounting/entries") return status === "DRAFT";
   if (endpoint === "/accounting/pilotage/depenses") return status !== "PAID";
@@ -2240,6 +2245,10 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
     if (key === "errorCode" && !value) return row.status === "REJECTED" ? "Code non renseigné" : "Sans rejet";
     if (["patientName", "medicalRecordNumber", "providerName", "invoiceNumber", "policyNumber"].includes(key) && (!value || value === "NON_RENSEIGNE")) return "Non renseigné";
   }
+  if (key === "status" && row?.bloodRequestId && row?.bloodProductId && Object.prototype.hasOwnProperty.call(row, "administeredAt") && locale !== "en") {
+    if (row.status === "ORDERED") return "Poche réservée";
+    if (row.status === "ISSUED") return "Poche délivrée";
+  }
   if (["heartRate", "respiratoryRate", "spo2"].includes(key) && row?.measurements?.[key] != null) {
     return formatValue(row.measurements[key]);
   }
@@ -2651,7 +2660,14 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
   }
   if ((endpoint === "/reception/check-in" || endpoint === "/reception/walk-in-ticket") && String(row?.status ?? "").toUpperCase() === "IN_PROGRESS") actions.push({ kind: "close-queue", label: "Clôturer le passage", icon: CheckCircle2 });
   const status = endpoint === "/blood-bank/crossmatches" ? row?.result : row?.status;
-  if (status && !["/nursing/medications", "/nursing/tasks"].includes(endpoint) && nextStatuses(endpoint, status).length) {
+  if (endpoint === "/blood-bank/transfusions" && row?.bloodRequestId) {
+    const label = status === "ORDERED" && row.billingStatus === "PAYE" ? "Confirmer la délivrance"
+      : status === "ISSUED" && row.billingStatus === "PAYE" ? "Confirmer l’administration"
+      : status === "ADMINISTERED" ? "Signaler une réaction" : "";
+    if (label) actions.push({ kind: "change-status", label, icon: CheckCircle2 });
+  }
+
+  if (status && !["/nursing/medications", "/nursing/tasks", "/blood-bank/transfusions"].includes(endpoint) && nextStatuses(endpoint, status).length) {
     actions.push({ kind: "change-status", label: endpoint === "/blood-bank/crossmatches" ? "Saisir le résultat" : "Changer le statut", icon: CheckCircle2 });
   }
   return actions;
