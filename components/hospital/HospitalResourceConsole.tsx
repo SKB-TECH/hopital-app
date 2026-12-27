@@ -1891,9 +1891,23 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
   const [accentColor, setAccentColor] = useState("#0ea5c6");
   const fullName = employeeFullName(row);
   const photo = employeePhotoUrl(row);
+  const [codes, setCodes] = useState<{ qrCode: string; barcode: string } | null>(null);
+  const [codesError, setCodesError] = useState("");
+  const [codeRetry, setCodeRetry] = useState(0);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setCodes(null);
+    setCodesError("");
+    api.get(`/hr/employees/${row.id}/badge-codes`, { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setCodes(data); })
+      .catch((error) => { if (!request.signal.aborted) setCodesError(readError(error)); });
+    return () => request.abort();
+  }, [row.id, codeRetry]);
 
   const printBadge = () => {
-    const html = employeeBadgeHtml(row, { primaryColor, accentColor }, currentTenantPrintBrand().name);
+    if (!codes) return;
+    const html = employeeBadgeHtml(row, { primaryColor, accentColor }, currentTenantPrintBrand().name, codes);
     const frame = document.createElement("iframe");
     frame.style.position = "fixed";
     frame.style.right = "0";
@@ -1927,8 +1941,8 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
 
         <div className="grid gap-6 p-7 lg:grid-cols-[1fr_320px]">
           <div className="grid gap-5 md:grid-cols-2">
-            <BadgePreviewSide row={row} primaryColor={primaryColor} accentColor={accentColor} side="front" photo={photo} />
-            <BadgePreviewSide row={row} primaryColor={primaryColor} accentColor={accentColor} side="back" photo={photo} />
+            <BadgePreviewSide row={row} primaryColor={primaryColor} accentColor={accentColor} side="front" photo={photo} codeImage={codes?.barcode} />
+            <BadgePreviewSide row={row} primaryColor={primaryColor} accentColor={accentColor} side="back" photo={photo} codeImage={codes?.qrCode} />
           </div>
           <aside className="h-fit border border-border bg-muted/55 p-5">
             <h3 className="text-lg font-black text-slate-950">Couleurs d’impression</h3>
@@ -1953,7 +1967,8 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
                   <button key={color} type="button" onClick={() => setPrimaryColor(color)} className="h-10 border border-border" style={{ background: color }} title={color} />
                 ))}
               </div>
-              <button onClick={printBadge} className="mt-2 inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-5 text-sm font-black text-white hover:bg-blue-800">
+              {codesError && <div role="alert" className="text-sm text-destructive">{codesError} <button type="button" className="underline" onClick={() => setCodeRetry((value) => value + 1)}>Réessayer</button></div>}
+              <button onClick={printBadge} disabled={!codes} className="mt-2 inline-flex h-12 items-center justify-center gap-2 bg-blue-700 px-5 text-sm font-black text-white hover:bg-blue-800 disabled:opacity-50">
                 <Printer className="size-4" />
                 Imprimer en recto-verso
               </button>
@@ -1966,7 +1981,7 @@ function EmployeeBadgeDialog({ row, onClose }: { row: any; onClose: () => void }
   );
 }
 
-function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row: any; primaryColor: string; accentColor: string; side: "front" | "back"; photo: string }) {
+function BadgePreviewSide({ row, primaryColor, accentColor, side, photo, codeImage }: { row: any; primaryColor: string; accentColor: string; side: "front" | "back"; photo: string; codeImage?: string }) {
   const fullName = employeeFullName(row);
   const initials = fullName.split(/\s+/).map((part: string) => part[0]).join("").slice(0, 2).toUpperCase();
   return (
@@ -1989,7 +2004,7 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
             <p>Email : {row.email || "-"}</p>
           </div>
           <div className="absolute bottom-5 left-5 right-5 h-9 border border-white bg-card">
-            <div className="h-full w-full" style={{ background: barcodeBackground(primaryColor) }} />
+            {codeImage && <img src={codeImage} alt="Code-barres du badge" className="h-full w-full object-contain" />}
           </div>
         </div>
       ) : (
@@ -2012,14 +2027,14 @@ function BadgePreviewSide({ row, primaryColor, accentColor, side, photo }: { row
             <p>Date d’émission: {new Date().toLocaleDateString("fr-FR")}</p>
             <p>Expiration: {badgeExpiryDate()}</p>
           </div>
-          <div className="relative z-10 mt-10 border-t border-slate-300 pt-3 text-center text-xs font-semibold">Signature autorisée</div>
+          <div className="relative z-10 mt-4 flex items-center gap-3 border-t border-slate-300 pt-3 text-xs font-semibold">{codeImage && <img src={codeImage} alt="QR code du badge" className="size-14 bg-white object-contain" />}Signature autorisée</div>
         </div>
       )}
     </div>
   );
 }
 
-function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor: string }, hospital: string) {
+function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor: string }, hospital: string, codes: { qrCode: string; barcode: string }) {
   const fullName = employeeFullName(row);
   const photo = employeePhotoUrl(row);
   const initials = fullName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
@@ -2027,7 +2042,6 @@ function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor:
   const accent = safeColor(theme.accentColor, "#0ea5c6");
   const issued = new Date().toLocaleDateString("fr-FR");
   const expires = badgeExpiryDate();
-  const barcode = barcodeBackground(primary);
   return `<!doctype html><html><head><meta charset="utf-8" /><title>Badge ${escapeHtml(fullName)}</title><style>
     @page{size:A4;margin:0}
     *{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a}
@@ -2041,19 +2055,19 @@ function employeeBadgeHtml(row: any, theme: { primaryColor: string; accentColor:
     .name{position:relative;z-index:2;margin-top:5mm;background:rgba(255,255,255,.96);color:#06143d;text-align:center;padding:3mm}
     .name strong{display:block;font-size:13pt;line-height:1.05;text-transform:uppercase}.name span{display:block;margin-top:1mm;color:${primary};font-size:7pt;font-weight:900;text-transform:uppercase}
     .infos{position:relative;z-index:2;margin-top:6mm;font-size:7pt;line-height:1.8;font-weight:700}
-    .barcode{position:absolute;left:5mm;right:5mm;bottom:5mm;height:9mm;border:1px solid #fff;background:#fff}.barcode div{height:100%;background:${barcode}}
+    .barcode{position:absolute;left:5mm;right:5mm;bottom:5mm;height:9mm;background:#fff}.barcode img{width:100%;height:100%;object-fit:contain}.qr{position:absolute;left:6mm;bottom:5mm;width:15mm;height:15mm;background:#fff}.back .terms{margin-top:12mm}.back .dates{margin-top:5mm}.back .sign{position:absolute;left:23mm;right:6mm;bottom:8mm;margin:0}
     .back{padding:6mm}.corner-a{position:absolute;left:0;top:0;width:23mm;height:23mm;background:${accent};clip-path:polygon(0 0,100% 0,0 100%)}.corner-b{position:absolute;right:0;bottom:0;width:28mm;height:28mm;background:${primary};clip-path:polygon(100% 0,100% 100%,0 100%)}
     .brand{position:relative;z-index:2;text-align:right}.brand strong{font-size:14pt}.brand span{display:block;font-size:6pt;font-weight:900;text-transform:uppercase;color:#64748b}
     .terms{position:relative;z-index:2;margin-top:18mm}.terms h3{margin:0;font-size:8pt;text-transform:uppercase;color:#64748b}.terms ul{margin:4mm 0 0 0;padding:0;list-style:none;font-size:6.8pt;line-height:1.45;color:#475569}.terms li{margin-bottom:2.3mm}.dates{position:relative;z-index:2;margin-top:9mm;font-size:7pt;line-height:1.7;font-weight:700;color:#334155}.sign{position:relative;z-index:2;margin-top:9mm;padding-top:3mm;border-top:1px solid #cbd5e1;text-align:center;font-size:6.8pt}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge{box-shadow:none}}
   </style></head><body>
     <main class="print-page">
-    <section class="badge front"><div class="ring"></div><div class="photo">${photo ? `<img src="${escapeAttr(photo)}" />` : escapeHtml(initials)}</div><div class="name"><strong>${escapeHtml(fullName)}</strong><span>${escapeHtml(row.position || row.department || "Personnel hospitalier")}</span></div><div class="infos"><div>ID : ${escapeHtml(row.employeeNumber || row.badgeNumber || "-")}</div><div>Tél : ${escapeHtml(row.phone || "-")}</div><div>Email : ${escapeHtml(row.email || "-")}</div></div><div class="barcode"><div></div></div></section>
+    <section class="badge front"><div class="ring"></div><div class="photo">${photo ? `<img src="${escapeAttr(photo)}" />` : escapeHtml(initials)}</div><div class="name"><strong>${escapeHtml(fullName)}</strong><span>${escapeHtml(row.position || row.department || "Personnel hospitalier")}</span></div><div class="infos"><div>ID : ${escapeHtml(row.employeeNumber || row.badgeNumber || "-")}</div><div>Tél : ${escapeHtml(row.phone || "-")}</div><div>Email : ${escapeHtml(row.email || "-")}</div></div><div class="barcode"><img src="${escapeAttr(codes.barcode)}" alt="Code-barres"></div></section>
     </main>
     <main class="print-page">
-    <section class="badge back"><div class="corner-a"></div><div class="corner-b"></div><div class="brand"><strong>${escapeHtml(hospital)}</strong><span>Personnel hospitalier</span></div><div class="terms"><h3>Conditions</h3><ul><li>Badge personnel obligatoire dans les zones hospitalières.</li><li>En cas de perte, informer immédiatement l’administration.</li><li>Ce badge reste propriété de l’établissement.</li></ul></div><div class="dates"><div>Date d’émission: ${escapeHtml(issued)}</div><div>Expiration: ${escapeHtml(expires)}</div></div><div class="sign">Signature autorisée</div></section>
+    <section class="badge back"><div class="corner-a"></div><div class="corner-b"></div><div class="brand"><strong>${escapeHtml(hospital)}</strong><span>Personnel hospitalier</span></div><div class="terms"><h3>Conditions</h3><ul><li>Badge personnel obligatoire dans les zones hospitalières.</li><li>En cas de perte, informer immédiatement l’administration.</li><li>Ce badge reste propriété de l’établissement.</li></ul></div><div class="dates"><div>Date d’émission: ${escapeHtml(issued)}</div><div>Expiration: ${escapeHtml(expires)}</div></div><img class="qr" src="${escapeAttr(codes.qrCode)}" alt="QR code"><div class="sign">Signature autorisée</div></section>
     </main>
-  <script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`;
+  </body></html>`;
 }
 
 function employeeFullName(row: any): string {
@@ -2072,10 +2086,6 @@ function badgeExpiryDate() {
   const date = new Date();
   date.setFullYear(date.getFullYear() + 3);
   return date.toLocaleDateString("fr-FR");
-}
-
-function barcodeBackground(color: string) {
-  return `repeating-linear-gradient(90deg,${safeColor(color, "#0f4c9f")} 0 2px,#fff 2px 4px,${safeColor(color, "#0f4c9f")} 4px 5px,#fff 5px 8px)`;
 }
 
 function safeColor(value: string, fallback: string) {

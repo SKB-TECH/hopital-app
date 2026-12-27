@@ -2,10 +2,10 @@
 
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, BadgeCheck, Clock3, Loader2, LogIn, LogOut, Search, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Clock3, Loader2, LogIn, LogOut, ScanLine, Search, ShieldCheck, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/shared/lib/http/api";
 
@@ -60,6 +60,12 @@ export default function AttendanceKioskPage() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
   const [badgeUid, setBadgeUid] = useState("");
+  const [verifiedBadge, setVerifiedBadge] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [lookupPending, setLookupPending] = useState(false);
+  const lookupLock = useRef(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const badgeInput = useRef<HTMLInputElement>(null);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [posting, setPosting] = useState(false);
   const [lastEvent, setLastEvent] = useState<AttendanceEvent | null>(null);
@@ -92,6 +98,63 @@ export default function AttendanceKioskPage() {
     }
   }
 
+  async function lookupBadge(raw: string) {
+    const code = raw.trim();
+    if (!code || lookupLock.current) return;
+    lookupLock.current = true;
+    setLookupPending(true);
+    setSelectedEmployee(null);
+    setVerifiedBadge("");
+    try {
+      const { data } = await api.get<Employee>("/hr/attendance-events/badge/lookup", { params: { code } });
+      setSelectedEmployee(data);
+      setBadgeUid(code);
+      setVerifiedBadge(code);
+    } catch (error) {
+      toast.error(userErrorMessage(error, { fallback: "Carte de service introuvable." }));
+    } finally {
+      lookupLock.current = false;
+      setLookupPending(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!scanning) return;
+    type Detector = { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> };
+    const CameraDetector = (window as Window & { BarcodeDetector?: new (options: { formats: string[] }) => Detector }).BarcodeDetector;
+    let cancelled = false;
+    let stream: MediaStream | undefined;
+    let frame = 0;
+    async function start() {
+      try {
+        if (!CameraDetector || !navigator.mediaDevices?.getUserMedia) throw new Error("La lecture par caméra est indisponible sur ce navigateur. Utilisez un lecteur USB ou saisissez le code.");
+        const detector = new CameraDetector({ formats: ["qr_code", "code_128", "code_39", "ean_13", "ean_8"] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
+        if (cancelled || !video.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+        video.current.srcObject = stream;
+        await video.current.play();
+        const scan = async () => {
+          if (cancelled || !video.current) return;
+          const [match] = await detector.detect(video.current).catch(() => []);
+          if (cancelled) return;
+          if (match?.rawValue) {
+            setScanning(false);
+            setBadgeUid(match.rawValue);
+            void lookupBadge(match.rawValue);
+          } else frame = window.setTimeout(() => void scan(), 150);
+        };
+        void scan();
+      } catch (error) {
+        if (!cancelled) {
+          toast.error(error instanceof Error && !CameraDetector ? error.message : "Caméra inaccessible. Utilisez un lecteur USB ou saisissez le code.");
+          setScanning(false);
+        }
+      }
+    }
+    void start();
+    return () => { cancelled = true; window.clearTimeout(frame); stream?.getTracks().forEach((track) => track.stop()); };
+  }, [scanning]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!selectedEmployee?.id) {
@@ -104,7 +167,7 @@ export default function AttendanceKioskPage() {
         employeeId: selectedEmployee.id,
         eventAt: new Date().toISOString(),
         type: mode,
-        source: "MANUAL",
+        source: verifiedBadge ? "BADGE" : "MANUAL",
         badgeUid: badgeUid || selectedEmployee.badgeNumber || selectedEmployee.employeeNumber || undefined,
         deviceId: "FRONT_DESK_ATTENDANCE_KIOSK",
         metadata: {
@@ -126,6 +189,8 @@ export default function AttendanceKioskPage() {
       setEmployees([]);
       setSelectedEmployee(null);
       setBadgeUid("");
+      setVerifiedBadge("");
+      badgeInput.current?.focus();
     } catch (error: any) {
       toast.error(userErrorMessage(error, { fallback: "Impossible d’enregistrer le pointage." }));
     } finally {
@@ -193,7 +258,7 @@ export default function AttendanceKioskPage() {
             {!!employees.length && (
               <div className="grid max-h-80 gap-2 overflow-auto border border-border bg-muted/55 p-2">
                 {employees.map((employee) => (
-                  <button key={employee.id} type="button" onClick={() => setSelectedEmployee(employee)} className={`grid gap-1 border px-4 py-4 text-left ${selectedEmployee?.id === employee.id ? "border-blue-700 bg-blue-50 text-blue-900" : "border-border bg-card hover:border-blue-300"}`}>
+                  <button key={employee.id} type="button" onClick={() => { setSelectedEmployee(employee); setVerifiedBadge(""); setBadgeUid(""); }} className={`grid gap-1 border px-4 py-4 text-left ${selectedEmployee?.id === employee.id ? "border-blue-700 bg-blue-50 text-blue-900" : "border-border bg-card hover:border-blue-300"}`}>
                     <span className="text-lg font-black">{employeeLabel(employee)}</span>
                     <span className="text-sm font-bold text-muted-foreground">
                       {[employee.employeeNumber, employee.department, employee.position].filter(Boolean).join(" · ") || "Dossier employé"}
@@ -203,10 +268,15 @@ export default function AttendanceKioskPage() {
               </div>
             )}
 
-            <label className="grid gap-2">
-              <span className="text-xs font-black uppercase text-muted-foreground">Badge ou référence</span>
-              <input value={badgeUid} onChange={(event) => setBadgeUid(event.target.value)} className="rounded-md h-14 border border-slate-300 px-4 text-lg font-bold outline-none focus:border-ring" placeholder="Optionnel si badge absent" />
-            </label>
+            <div className="space-y-2">
+              <label htmlFor="attendance-badge" className="text-sm font-semibold">Carte de service · QR code ou code-barres</label>
+              <div className="flex flex-wrap gap-2">
+                <input id="attendance-badge" ref={badgeInput} value={badgeUid} maxLength={128} autoComplete="off" disabled={lookupPending || posting} onChange={(event) => { setBadgeUid(event.target.value); if (verifiedBadge) setSelectedEmployee(null); setVerifiedBadge(""); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void lookupBadge(badgeUid); } }} className="h-12 min-w-32 flex-1 rounded-md border border-border bg-card px-3 outline-none focus:border-ring" placeholder="Scanner la carte ou saisir son code" />
+                <button type="button" disabled={!badgeUid.trim() || lookupPending || posting} onClick={() => void lookupBadge(badgeUid)} className="rounded-md border border-border px-3 text-sm font-semibold disabled:opacity-50">{lookupPending ? "Recherche…" : "Identifier"}</button>
+                <button type="button" disabled={lookupPending || posting} onClick={() => setScanning(!scanning)} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-semibold"><ScanLine className="size-4" />{scanning ? "Fermer la caméra" : "Scanner avec la caméra"}</button>
+              </div>
+              {scanning && <video ref={video} muted playsInline className="max-h-56 w-full rounded-lg bg-black object-contain" aria-label="Aperçu de la caméra" />}
+            </div>
 
             <div className="border border-blue-100 bg-blue-50 p-5">
               <p className="text-xs font-black uppercase text-blue-700">Sélection</p>
@@ -214,7 +284,7 @@ export default function AttendanceKioskPage() {
               {selectedEmployee && <p className="mt-1 text-sm font-bold text-slate-600">{[selectedEmployee.employeeNumber, selectedEmployee.department, selectedEmployee.position].filter(Boolean).join(" · ")}</p>}
             </div>
 
-            <button type="submit" disabled={posting || !selectedEmployee} className="flex h-16 items-center justify-center gap-3 bg-blue-700 text-xl font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300">
+            <button type="submit" disabled={posting || lookupPending || !selectedEmployee} className="flex h-16 items-center justify-center gap-3 bg-blue-700 text-xl font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300">
               {posting ? <Loader2 className="h-6 w-6 animate-spin" /> : <ShieldCheck className="h-6 w-6" />}
               Valider le pointage
             </button>
