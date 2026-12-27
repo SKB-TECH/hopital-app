@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ImagePlus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Expand, ImagePlus, Loader2, Upload } from "lucide-react";
 import { api } from "@/shared/lib/http/api";
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,9 @@ export function ImagingImagePanel({ orderId, canUpload }: { orderId: string; can
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const endpoint = `/imaging/orders/${orderId}/exam-image`;
 
   useEffect(() => {
@@ -19,13 +22,14 @@ export function ImagingImagePanel({ orderId, canUpload }: { orderId: string; can
     let objectUrl = "";
     setUrl("");
     setLoading(true);
+    setLoadFailed(false);
     api.get<Blob>(endpoint, { responseType: "blob", signal: request.signal }).then(({ data }) => {
       if (request.signal.aborted) return;
       objectUrl = URL.createObjectURL(data);
       setUrl(objectUrl);
     }).catch((failure) => {
       if (!request.signal.aborted && failure?.response?.status !== 404) {
-        setError("Impossible de charger l’image de l’examen.");
+        setLoadFailed(true);
       }
     }).finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => {
@@ -35,6 +39,7 @@ export function ImagingImagePanel({ orderId, canUpload }: { orderId: string; can
   }, [endpoint, revision]);
 
   async function upload(image: File) {
+    if (!canUpload || uploading) return;
     setError("");
     if (!["image/png", "image/jpeg"].includes(image.type) || image.size > 3_000_000) {
       setError("Choisissez une image JPEG ou PNG de 3 Mo maximum.");
@@ -53,21 +58,42 @@ export function ImagingImagePanel({ orderId, canUpload }: { orderId: string; can
     }
   }
 
-  return <section className="space-y-3 rounded-lg border bg-card p-4">
-    <h3 className="flex items-center gap-2 font-semibold"><ImagePlus className="size-4" />Image de l’examen</h3>
-    {loading ? <p role="status" className="text-sm text-muted-foreground">Chargement…</p> : url
-      ? <img src={url} alt="Image jointe à l’examen d’imagerie" className="max-h-96 w-full rounded border bg-muted object-contain" />
-      : <p className="text-sm text-muted-foreground">Aucune image jointe.</p>}
-    {canUpload && <div className="space-y-2">
-      <label className="block text-sm font-medium" htmlFor={`exam-image-${orderId}`}>{uploading ? "Téléversement…" : url ? "Remplacer l’image" : "Joindre une image"}</label>
-      <input id={`exam-image-${orderId}`} type="file" accept="image/png,image/jpeg" disabled={uploading} className="w-full text-sm file:mr-3 file:rounded-md file:border file:bg-card file:px-3 file:py-2" onChange={(event) => {
+  return <section className="overflow-hidden rounded-xl border bg-card">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5">
+      <div className="flex items-center gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10"><ImagePlus className="size-5" aria-hidden /></span>
+        <h3 className="text-sm font-semibold sm:text-base">Image de l’examen</h3>
+      </div>
+      {url && <div className="flex flex-wrap gap-2">
+        {canUpload && <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => input.current?.click()}>{uploading ? "Téléversement…" : "Remplacer"}</Button>}
+        <Button size="sm" variant="outline" asChild><a href={url} target="_blank" rel="noopener noreferrer"><Expand className="size-4" />Ouvrir en grand</a></Button>
+      </div>}
+    </header>
+    <div className="space-y-3 p-4 sm:p-5">
+      {canUpload && <input ref={input} type="file" accept="image/png,image/jpeg" disabled={uploading} className="hidden" onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
         if (file) void upload(file);
-      }} />
-      <p className="text-xs text-muted-foreground">JPEG ou PNG · 3 Mo maximum</p>
-    </div>}
-    {url && <Button size="sm" variant="outline" asChild><a href={url} target="_blank" rel="noopener noreferrer">Ouvrir en grand</a></Button>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      }} />}
+      {loading ? <p role="status" className="flex items-center gap-2 rounded-lg bg-muted/40 px-4 py-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />Chargement de l’image…</p>
+        : loadFailed ? <div className="flex flex-wrap items-center gap-3"><p role="alert" className="text-sm text-destructive">Impossible de charger l’image de l’examen.</p><Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Réessayer</Button></div>
+        : url ? <img src={url} alt="Image jointe à l’examen d’imagerie" className="max-h-96 w-full rounded-lg border bg-muted/40 object-contain" />
+        : canUpload ? <div
+          className={`flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-7 text-center transition-colors ${dragOver ? "border-primary bg-primary/10" : "border-border bg-muted/30"}`}
+          onDragOver={(event) => { event.preventDefault(); if (!uploading) setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragOver(false);
+            if (event.dataTransfer.files.length === 1) void upload(event.dataTransfer.files[0]);
+            else if (event.dataTransfer.files.length > 1) setError("Joignez une seule image par examen.");
+          }}>
+          {uploading ? <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden /> : <Upload className="size-6 text-muted-foreground" aria-hidden />}
+          <p className="text-sm font-medium">{uploading ? "Téléversement de l’image…" : "Déposez l’image de l’examen ici"}</p>
+          <p className="text-xs text-muted-foreground">JPEG ou PNG · 3 Mo maximum</p>
+          <Button type="button" size="sm" className="mt-1" disabled={uploading} onClick={() => input.current?.click()}>Choisir une image</Button>
+        </div> : <p className="rounded-lg bg-muted/30 p-4 text-sm text-muted-foreground">Aucune image jointe.</p>}
+      {error && <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
+    </div>
   </section>;
 }
