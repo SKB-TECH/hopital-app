@@ -10,6 +10,7 @@ export function formatPatientValue(value: any): string {
   if (isUuid(value)) return "Référence interne";
   if (value instanceof Date) return formatDate(value);
   if (typeof value === "string" && isIsoDate(value)) return formatDate(new Date(value));
+  if (typeof value === "string" && /<\/?(?:b|strong|i|em|u|s|span|div|p|br|ul|ol|li|a|h[1-6]|blockquote)\b[^>]*>/i.test(value)) return stripHtml(value) || "-";
   if (Array.isArray(value)) {
     if (value.length && value.every(isUuid)) return `${value.length} référence${value.length > 1 ? "s" : ""} interne${value.length > 1 ? "s" : ""}`;
     return value.map(formatPatientValue).filter((item) => item !== "-").join(", ") || "-";
@@ -21,7 +22,8 @@ export function formatPatientValue(value: any): string {
 }
 
 export function isTechnicalPatientColumn(key: string) {
-  return key === "id" || key === "organizationId" || key === "organization_id" || key === "deletedAt" || key === "deleted_at" || key.endsWith("Id") || key.endsWith("Ids") || key.endsWith("_id") || key.endsWith("_ids");
+  return ["id", "version", "orderedBy", "requestedBy", "performedBy", "validatedBy", "collectedBy", "administeredBy", "recordedBy", "issuedBy"].includes(key)
+    || /(?:Id|Ids|_id|_ids|_by)$/.test(key) || ["deletedAt", "deleted_at"].includes(key);
 }
 
 export function labelPatientColumn(key: string): string {
@@ -29,6 +31,17 @@ export function labelPatientColumn(key: string): string {
     patientName: "Patient",
     medicalRecordNumber: "N° dossier",
     practitionerName: "Médecin",
+    orderedByName: "Demandé par",
+    requestedByName: "Demandé par",
+    performedByName: "Réalisé par",
+    validatedByName: "Validé par",
+    collectedByName: "Prélevé par",
+    administeredByName: "Administré par",
+    recordedByName: "Saisi par",
+    issuedByName: "Émis par",
+    modality: "Modalité",
+    bodyPart: "Zone examinée",
+    indication: "Indication clinique",
     prescriberName: "Prescripteur",
     attendingPractitionerName: "Médecin traitant",
     chiefComplaint: "Motif",
@@ -57,7 +70,7 @@ export function labelPatientColumn(key: string): string {
 }
 
 export function readablePatientColumns(rows: any[]): string[] {
-  const priority = ["medicalRecordNumber", "patientName", "practitionerName", "prescriberName", "attendingPractitionerName", "chiefComplaint", "title", "type", "status", "assessment", "plan", "ward", "bedCode", "room", "invoiceNumber", "total", "balanceDue", "currency", "createdAt", "startedAt", "admittedAt"];
+  const priority = ["medicalRecordNumber", "patientName", "orderedByName", "requestedByName", "modality", "bodyPart", "practitionerName", "prescriberName", "attendingPractitionerName", "chiefComplaint", "title", "type", "status", "assessment", "plan", "ward", "bedCode", "room", "invoiceNumber", "total", "balanceDue", "currency", "createdAt", "startedAt", "admittedAt"];
   const keys = Array.from(new Set(rows.flatMap((row) => Object.keys(row)).filter((key) => !isTechnicalPatientColumn(key))));
   return keys.sort((a, b) => {
     const ai = priority.indexOf(a);
@@ -92,5 +105,14 @@ function formatDate(date: Date) {
 }
 
 function stripHtml(value: string): string {
-  return value.replace(/<\s*br\s*\/?>/gi, "\n").replace(/<\s*\/div\s*>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").split("\n").map((line) => line.trim()).filter(Boolean).join(" · ");
+  return value
+    .replace(/<\s*br\s*\/?>|<\s*\/(?:div|p|li|h[1-6]|blockquote)\s*>/gi, "\n")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, "&")
+    .split("\n").map((line) => line.trim()).filter(Boolean).join(" · ");
 }

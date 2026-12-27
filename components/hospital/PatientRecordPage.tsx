@@ -88,7 +88,7 @@ export default function PatientRecordPage() {
               <PatientRecordNavigation active={active} sections={sections} onChange={setActive} />
               <section className="min-w-0 p-5 sm:p-6">
                 {active === "contacts" ? <PatientRecordContacts patient={patient} locale={locale} /> : active === "summary" ? (
-                  <PatientRecordSummary patient={patient} data={data} locale={locale} />
+                  <PatientRecordSummary patient={patient} data={data} locale={locale} onNavigate={setActive} />
                 ) : (
                   <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} locale={locale} />
                 )}

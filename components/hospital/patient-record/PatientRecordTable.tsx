@@ -18,7 +18,7 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
       ? rows.filter((row) => columns.some((column) => String(formatPatientValue(row[column]) ?? "").toLocaleLowerCase(locale).includes(normalizedQuery)))
       : rows;
     if (!sortColumn) return matchingRows;
-    return [...matchingRows].sort((left, right) => String(left?.[sortColumn] ?? "").localeCompare(String(right?.[sortColumn] ?? ""), locale, { numeric: true, sensitivity: "base" }) * (sortDirection === "asc" ? 1 : -1));
+    return [...matchingRows].sort((left, right) => formatPatientValue(left?.[sortColumn]).localeCompare(formatPatientValue(right?.[sortColumn]), locale, { numeric: true, sensitivity: "base" }) * (sortDirection === "asc" ? 1 : -1));
   }, [columns, locale, query, rows, sortColumn, sortDirection]);
   const invoice = billing && invoiceSelection?.title === title && displayedRows.includes(invoiceSelection.row) ? invoiceSelection.row : null;
 
