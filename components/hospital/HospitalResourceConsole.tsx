@@ -563,6 +563,10 @@ export default function HospitalResourceConsole() {
         setPosting(false);
         return;
       }
+      if (operation.kind === "void-transfusion-invoice" && operation.row?.id) {
+        await api.patch(`/billing/invoices/${operation.row.id}/void-transfusion`, { reason: String(operationForm.notes).trim() });
+        toast.success("Facture annulée. La banque de sang peut libérer la poche.");
+      }
       if (operation.kind === "pay-invoice" && operation.row?.id) {
         const paymentEndpoint = operation.endpoint === "/pharmacy/sales"
           ? `/pharmacy/sales/${operation.row.id}/payments`
@@ -2252,6 +2256,7 @@ function displayCell(row: any, key: string, referenceLabels: Record<string, Reco
   if (key === "status" && row?.bloodRequestId && row?.bloodProductId && Object.prototype.hasOwnProperty.call(row, "administeredAt") && locale !== "en") {
     if (row.status === "ORDERED") return "Poche réservée";
     if (row.status === "ISSUED") return "Poche délivrée";
+    return hospitalValueLabel(String(row.status ?? ""), locale);
   }
   if (["heartRate", "respiratoryRate", "spo2"].includes(key) && row?.measurements?.[key] != null) {
     return formatValue(row.measurements[key]);
@@ -2525,6 +2530,7 @@ function formatFileSize(value: any) {
 
 const hiddenDetailKeys = new Set([
   "canCancelReservation",
+  "canVoidTransfusionInvoice",
   "id",
   "organizationId",
   "organization_id",
@@ -2620,7 +2626,12 @@ function getModuleActions(endpoint: string): OperationAction[] {
 
 function getRowActions(endpoint: string, row: any): OperationAction[] {
   if (endpoint === "/hr/employees") return [{ kind: "print-employee-badge", label: "Imprimer badge", icon: IdCard }];
-  if (endpoint === "/billing/invoices") return canPayInvoice(row) ? [{ kind: "pay-invoice", label: "Encaisser", icon: CreditCard }] : [];
+  if (endpoint === "/billing/invoices") {
+    const invoiceActions: OperationAction[] = [];
+    if (canPayInvoice(row)) invoiceActions.push({ kind: "pay-invoice", label: "Encaisser", icon: CreditCard });
+    if (row.canVoidTransfusionInvoice === true) invoiceActions.push({ kind: "void-transfusion-invoice", label: "Annuler la facture de transfusion", icon: X });
+    return invoiceActions;
+  }
   if (endpoint === "/pharmacy/sales" && canPayPharmacySale(row)) return [{ kind: "pay-invoice", label: "Encaisser", icon: CreditCard }];
   const actions: OperationAction[] = [];
   if (endpoint.startsWith("/pricing/service-requests") && String(row?.category ?? "").toUpperCase() === "CONSULTATION" && String(row?.paymentStatus ?? "").toUpperCase() === "PAID" && String(row?.serviceStatus ?? "").toUpperCase() !== "STARTED") actions.push({ kind: "start-service-consultation", label: "Commencer la consultation", icon: CheckCircle2 });
@@ -2720,6 +2731,7 @@ function canRunOperation(kind: OperationKind, canCreate: boolean, canUpdate: boo
   if (kind === "print-invoice") return canPrint;
   if (kind === "print-employee-badge") return canPrint;
   if (kind === "download-backup") return true;
+  if (kind === "void-transfusion-invoice") return canUpdate;
   if (kind === "preview-invoice" || kind === "generate-invoice" || kind === "pay-invoice") return canUseBillingActions;
   if (kind === "stock-movement") return canCreate;
   if (kind === "patient-record") return true;

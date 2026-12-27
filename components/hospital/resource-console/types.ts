@@ -3,6 +3,7 @@ export type OperationKind =
   | "generate-invoice"
   | "close-cash-session"
   | "pay-invoice"
+  | "void-transfusion-invoice"
   | "recycle-claim"
   | "transfer-claim-to-patient"
   | "ack-diagnostic-alert"

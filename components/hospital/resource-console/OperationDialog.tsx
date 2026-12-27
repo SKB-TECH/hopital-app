@@ -20,6 +20,7 @@ const PAYMENT_CURRENCIES = ["CDF", "USD", "EUR"];
 export function OperationDialog({ operation, form, setForm, posting, locale = "fr", onClose, onSubmit }: { operation: OperationState; form: Record<string, any>; setForm: (form: Record<string, any>) => void; posting: boolean; locale?: string; onClose: () => void; onSubmit: () => void }) {
   const [cashRates, setCashRates] = useState<{ usdToCdf: number; eurToCdf: number } | null>(null);
   const title = hospitalText(operationTitle(operation.kind), locale);
+  const voidingTransfusionInvoice = operation.kind === "void-transfusion-invoice";
   const cancellingReservation = operation.kind === "cancel-transfusion-reservation";
   const cancellationBlocked = cancellingReservation && !operation.row?.canCancelReservation;
   const isInvoiceFlow = operation.kind === "preview-invoice" || operation.kind === "generate-invoice";
@@ -172,6 +173,13 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <TextField type="number" label="Quantité" value={form.quantity} onChange={(value) => setForm({ ...form, quantity: Number(value) })} />
             <TextField label="Référence" value={form.reference} onChange={(value) => setForm({ ...form, reference: value })} />
           </> : null}
+          {voidingTransfusionInvoice ? <>
+            <div className="rounded-lg border border-border bg-muted/55 p-4 text-sm">
+              <p className="font-semibold">{operation.row?.invoiceNumber} · {operation.row?.patientName}</p>
+              <p className="mt-1 text-muted-foreground">Cette facture couvre une poche encore réservée. Après l’annulation, la banque de sang pourra libérer la poche.</p>
+            </div>
+            <TextAreaField label="Motif de l’annulation" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
+          </> : null}
           {cancellingReservation ? <>
             <div className="rounded-lg border border-border bg-muted/55 p-4 text-sm">
               <p className="font-semibold">{operation.row?.patientName} · Poche {operation.row?.bagNumber}</p>
@@ -229,7 +237,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </div>}
           <div className="flex justify-end gap-3 border-t border-border pt-5 dark:border-slate-700">
             <button onClick={onClose} className="h-12 rounded-lg border border-slate-300 bg-white px-5 text-sm font-black text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800">Annuler</button>
-            <button disabled={posting || cancellationBlocked || (cancellingReservation && !String(form.notes ?? "").trim()) || (isRoutedInvoice && !form.preview) || !paymentAmountValid} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
+            <button disabled={posting || cancellationBlocked || ((voidingTransfusionInvoice || cancellingReservation) && !String(form.notes ?? "").trim()) || (isRoutedInvoice && !form.preview) || !paymentAmountValid} onClick={onSubmit} className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}{isPharmacySale ? "Valider la vente" : isInvoiceFlow ? operation.kind === "generate-invoice" ? "Générer la facture" : "Calculer l’aperçu" : "Confirmer"}</button>
           </div>
         </div>
       </div>

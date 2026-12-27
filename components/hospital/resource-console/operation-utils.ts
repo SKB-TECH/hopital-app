@@ -5,6 +5,7 @@ export function operationTitle(kind: OperationKind) {
     "preview-invoice": "Aperçu de facture",
     "generate-invoice": "Générer une facture",
     "close-cash-session": "Clôturer la session de caisse",
+    "void-transfusion-invoice": "Annuler la facture de transfusion",
     "pay-invoice": "Encaissement",
     "recycle-claim": "Préparer une nouvelle télétransmission",
     "transfer-claim-to-patient": "Transférer la part au patient",
