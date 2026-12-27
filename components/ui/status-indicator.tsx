@@ -19,8 +19,8 @@ export function StatusIndicator({ value, children }: { value: unknown; children?
   const tone = green.has(code) ? "green" : orange.has(code) ? "orange" : red.has(code) ? "red" : null;
   const label = children ?? (String(value ?? "") || "—");
   if (!tone) return <>{label}</>;
-  return <span className={`inline-flex items-baseline gap-2 font-semibold ${tones[tone]}`}>
+  return <span className={`inline-flex max-w-full items-baseline gap-2 font-semibold ${tones[tone]}`}>
     <span className="size-1.5 shrink-0 self-center rounded-full bg-current" aria-hidden="true" />
-    <span>{label}</span>
+    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{label}</span>
   </span>;
 }

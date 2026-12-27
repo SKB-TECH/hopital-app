@@ -2222,6 +2222,7 @@ function cleanMissingDescription(description: string, code: string) {
 function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {
   if (row?.providerId && row?.invoiceId && "policyNumber" in row) {
     const value = row[key];
+    if (key === "status" && typeof value === "string") return hospitalValueLabel(value, locale);
     if (key === "amount" && value != null && Number.isFinite(Number(value))) {
       return [Number(value).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), row.currency].filter(Boolean).join(" ");
     }
