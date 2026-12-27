@@ -4,7 +4,7 @@ import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { Loader2, Phone } from "lucide-react";
+import { Loader2, ContactRound } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -14,6 +14,7 @@ import { api } from "@/shared/lib/http/api";
 import { hospitalText } from "@/shared/config/hospital-i18n";
 import { PatientRecordHeader } from "@/components/hospital/patient-record/PatientRecordHeader";
 import { PatientRecordSummary } from "@/components/hospital/patient-record/PatientRecordSummary";
+import { PatientRecordContacts } from "@/components/hospital/patient-record/PatientRecordContacts";
 import { PatientRecordTable } from "@/components/hospital/patient-record/PatientRecordTable";
 import { normalizeRows, patientFullName, patientPhotoUrl } from "@/components/hospital/patient-record/helpers";
 import { patientRecordSections } from "@/components/hospital/patient-record/sections";
@@ -37,7 +38,7 @@ export default function PatientRecordPage() {
   const { isCollapsed } = useSidebar();
   const { data: user, isLoading: userLoading } = useMe();
   const locale = params.locale || "fr";
-  const [active, setActive] = useState<PatientRecordSectionKey>("summary");
+  const [active, setActive] = useState<PatientRecordSectionKey>("contacts");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [data, setData] = useState<Record<string, any>>({});
@@ -54,7 +55,7 @@ export default function PatientRecordPage() {
     setLoading(true);
     setData({});
     setError("");
-    setActive("summary");
+    setActive("contacts");
     void loadPatientRecord(params.id, availableSections, controller.signal)
       .then((record) => { if (!controller.signal.aborted) setData(record); })
       .catch((err) => { if (!controller.signal.aborted) setError(readPatientRecordError(err, locale)); })
@@ -65,8 +66,9 @@ export default function PatientRecordPage() {
   const patient = data.patient;
   const fullName = patientFullName(patient);
   const photoUrl = patientPhotoUrl(patient);
-  const sections = patientRecordSections.filter(({ key }) => key === "summary" || availableSections.includes(key))
+  const sections = patientRecordSections.filter(({ key }) => key === "summary" || (key !== "contacts" && availableSections.includes(key)))
     .map((section) => ({ ...section, label: hospitalText(section.label, locale) }));
+  sections.unshift({ key: "contacts", label: locale === "en" ? "Contacts" : "Proches et contacts", icon: ContactRound });
 
   return (
     <div className="min-h-screen bg-muted/55">
@@ -74,7 +76,7 @@ export default function PatientRecordPage() {
       <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
         <main className="mx-auto max-w-[1680px] p-4 sm:p-5 lg:p-8">
-          <PatientRecordHeader locale={locale} fullName={fullName} medicalRecordNumber={patient?.medicalRecordNumber} photoUrl={photoUrl} />
+          <PatientRecordHeader locale={locale} fullName={fullName} patient={patient} data={data} photoUrl={photoUrl} />
           {error && <div className="mb-6 border border-rose-200 bg-card p-4 text-sm font-bold text-rose-700">{String(error)}</div>}
           {loading ? (
             <div className="border border-border bg-card p-16 text-center text-muted-foreground">
@@ -82,10 +84,10 @@ export default function PatientRecordPage() {
               {locale === "en" ? "Loading record..." : "Chargement du dossier..."}
             </div>
           ) : patient ? (
-            <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-              <PatientRecordNavigation active={active} sections={sections} data={data} locale={locale} fullName={fullName} phone={patient?.phone} photoUrl={photoUrl} onChange={setActive} />
-              <section className="min-w-0 border border-border bg-card p-5 sm:p-6 lg:p-7">
-                {active === "summary" ? (
+            <div className="min-w-0 rounded-xl border border-border bg-card">
+              <PatientRecordNavigation active={active} sections={sections} onChange={setActive} />
+              <section className="min-w-0 p-5 sm:p-6">
+                {active === "contacts" ? <PatientRecordContacts patient={patient} locale={locale} /> : active === "summary" ? (
                   <PatientRecordSummary patient={patient} data={data} locale={locale} />
                 ) : (
                   <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} locale={locale} />
@@ -99,33 +101,16 @@ export default function PatientRecordPage() {
   );
 }
 
-function PatientRecordNavigation({ active, sections, data, locale, fullName, phone, photoUrl, onChange }: { active: PatientRecordSectionKey; sections: typeof patientRecordSections; data: Record<string, any>; locale: string; fullName: string; phone?: string; photoUrl?: string; onChange: (section: PatientRecordSectionKey) => void }) {
-  const initials = fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "PT";
+function PatientRecordNavigation({ active, sections, onChange }: { active: PatientRecordSectionKey; sections: typeof patientRecordSections; onChange: (section: PatientRecordSectionKey) => void }) {
   return (
-    <aside className="overflow-hidden border border-border bg-card xl:sticky xl:top-[calc(var(--workspace-header-height)+1.5rem)]">
-      <div className="flex flex-col items-center border-b border-border bg-slate-50 p-6 text-center">
-        {photoUrl ? (
-          <img src={photoUrl} alt={fullName} className="mb-4 h-24 w-24 border border-border bg-slate-100 object-cover" />
-        ) : (
-          <div className="mb-4 grid h-24 w-24 place-items-center border border-border bg-white text-2xl font-black text-slate-700">{initials}</div>
-        )}
-        <h2 className="text-xl font-black text-slate-950">{fullName}</h2>
-        <p className="mt-2 inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground"><Phone className="size-4" />{phone || (locale === "en" ? "Phone not provided" : "Téléphone non renseigné")}</p>
-        <p className="mt-3 border-t border-slate-200 pt-3 text-xs font-semibold text-muted-foreground">{locale === "en" ? "Confidential medical record" : "Dossier médical confidentiel"}</p>
-      </div>
-      <nav className="grid gap-1 p-3 sm:grid-cols-2 xl:grid-cols-1">
-        {sections.map((section) => {
-          const Icon = section.icon;
-          return (
-            <button key={section.key} onClick={() => onChange(section.key)} aria-current={active === section.key ? "page" : undefined} className={`group flex w-full items-center gap-3 border-l-4 px-3 py-2.5 text-left text-sm font-bold transition ${active === section.key ? "border-blue-700 bg-slate-100 text-slate-950" : "border-transparent text-slate-700 hover:bg-muted/60"}`}>
-              <Icon className={`size-5 shrink-0 ${active === section.key ? "text-blue-700" : "text-slate-500"}`} />
-              <span className="min-w-0 flex-1 truncate">{section.label}</span>
-              {section.key !== "summary" && Array.isArray(data[section.key]) ? <span className="text-xs font-semibold text-muted-foreground">{data[section.key].length}</span> : null}
-            </button>
-          );
-        })}
-      </nav>
-    </aside>
+    <nav aria-label="Sections du dossier patient" className="flex items-stretch gap-2 overflow-x-auto border-b px-3 sm:px-5">
+      {sections.map(({ key, label, icon: Icon }) => (
+        <button type="button" key={key} onClick={() => onChange(key)} aria-current={active === key ? "page" : undefined}
+          className={`flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3.5 text-sm font-medium ${active === key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+          <Icon className="size-4" />{label}
+        </button>
+      ))}
+    </nav>
   );
 }
 
