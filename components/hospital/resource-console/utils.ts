@@ -338,7 +338,7 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
     receiptQuantities: Array.isArray(row?.items) ? row.items.map(() => "") : [],
     expectedVersion: Number(row?.version),
   };
-  if (kind === "change-status") return { status: nextStatuses(endpoint, row?.status)[0] ?? "", administeredAt: "", notes: "" };
+  if (kind === "change-status") return { status: nextStatuses(endpoint, row?.status ?? row?.result)[0] ?? "", administeredAt: "", notes: "" };
   return {};
 }
 

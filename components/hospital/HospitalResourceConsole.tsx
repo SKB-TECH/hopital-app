@@ -698,7 +698,8 @@ export default function HospitalResourceConsole() {
         else toast.warning("L’invitation n’a pas été envoyée.");
       }
       if (operation.kind === "change-status" && operation.row?.id && operation.endpoint) {
-        const payload: Record<string, any> = { status: operationForm.status };
+        const statusField = operation.endpoint === "/blood-bank/crossmatches" ? "result" : "status";
+        const payload: Record<string, any> = { [statusField]: operationForm.status };
         if (operation.endpoint === "/nursing/medications" && operationForm.administeredAt) payload.administeredAt = operationForm.administeredAt;
         if (operation.row && Object.prototype.hasOwnProperty.call(operation.row, "notes") && operationForm.notes) payload.notes = operationForm.notes;
         await api.patch(`${operation.endpoint}/${operation.row.id}`, payload);
@@ -1302,6 +1303,7 @@ function friendlyAiError(error: any) {
 }
 
 function allowsResourceEdit(endpoint: string, status: unknown) {
+  if (endpoint === "/blood-bank/collections") return status === "COLLECTED";
   if (endpoint === "/pricing/price-lists") return status === "DRAFT";
   if (endpoint === "/accounting/entries") return status === "DRAFT";
   if (endpoint === "/accounting/pilotage/depenses") return status !== "PAID";
@@ -1377,6 +1379,10 @@ function AccommodationCards({ rooms, rows, loading, onView, onEdit }: {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
+  if (editing && (endpoint.startsWith("/icu/") || endpoint.startsWith("/blood-bank/"))) {
+    const immutable = ["patientId", "admissionId", "donorId", "bagNumber", "collectionId"];
+    return fields.filter((field) => !immutable.includes(field.name));
+  }
   if (endpoint === "/imaging/orders" && editing) return fields.filter((field) => ["dicomStudyUid", "report", "status"].includes(field.name));
   if (endpoint === "/consultations") return fields.filter((field) => field.name !== "billingServiceCode" && (!editing || field.name !== "patientId"));
   if (endpoint === "/admissions/rooms" && editing) return fields.filter((field) => ["name", "roomType", "dailyRate", "currency"].includes(field.name));
@@ -2644,7 +2650,10 @@ function getRowActions(endpoint: string, row: any): OperationAction[] {
     actions.push({ kind: "discharge", label: "Établir le bon de sortie", icon: FileText });
   }
   if ((endpoint === "/reception/check-in" || endpoint === "/reception/walk-in-ticket") && String(row?.status ?? "").toUpperCase() === "IN_PROGRESS") actions.push({ kind: "close-queue", label: "Clôturer le passage", icon: CheckCircle2 });
-  if (row?.status && !["/nursing/medications", "/nursing/tasks"].includes(endpoint) && nextStatuses(endpoint, row.status).length) actions.push({ kind: "change-status", label: "Changer statut", icon: CheckCircle2 });
+  const status = endpoint === "/blood-bank/crossmatches" ? row?.result : row?.status;
+  if (status && !["/nursing/medications", "/nursing/tasks"].includes(endpoint) && nextStatuses(endpoint, status).length) {
+    actions.push({ kind: "change-status", label: endpoint === "/blood-bank/crossmatches" ? "Saisir le résultat" : "Changer le statut", icon: CheckCircle2 });
+  }
   return actions;
 }
 

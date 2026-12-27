@@ -128,7 +128,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <div className="border border-border bg-muted/55 p-4">
               <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Intervention</p>
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.procedureName ?? operation.row?.roomName ?? "Bloc opératoire"}</p>
-              <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {operation.row?.status ?? "-"}</p>
+              <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {hospitalValueLabel(String(operation.row?.status ?? operation.row?.result ?? "-"))}</p>
             </div>
             <SelectField label="Nouveau statut de salle" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextSurgeryStatuses(operation.row?.status)} />
             <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">Validez la check-list OMS à chaque étape requise. La clôture exige aussi un comptage matériel conforme.</p>
@@ -154,7 +154,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.description ?? operation.row?.type ?? "Tâche infirmière"}</p>
               <p className="mt-1 text-sm font-semibold text-muted-foreground">Statut actuel: {operation.row?.status ?? "-"}</p>
             </div>
-            <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["DONE", "IN_PROGRESS", "POSTPONED", "MISSED", "CANCELLED"]} />
+            <SelectField translate label={operation.endpoint === "/blood-bank/crossmatches" ? "Résultat constaté" : "Nouveau statut"} value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={["DONE", "IN_PROGRESS", "POSTPONED", "MISSED", "CANCELLED"]} />
             <TextField type="datetime-local" label="Exécuté le" value={form.executedAt} onChange={(value) => setForm({ ...form, executedAt: value })} />
             <TextAreaField label="Transmission / note" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}
@@ -175,7 +175,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Statut actuel</p>
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.status ?? "-"}</p>
             </div>
-            <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextStatuses(operation.endpoint ?? "", operation.row?.status)} />
+            <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextStatuses(operation.endpoint ?? "", operation.row?.status ?? operation.row?.result)} />
             {operation.endpoint === "/nursing/medications" && form.status === "ADMINISTERED" ? <TextField type="datetime-local" label="Administré le" value={form.administeredAt} onChange={(value) => setForm({ ...form, administeredAt: value })} /> : null}
             <TextAreaField label="Notes / justification" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
           </> : null}

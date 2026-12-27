@@ -1,5 +1,7 @@
 "use client";
 
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
+
 import { Select, SelectOption } from "@/components/ui/select";
 
 import { useEffect, useState } from "react";
@@ -26,13 +28,13 @@ export function TextAreaField({ label, value, onChange }: { label: string; value
   );
 }
 
-export function SelectField({ label, value, onChange, options }: { label: string; value: any; onChange: (value: any) => void; options: string[] }) {
+export function SelectField({ label, value, onChange, options, translate = false }: { label: string; value: any; onChange: (value: any) => void; options: string[]; translate?: boolean }) {
   return (
     <label className="block">
       <span className="mb-2 block text-sm font-semibold text-foreground">{label}</span>
       <Select aria-label={label} value={value ?? ""} onValueChange={onChange} className="rounded-md w-full border border-input bg-card px-3 py-3 text-sm font-semibold text-slate-950 outline-none focus:border-ring focus:bg-card dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400 dark:focus:bg-slate-950">
         <SelectOption value="" disabled>Sélectionner</SelectOption>
-        {options.map((option) => <SelectOption key={option} value={option}>{option}</SelectOption>)}
+        {options.map((option) => <SelectOption key={option} value={option}>{translate ? hospitalValueLabel(option) : option}</SelectOption>)}
       </Select>
     </label>
   );
