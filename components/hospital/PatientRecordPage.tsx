@@ -99,7 +99,7 @@ export default function PatientRecordPage() {
                 ) : active === "specialties" ? (
                   <PatientSpecialtyHistory key={params.id} patientId={params.id} locale={locale} specialties={specialties} />
                 ) : (
-                  <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} locale={locale} />
+                  <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} imaging={active === "imaging"} locale={locale} />
                 )}
               </section>
             </div>

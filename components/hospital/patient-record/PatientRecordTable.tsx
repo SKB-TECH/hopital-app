@@ -1,14 +1,16 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Image, Search } from "lucide-react";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
+import { ImagingImagePanel } from "@/components/hospital/resource-console/ImagingImagePanel";
 import { ResizableTable } from "@/components/ui/resizable-table";
 import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
-export function PatientRecordTable({ title, rows, billing, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; unavailable?: boolean; locale?: string }) {
-  const columns = readablePatientColumns(rows);
+export function PatientRecordTable({ title, rows, billing, imaging, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; unavailable?: boolean; locale?: string }) {
+  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage");
+  const [imageSelection, setImageSelection] = useState<string>();
   const [query, setQuery] = useState("");
   const [invoiceSelection, setInvoiceSelection] = useState<{ row: any; title: string } | null>(null);
   const [sortColumn, setSortColumn] = useState("");
@@ -22,6 +24,8 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
     return [...matchingRows].sort((left, right) => formatPatientValue(left?.[sortColumn]).localeCompare(formatPatientValue(right?.[sortColumn]), locale, { numeric: true, sensitivity: "base" }) * (sortDirection === "asc" ? 1 : -1));
   }, [columns, locale, query, rows, sortColumn, sortDirection]);
   const invoice = billing && invoiceSelection?.title === title && displayedRows.includes(invoiceSelection.row) ? invoiceSelection.row : null;
+
+  const exam = imaging ? displayedRows.find((row) => row.id === imageSelection) : undefined;
 
   return (
     <div>
@@ -43,6 +47,7 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
             <thead className="border-b border-border bg-muted">
               <tr>
                 {billing && <th scope="col" className="w-12"><span className="sr-only">{locale === "en" ? "Selection" : "Sélection"}</span></th>}
+                {imaging && <th scope="col">Image de l’examen</th>}
                 {columns.map((column) => {
                   const active = sortColumn === column;
                   const SortIcon = active ? (sortDirection === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
@@ -56,8 +61,17 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
             </thead>
             <tbody>
               {displayedRows.map((row, index) => (
-                <tr key={row.id} className={invoice === row ? "bg-primary/10" : undefined}>
+                <tr key={row.id} className={invoice === row || exam === row ? "bg-primary/10" : undefined}>
                   {billing && <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={locale === "en" ? `Select invoice ${index + 1}` : `Sélectionner la facture ${index + 1}`} checked={invoice === row} onChange={(event) => setInvoiceSelection(event.target.checked ? { row, title } : null)} /></td>}
+                  {imaging && <td>
+                    {row.hasExamImage === false ? <span className="text-muted-foreground">Aucune image jointe</span> : (
+                      <button type="button" aria-expanded={exam?.id === row.id}
+                        onClick={() => setImageSelection(exam?.id === row.id ? undefined : row.id)}
+                        className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 font-medium text-foreground hover:bg-muted">
+                        <Image className="size-4 shrink-0" aria-hidden />{exam?.id === row.id ? "Fermer l’image" : "Voir l’image"}
+                      </button>
+                    )}
+                  </td>}
                   {columns.map((column) => (
                     <td key={column} className="whitespace-normal break-words font-medium">
                       {typeof row[column] === "string" && isStatusField(column)
@@ -67,13 +81,16 @@ export function PatientRecordTable({ title, rows, billing, unavailable, locale =
                   ))}
                 </tr>
               ))}
-              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
+              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
             </tbody>
           </ResizableTable>
         </div>
       ) : (
         <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{unavailable ? (locale === "en" ? "This section is unavailable." : "Cette section est indisponible.") : (locale === "en" ? "No data." : "Aucune donnée.")}</p>
       )}
+      {exam && <div className="mt-4">
+        <ImagingImagePanel key={exam.id} orderId={exam.id} canUpload={false} expectedImage={exam.hasExamImage === true} />
+      </div>}
     </div>
   );
 }

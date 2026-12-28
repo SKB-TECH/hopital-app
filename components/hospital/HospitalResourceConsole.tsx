@@ -1301,7 +1301,9 @@ export default function HospitalResourceConsole() {
                     setFormOpen(true);
                   } : undefined} />
               ) : selected.endpoint === "/imaging/orders" ? (
-                <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
+                <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} expectedImage={viewRow.hasExamImage === true} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
+              ) : selected.endpoint === "/diagnostics/imaging-studies" ? (
+                <PacsViewerLink value={viewRow.pacsViewerUrl} />
               ) : laboratoryTreatment && ["PAID", "PAYE", "PAYÉ"].includes(String(viewRow.billingStatus ?? "").toUpperCase()) ? (
                 <div className="flex flex-wrap gap-2">
                   {canAccessHospitalResource(user, module.key, "samples") && <Button type="button" variant="outline" onClick={() => { setViewRow(null); router.push(`/${locale}/hospital/laboratory?resource=samples`); }}>Prélèvements</Button>}
@@ -2380,6 +2382,7 @@ function cleanMissingDescription(description: string, code: string) {
 }
 
 function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {
+  if (key === "hasExamImage") return row[key] === true ? "Image disponible" : row[key] === false ? "Aucune image jointe" : "Disponibilité inconnue";
   if (row?.providerId && row?.invoiceId && "policyNumber" in row) {
     const value = row[key];
     if (key === "status" && typeof value === "string") return hospitalValueLabel(value, locale);
@@ -2515,6 +2518,24 @@ function whoDecisionText(value: any) {
   return [label, decision, zScores].filter(Boolean).join(" · ");
 }
 
+
+function PacsViewerLink({ value }: { value: unknown }) {
+  let href: string | undefined;
+  if (typeof value === "string" && value) {
+    try {
+      const url = new URL(value);
+      if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) href = url.href;
+    } catch { /* An invalid viewer URL cannot be opened. */ }
+  }
+  return (
+    <section className="mx-4 mt-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-4 sm:mx-7">
+      <h3 className="text-sm font-semibold">Images de l’étude</h3>
+      {href ? <Button size="sm" variant="outline" asChild>
+        <a href={href} target="_blank" rel="noopener noreferrer">Ouvrir dans le PACS</a>
+      </Button> : <p className="text-sm text-muted-foreground">Aucun lien de visualisation PACS disponible.</p>}
+    </section>
+  );
+}
 
 function RecordDetailsDrawer({ title, row, columns, referenceLabels, actions, onClose }: { title: string; row: any; columns: { key: string; label: string }[]; referenceLabels: Record<string, Record<string, string>>; actions?: ReactNode; onClose: () => void }) {
   const labels = new Map(columns.map((column) => [column.key, column.label]));
@@ -2675,6 +2696,7 @@ const hiddenDetailKeys = new Set([
   "statusHistory",
   "linkedEncounters",
   "linkedDocuments",
+  "hasExamImage",
   "canCancelReservation",
   "prepaid",
   "canVoidTransfusionInvoice",
