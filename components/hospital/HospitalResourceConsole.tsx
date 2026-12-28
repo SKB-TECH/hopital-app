@@ -18,6 +18,7 @@ import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
 import { hospitalBooleanLabel, hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
+import { SpecialtyDashboard } from "./resource-console/SpecialtyDashboard";
 import { SpecialtyWorkflowPanel } from "./resource-console/SpecialtyWorkflowPanel";
 import { ImagingImagePanel } from "./resource-console/ImagingImagePanel";
 import { OdontogramSummary } from "./resource-console/Odontogram";
@@ -127,6 +128,7 @@ export default function HospitalResourceConsole() {
   const [sortColumn, setSortColumn] = useState("");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const loadSequence = useRef(0);
+  const [specialtyRefreshKey, setSpecialtyRefreshKey] = useState(0);
   const [specialtyCounts, setSpecialtyCounts] = useState<{ endpoint: string; counts: Record<string, number> }>();
   const [currentCashSession, setCurrentCashSession] = useState<any | null>(null);
 
@@ -497,6 +499,7 @@ export default function HospitalResourceConsole() {
         }
       }
       if (selected.endpoint === "/specialties/settings") await refreshProfile();
+      if (isSpecialtyEncounter(selected.endpoint)) setSpecialtyRefreshKey((value) => value + 1);
       setForm(defaultForm(selected.fields));
       setFormOpen(false);
       setEditingRow(null);
@@ -1025,7 +1028,13 @@ export default function HospitalResourceConsole() {
           {error && <ProfessionalError message={error} />}
 
           <div className="space-y-6">
-              <section className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
+              {specialtyQueue && canAccessSelected && <SpecialtyDashboard
+                key={selected.endpoint} title={module.title} endpoint={selected.endpoint}
+                accountName={user?.fullName ?? ""} counts={countByStatus} activeStatus={statusFilter} refreshKey={specialtyRefreshKey}
+                onFilter={(status) => { setStatusFilter(status); setPage(1); setRowSelection(null); }}
+                onCreate={canCreateSelected ? openCreate : undefined}
+                onOpen={openView} />}
+              <section id={specialtyQueue ? "specialty-encounter-list" : undefined} className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
                 <div className={isDashboard ? "rounded-xl border border-border bg-card p-4 sm:p-5" : "border-b border-border px-4 py-5 sm:px-6"}>
                   <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
                     <div className="min-w-0 xl:flex-1">
@@ -1064,7 +1073,7 @@ export default function HospitalResourceConsole() {
                       {module.key === "reception" && <button type="button" onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} aria-label="Impression tickets" title="Impression tickets" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><Printer className="size-4" /><span className="sr-only">Impression tickets</span></button>}
                       {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
                       {!isDashboard && <button type="button" onClick={printCurrentList} disabled={posting || loading} aria-label="Imprimer la liste" title="Imprimer la liste" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}<span className="sr-only">Imprimer la liste</span></button>}
-                      <button type="button" onClick={() => void load()} aria-label={hospitalUi(locale, "refresh")} title={hospitalUi(locale, "refresh")} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><RefreshCcw className="size-4" /><span className="sr-only">{hospitalUi(locale, "refresh")}</span></button>
+                      <button type="button" onClick={() => { if (specialtyQueue) setSpecialtyRefreshKey((value) => value + 1); void load(); }} aria-label={hospitalUi(locale, "refresh")} title={hospitalUi(locale, "refresh")} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><RefreshCcw className="size-4" /><span className="sr-only">{hospitalUi(locale, "refresh")}</span></button>
                     </div>
                   </div>
                   {specialtyQueue && canAccessSelected && (
@@ -1281,7 +1290,10 @@ export default function HospitalResourceConsole() {
                 <SpecialtyWorkflowPanel key={`${selected.endpoint}/${viewRow.id}`} endpoint={`${selected.endpoint}/${viewRow.id}`}
                   locale={locale} canReadDocuments={canAccessHospitalResource(user, "emr", "documents")}
                   canUpdate={canUpdateSelected} onSaved={(status) => {
-                    if (status) setViewRow((current: any) => current?.id === viewRow.id ? { ...current, status } : current);
+                    if (status) {
+                      setViewRow((current: any) => current?.id === viewRow.id ? { ...current, status } : current);
+                      setSpecialtyRefreshKey((value) => value + 1);
+                    }
                     void load({ silent: true });
                   }}
                   onOpenLinked={async (id) => {
