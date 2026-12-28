@@ -11,7 +11,7 @@ import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, FolderOpen, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { Activity, ArrowLeft, ArrowDown, ArrowUp, ArrowUpDown, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, FolderOpen, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useSidebar } from "@/contexts/SidebarContext";
@@ -269,6 +269,29 @@ export default function HospitalResourceConsole() {
   }, [selected?.endpoint, selected?.fields, locale]);
 
   const specialtyQueue = Boolean(selected?.endpoint && isSpecialtyEncounter(selected.endpoint));
+  const specialtyHistory = specialtyQueue && searchParams.get("vue") === "historique";
+  const specialtyOverview = specialtyQueue && canAccessSelected && !specialtyHistory;
+  const requestedHistoryStatus = specialtyHistory ? searchParams.get("statut") ?? "" : "";
+
+  useEffect(() => {
+    if (!specialtyQueue) return;
+    setStatusFilter(requestedHistoryStatus);
+    setPage(1);
+    setRowSelection(null);
+    if (!specialtyHistory) {
+      setQuery("");
+      setDebouncedQuery("");
+      setFromDate("");
+      setToDate("");
+    }
+  }, [selected?.endpoint, specialtyQueue, specialtyHistory, requestedHistoryStatus]);
+
+  function openSpecialtyHistory(status: string) {
+    const query = new URLSearchParams({ resource: "encounters", vue: "historique" });
+    if (status) query.set("statut", status);
+    router.push(`/${locale}/hospital/${module.key}?${query}`);
+  }
+
   const countByStatus = specialtyCounts?.endpoint === selected?.endpoint ? specialtyCounts?.counts : undefined;
   const showStatusSelect = statusOptions.length > 0 && (!specialtyQueue || !canAccessSelected);
 
@@ -1028,18 +1051,22 @@ export default function HospitalResourceConsole() {
           {error && <ProfessionalError message={error} />}
 
           <div className="space-y-6">
-              {specialtyQueue && canAccessSelected && <SpecialtyDashboard
+              {specialtyOverview ? <SpecialtyDashboard
                 key={selected.endpoint} title={module.title} endpoint={selected.endpoint}
-                accountName={user?.fullName ?? ""} counts={countByStatus} activeStatus={statusFilter} refreshKey={specialtyRefreshKey}
-                onFilter={(status) => { setStatusFilter(status); setPage(1); setRowSelection(null); }}
+                accountName={user?.fullName ?? ""} counts={countByStatus} refreshKey={specialtyRefreshKey}
+                onFilter={openSpecialtyHistory}
                 onCreate={canCreateSelected ? openCreate : undefined}
-                onOpen={openView} />}
-              <section id={specialtyQueue ? "specialty-encounter-list" : undefined} className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
+                onOpen={openView} /> : (
+              <section className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
                 <div className={isDashboard ? "rounded-xl border border-border bg-card p-4 sm:p-5" : "border-b border-border px-4 py-5 sm:px-6"}>
+                  {specialtyHistory && <Button type="button" variant="ghost" size="sm" className="-ml-2 mb-3"
+                    onClick={() => router.push(`/${locale}/hospital/${module.key}?resource=encounters`)}>
+                    <ArrowLeft className="size-4" aria-hidden /> Tableau de bord
+                  </Button>}
                   <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
                     <div className="min-w-0 xl:flex-1">
-                      <h2 className="text-xl font-semibold sm:text-2xl leading-tight tracking-tight text-foreground">{selected.title}</h2>
-                      <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{selected.description}</p>
+                      <h2 className="text-xl font-semibold sm:text-2xl leading-tight tracking-tight text-foreground">{specialtyHistory ? "Historique des suivis" : selected.title}</h2>
+                      <p className="mt-1 text-sm font-medium text-muted-foreground dark:text-slate-400">{specialtyHistory ? module.title : selected.description}</p>
                     </div>
                     <div className="flex min-w-0 flex-wrap gap-2 xl:flex-1 xl:justify-end">
                       {isAccommodation && <button type="button" className="h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted" onClick={() => setAccommodationView(accommodationView === "cards" ? "list" : "cards")}>
@@ -1177,6 +1204,7 @@ export default function HospitalResourceConsole() {
                   </div>
                 </div>}
               </section>
+              )}
           </div>
 
           <AlertDialog

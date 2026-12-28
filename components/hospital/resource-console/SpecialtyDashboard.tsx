@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, CircleX, Plus, Stethoscope } from "lucide-react";
+import { Activity, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, CircleX, Plus, Stethoscope } from "lucide-react";
 import { CategoryScale, Chart as ChartJS, LinearScale, LineElement, PointElement, Tooltip } from "chart.js";
 import { Line } from "react-chartjs-2";
 import { Button } from "@/components/ui/button";
@@ -42,12 +42,11 @@ function initials(value: string) {
   return value.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
-export function SpecialtyDashboard({ title, endpoint, accountName, counts, activeStatus, refreshKey, onFilter, onCreate, onOpen }: {
+export function SpecialtyDashboard({ title, endpoint, accountName, counts, refreshKey, onFilter, onCreate, onOpen }: {
   title: string;
   endpoint: string;
   accountName: string;
   counts?: Record<string, number>;
-  activeStatus: string;
   refreshKey: number;
   onFilter: (status: string) => void;
   onCreate?: () => void;
@@ -56,7 +55,7 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
   const [offset, setOffset] = useState(0);
   const [dayIndex, setDayIndex] = useState<number>();
   const [revision, setRevision] = useState(0);
-  const [data, setData] = useState<{ week: Encounter[]; latest: Encounter[] }>();
+  const [data, setData] = useState<Encounter[]>();
   const [error, setError] = useState("");
   const today = new Date();
   const start = dayAt(today, -((today.getDay() + 6) % 7) + offset * 7);
@@ -82,24 +81,23 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
         return day >= weekStart && day <= weekEnd;
       });
     }
-    Promise.all([
-      loadWeek(),
-      api.get<EncounterPage>(endpoint, { params: { page: 1, limit: 4 }, signal: request.signal }),
-    ]).then(([week, recent]) => {
-      if (!request.signal.aborted) setData({ week, latest: recent.data.data });
+    loadWeek().then((week) => {
+      if (!request.signal.aborted) setData(week);
     }).catch((failure) => {
       if (!request.signal.aborted) setError(userErrorMessage(failure));
     });
     return () => request.abort();
   }, [endpoint, from, to, weekStart, weekEnd, revision, refreshKey]);
 
-  const grouped = days.map((day) => (data?.week ?? []).filter((row) => dateKey(new Date(row.scheduledAt)) === dateKey(day))
+  const grouped = days.map((day) => (data ?? []).filter((row) => dateKey(new Date(row.scheduledAt)) === dateKey(day))
     .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt)));
+  const upcoming = grouped.flat()
+    .filter((row) => row.status === "SCHEDULED" && Date.parse(row.scheduledAt) >= today.getTime())
+    .slice(0, 3);
   const volumes = grouped.map((rows) => new Set(rows.filter((row) => row.status !== "CANCELLED").map((row) => row.patientId)).size);
 
   function showList(status = "") {
     onFilter(status);
-    document.getElementById("specialty-encounter-list")?.scrollIntoView({ block: "start" });
   }
 
   function changeWeek(direction: number) {
@@ -108,7 +106,7 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
   }
 
   return (
-    <section className="grid gap-5 rounded-2xl border border-border bg-indigo-50/70 p-4 sm:p-6 xl:grid-cols-[minmax(0,2.1fr)_minmax(290px,1fr)] dark:bg-indigo-950/30" aria-label={`Tableau de bord · ${title}`}>
+    <section className="grid gap-5 rounded-2xl border border-border bg-indigo-50/55 p-4 sm:gap-6 sm:p-6 xl:grid-cols-[minmax(0,2.1fr)_minmax(290px,1fr)] dark:bg-indigo-950/30" aria-label={`Tableau de bord · ${title}`}>
       <div className="min-w-0 space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -116,12 +114,12 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
             <p className="mt-1 text-sm text-muted-foreground">{today.toLocaleDateString("fr", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" onClick={() => showList()}>Historique des suivis</Button>
+            <Button type="button" variant="outline" className="bg-card" onClick={() => showList()}>Historique des suivis <ArrowUpRight className="size-4" aria-hidden /></Button>
             {onCreate && <Button type="button" onClick={onCreate}><Plus className="size-4" /> Nouveau suivi</Button>}
           </div>
         </header>
 
-        <div className="relative isolate flex min-h-36 items-center gap-4 overflow-hidden rounded-2xl bg-indigo-700 px-5 py-6 text-white sm:gap-6 sm:px-7">
+        <div className="relative isolate flex min-h-36 items-center gap-4 overflow-hidden rounded-2xl bg-linear-to-br from-indigo-800 to-indigo-600 px-5 py-7 text-white sm:gap-6 sm:px-7">
           <div className="grid size-16 shrink-0 place-items-center rounded-2xl bg-white/15 sm:size-20"><Stethoscope className="size-9 sm:size-11" aria-hidden /></div>
           <div className="min-w-0">
             <h2 className="break-words text-xl font-semibold sm:text-2xl">{accountName ? `Bonjour, ${accountName}` : "Suivi des patients"}</h2>
@@ -134,8 +132,8 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
           <h2 className="mb-3 text-base font-semibold">Suivis par statut</h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {statuses.map(({ key, label, icon: Icon, color }) => (
-              <button key={key} type="button" aria-pressed={activeStatus === key} onClick={() => showList(key)}
-                className="flex flex-col items-start gap-2 rounded-xl border border-border bg-card p-3.5 text-left hover:border-primary/60 aria-pressed:border-primary">
+              <button key={key} type="button" onClick={() => showList(key)}
+                className="flex flex-col items-start gap-2 rounded-xl border border-border bg-card p-4 text-left shadow-xs transition-colors hover:border-primary/60 hover:bg-muted/25">
                 <span className={`grid size-9 place-items-center rounded-lg ${color}`}><Icon className="size-4" aria-hidden /></span>
                 <span className="text-sm font-medium text-muted-foreground">{label}</span>
                 <strong className="text-xl tabular-nums">{counts ? counts[key] ?? 0 : "—"}</strong>
@@ -172,14 +170,14 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
                 </button>
               ))}
             </div>
-            {(dayIndex === undefined ? data.week.length === 0 : grouped[dayIndex].length === 0) &&
+            {(dayIndex === undefined ? data.length === 0 : grouped[dayIndex].length === 0) &&
               <p className="py-3 text-center text-sm text-muted-foreground">Aucun suivi pour cette période.</p>}
           </>}
         </div>
       </div>
 
-      <aside className="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-5">
-        {accountName && <section>
+      <aside className="space-y-6 self-start rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-5">
+        {accountName && <section className="border-b border-border pb-4">
           <h2 className="text-base font-semibold">Mon profil</h2>
           <div className="mt-4 flex flex-col items-center gap-2 py-2 text-center">
             <span aria-hidden className="grid size-20 place-items-center rounded-full bg-indigo-100 text-xl font-semibold text-indigo-800 ring-2 ring-indigo-300 ring-offset-4 ring-offset-card dark:bg-indigo-950 dark:text-indigo-200">{initials(accountName)}</span>
@@ -188,10 +186,9 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
         </section>}
         <section>
           <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">Derniers suivis</h2>
-            <Button type="button" size="sm" variant="ghost" onClick={() => showList()}>Voir tout</Button>
+            <h2 className="text-base font-semibold">Prochains suivis</h2>
           </div>
-          {data?.latest.map((row) => <button key={row.id} type="button" onClick={() => onOpen(row)}
+          {upcoming.map((row) => <button key={row.id} type="button" onClick={() => onOpen(row)}
             className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-muted">
             <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{initials(row.patientName ?? "")}</span>
             <span className="min-w-0">
@@ -199,7 +196,7 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, activ
               <span className="block truncate text-xs text-muted-foreground">{dateLabel.format(new Date(row.scheduledAt))} · {row.title}</span>
             </span>
           </button>)}
-          {data?.latest.length === 0 && <p className="text-sm text-muted-foreground">Aucun suivi enregistré.</p>}
+          {data && upcoming.length === 0 && <p className="text-sm text-muted-foreground">Aucun suivi à venir cette semaine.</p>}
         </section>
         <section>
           <h2 className="mb-3 text-base font-semibold">Patients dans la semaine</h2>
