@@ -502,6 +502,11 @@ const HOSPITAL_LABELS: Record<string, string> = {
   fitnessConclusion: "Conclusion d’aptitude",
   painAssessment: "Évaluation de la douleur",
   support: "Accompagnement",
+  workflowProgress: "Étapes consignées",
+  plannedMinutes: "Durée planifiée (min)",
+  dialysisMachineName: "Machine de dialyse",
+  odontogram: "Odontogramme FDI",
+  availabilityStatus: "Disponibilité",
   icuOccupancyRate: "Occupation des lits de réanimation",
   availableIcuBeds: "Lits de réanimation disponibles",
   ventilatorUsage: "Ventilateurs utilisés",
@@ -861,11 +866,14 @@ const specialtyDefinitions: Array<{ key: string; title: string; description: str
     area("mealInstructions", "Consignes pour les repas"), area("followUp", "Suivi"),
   ] },
   { key: "dialysis", title: "Dialyse", description: "Planification des séances et suivi du patient dialysé.", fields: [
-    text("machine", "Référence de la machine"), area("sessionPrescription", "Prescription de séance"),
+    num("plannedMinutes", "Durée du créneau (min)"),
+    { name: "dialysisMachineId", label: "Machine", type: "dialysis-machine" },
+    area("sessionPrescription", "Prescription de séance"),
     area("sessionReport", "Compte rendu de la séance"), area("observations", "Observations"),
   ] },
   { key: "dentistry", title: "Odontologie", description: "Suivi dentaire, examens et traitements.", fields: [
-    text("toothReference", "Dents concernées · numérotation FDI"), area("dentalFindings", "Observations dentaires"),
+    { name: "odontogram", label: "Odontogramme FDI", type: "odontogram" },
+    text("toothReference", "Références dentaires complémentaires"), area("dentalFindings", "Observations dentaires"),
     area("treatment", "Traitement"), area("followUp", "Suivi"),
   ] },
   { key: "ophthalmology", title: "Ophtalmologie", description: "Examens visuels, prescriptions et suivi.", fields: [
@@ -899,7 +907,15 @@ const specialtyModules: HospitalModule[] = specialtyDefinitions.map(({ key, titl
       id("patientId", "Patient"), text("title", "Motif du suivi", true), dt("scheduledAt", "Date et heure", true),
       ...fields,
       select("status", "Statut", ["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]),
-    ], cols("patientName", "medicalRecordNumber", "title", "scheduledAt", "status"), { description }),
+    ], key === "dialysis"
+      ? cols("patientName", "medicalRecordNumber", "title", "scheduledAt", "plannedMinutes", "dialysisMachineName", "status", "workflowProgress")
+      : cols("patientName", "medicalRecordNumber", "title", "scheduledAt", "status", "workflowProgress"), { description }),
+    ...(key === "dialysis" ? [
+      resource("machines", "Machines de dialyse", "/specialties/dialysis/machines", [
+        text("code", "Référence machine", true), text("name", "Nom de la machine", true),
+        select("status", "État de la machine", ["AVAILABLE", "MAINTENANCE", "INACTIVE"], true),
+      ], cols("code", "name", "status", "availabilityStatus"), { description: "Parc de machines et disponibilité actuelle." }),
+    ] : []),
   ],
 }));
 

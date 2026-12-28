@@ -12,9 +12,11 @@ import { examServiceType } from "@/shared/lib/pricing-catalog";
 import Autocomplete, { type AutocompleteOption } from "@/components/ui/autocomplete";
 import RichTextEditor from "@/components/forms/RichTextEditor";
 import { formatValue, normalizeRows, relationLabel } from "./utils";
+import { Odontogram } from "./Odontogram";
+import { DialysisMachineField } from "./DialysisMachineField";
 import { ModulePermissionsEditor } from "./ModulePermissionsEditor";
 
-export function FieldInput({ field, value, onChange, locale = "fr", form }: { field: HospitalField; value: any; onChange: (value: any) => void; locale?: string; form?: Record<string, any> }) {
+export function FieldInput({ field, value, onChange, locale = "fr", form, encounterId }: { encounterId?: string; field: HospitalField; value: any; onChange: (value: any) => void; locale?: string; form?: Record<string, any> }) {
   const base = "w-full rounded-md border border-input bg-card px-3 py-3 text-sm text-foreground focus:border-ring";
   const autoBase = "w-full rounded-md border border-dashed border-input bg-muted px-3 py-3 text-sm text-muted-foreground";
   const [options, setOptions] = useState<AutocompleteOption[]>([]);
@@ -178,6 +180,12 @@ export function FieldInput({ field, value, onChange, locale = "fr", form }: { fi
     stopCamera();
     await uploadFile(new File([blob], `${field.name}-${Date.now()}.jpg`, { type: "image/jpeg" }));
   };
+
+  if (field.type === "odontogram") return <Odontogram value={value} onChange={onChange} />;
+  if (field.type === "dialysis-machine") {
+    return <DialysisMachineField value={value} onChange={onChange} scheduledAt={form?.scheduledAt}
+      plannedMinutes={form?.plannedMinutes} encounterId={encounterId} />;
+  }
 
   if (field.type === "module-permissions") {
     return (

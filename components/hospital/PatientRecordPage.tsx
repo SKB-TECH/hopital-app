@@ -4,7 +4,7 @@ import { userErrorMessage } from "@/shared/lib/http/user-error";
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { Loader2, ContactRound } from "lucide-react";
+import { Loader2, ContactRound, Stethoscope } from "lucide-react";
 import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -15,6 +15,8 @@ import { hospitalText } from "@/shared/config/hospital-i18n";
 import { PatientRecordHeader } from "@/components/hospital/patient-record/PatientRecordHeader";
 import { PatientRecordSummary } from "@/components/hospital/patient-record/PatientRecordSummary";
 import { PatientRecordContacts } from "@/components/hospital/patient-record/PatientRecordContacts";
+import { findHospitalModule, HOSPITAL_SPECIALTY_KEYS } from "@/shared/config/hospital-modules";
+import { PatientSpecialtyHistory } from "@/components/hospital/patient-record/PatientSpecialtyHistory";
 import { PatientRecordTable } from "@/components/hospital/patient-record/PatientRecordTable";
 import { normalizeRows, patientFullName, patientPhotoUrl } from "@/components/hospital/patient-record/helpers";
 import { patientRecordSections } from "@/components/hospital/patient-record/sections";
@@ -49,6 +51,10 @@ export default function PatientRecordPage() {
       return canAccessHospitalResource(user, module, resource);
     }), [user]);
 
+  const specialties = useMemo(() => Array.from(HOSPITAL_SPECIALTY_KEYS)
+    .filter((key) => canAccessHospitalResource(user, key, "encounters"))
+    .map((key) => findHospitalModule(key)), [user]);
+
   useEffect(() => {
     if (userLoading) return;
     const controller = new AbortController();
@@ -66,8 +72,9 @@ export default function PatientRecordPage() {
   const patient = data.patient;
   const fullName = patientFullName(patient);
   const photoUrl = patientPhotoUrl(patient);
-  const sections = patientRecordSections.filter(({ key }) => key === "summary" || (key !== "contacts" && availableSections.includes(key)))
+  const sections = patientRecordSections.filter(({ key }) => key === "summary" || (key !== "contacts" && key !== "specialties" && availableSections.includes(key)))
     .map((section) => ({ ...section, label: hospitalText(section.label, locale) }));
+  if (specialties.length > 0) sections.push({ key: "specialties", label: "Spécialités", icon: Stethoscope });
   sections.unshift({ key: "contacts", label: locale === "en" ? "Contacts" : "Proches et contacts", icon: ContactRound });
 
   return (
@@ -89,6 +96,8 @@ export default function PatientRecordPage() {
               <section className="min-w-0 p-5 sm:p-6">
                 {active === "contacts" ? <PatientRecordContacts patient={patient} locale={locale} /> : active === "summary" ? (
                   <PatientRecordSummary patient={patient} data={data} locale={locale} onNavigate={setActive} />
+                ) : active === "specialties" ? (
+                  <PatientSpecialtyHistory key={params.id} patientId={params.id} locale={locale} specialties={specialties} />
                 ) : (
                   <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} locale={locale} />
                 )}

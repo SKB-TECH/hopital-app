@@ -8,7 +8,7 @@ import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator
 
 import { HospitalPrintIdentity, hospitalPrintName } from "@/components/hospital/HospitalPrintIdentity";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Baby, BadgeDollarSign, BrainCircuit, CheckCircle2, CreditCard, Database, Download, Edit3, Eye, FileText, FolderOpen, IdCard, Loader2, Monitor, Plus, Printer, Receipt, RefreshCcw, Search, Send, Smartphone, Trash2, UploadCloud, UserRound, X } from "lucide-react";
@@ -18,7 +18,9 @@ import { useSidebar } from "@/contexts/SidebarContext";
 import { findHospitalModule, hospitalReferences } from "@/shared/config/hospital-modules";
 import { hospitalBooleanLabel, hospitalText, hospitalUi, hospitalValueLabel, localizeHospitalModule } from "@/shared/config/hospital-i18n";
 import { api } from "@/shared/lib/http/api";
+import { SpecialtyWorkflowPanel } from "./resource-console/SpecialtyWorkflowPanel";
 import { ImagingImagePanel } from "./resource-console/ImagingImagePanel";
+import { OdontogramSummary } from "./resource-console/Odontogram";
 import { StaffWorkspace } from "./resource-console/StaffWorkspace";
 import { isDoclynDesktop, printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -86,7 +88,7 @@ export default function HospitalResourceConsole() {
     ? hasHospitalModulePermission(user, "billing", "invoices", "CREATE")
     : hasHospitalModulePermission(user, module.key, selected?.key, "CREATE");
   const canCreateBloodRequest = hasHospitalModulePermission(user, "blood-bank", "requests", "CREATE");
-  const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && selected?.endpoint !== "/specialties/settings" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
+  const canPrintSelected = selected?.endpoint !== "/billing/invoices/route" && selected?.endpoint !== "/specialties/settings" && selected?.endpoint !== "/specialties/dialysis/machines" && (hasHospitalModulePermission(user, module.key, selected?.key, "PRINT") || selected?.endpoint === "/prescriptions");
 
   const canCloseCashSession = (row: any) =>
     selected?.endpoint === "/billing/cash-sessions" &&
@@ -124,9 +126,12 @@ export default function HospitalResourceConsole() {
   const [importingWho, setImportingWho] = useState(false);
   const [sortColumn, setSortColumn] = useState("");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const loadSequence = useRef(0);
+  const [specialtyCounts, setSpecialtyCounts] = useState<{ endpoint: string; counts: Record<string, number> }>();
   const [currentCashSession, setCurrentCashSession] = useState<any | null>(null);
 
   const load = async (options?: { silent?: boolean }) => {
+    const sequence = ++loadSequence.current;
     if (module.key === "workspace") return;
     if (!selected) return;
     if (userLoading || !user || !canAccessModule || !canAccessSelected) {
@@ -138,6 +143,7 @@ export default function HospitalResourceConsole() {
     if (fromDate && toDate && fromDate > toDate) {
       setRows([]);
       setTotalRows(0);
+      setSpecialtyCounts(undefined);
       setError("La date de début doit précéder ou être égale à la date de fin.");
       if (!options?.silent) setLoading(false);
       return;
@@ -148,6 +154,11 @@ export default function HospitalResourceConsole() {
         api.get(listEndpoint, { params: resourceQueryParams(listEndpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize) }),
         selected.endpoint === "/billing/cash-sessions" ? api.get("/billing/cash-sessions/current") : Promise.resolve(null),
       ]);
+      if (sequence !== loadSequence.current) return;
+      const statusCounts = response.data?.meta?.statusCounts;
+      setSpecialtyCounts(isSpecialtyEncounter(selected.endpoint) && statusCounts
+        ? { endpoint: selected.endpoint, counts: statusCounts }
+        : undefined);
       setCurrentCashSession(cashSessionResponse?.data ?? null);
       const dataRows = normalizeRows(response.data);
       setTotalRows(readTotalRows(response.data, dataRows.length));
@@ -156,17 +167,21 @@ export default function HospitalResourceConsole() {
         const employeesResponse = await api.get("/hr/employees", { params: { limit: 100 } });
         nextRows = buildAttendanceRegister(dataRows, normalizeRows(employeesResponse.data));
       }
+      if (sequence !== loadSequence.current) return;
       setRows(nextRows);
-      setReferenceLabels(await buildReferenceLabels(referenceKeysForRows(selected.columns.map((column) => column.key), nextRows), nextRows));
+      const labels = await buildReferenceLabels(referenceKeysForRows(selected.columns.map((column) => column.key), nextRows), nextRows);
+      if (sequence === loadSequence.current) setReferenceLabels(labels);
     } catch (err: any) {
+      if (sequence !== loadSequence.current) return;
       const message = readError(err);
+      setSpecialtyCounts(undefined);
       setRows([]);
       setTotalRows(0);
       setReferenceLabels({});
       if (selected.endpoint === "/billing/cash-sessions") setCurrentCashSession(null);
       setError(message);
     } finally {
-      if (!options?.silent) setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
   };
 
@@ -174,6 +189,18 @@ export default function HospitalResourceConsole() {
     setForm(defaultForm(selected?.fields ?? []));
     load();
   }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
+
+  const requestedRecord = selected?.endpoint === "/emr/documents" ? searchParams.get("document") : searchParams.get("suivi");
+  useEffect(() => {
+    if (userLoading || !canAccessSelected || !selected?.endpoint || !(isSpecialtyEncounter(selected.endpoint) || selected.endpoint === "/emr/documents")
+      || !requestedRecord || !isUuid(requestedRecord)) return;
+    const request = new AbortController();
+    setViewRow(null);
+    api.get(`${selected.endpoint}/${requestedRecord}`, { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setViewRow(data); })
+      .catch((failure) => { if (!request.signal.aborted) toast.error(readError(failure)); });
+    return () => request.abort();
+  }, [canAccessSelected, requestedRecord, selected?.endpoint, user?.id, userLoading]);
 
   useEffect(() => {
     if (!(selected?.endpoint.startsWith("/pricing/service-requests") || selected?.listEndpoint?.includes("paidOnly=true") || selected?.endpoint === "/blood-bank/payment-requests" || selected?.endpoint === "/blood-bank/transfusions") || !user || !canAccessModule || !canAccessSelected) return;
@@ -238,6 +265,10 @@ export default function HospitalResourceConsole() {
       label: String(option?.label ?? option?.value ?? option),
     })).filter((option: any) => option.value);
   }, [selected?.endpoint, selected?.fields, locale]);
+
+  const specialtyQueue = Boolean(selected?.endpoint && isSpecialtyEncounter(selected.endpoint));
+  const countByStatus = specialtyCounts?.endpoint === selected?.endpoint ? specialtyCounts?.counts : undefined;
+  const showStatusSelect = statusOptions.length > 0 && (!specialtyQueue || !canAccessSelected);
 
   useEffect(() => {
     if (statusFilter && !statusOptions.some((option) => option.value === statusFilter)) setStatusFilter("");
@@ -411,6 +442,18 @@ export default function HospitalResourceConsole() {
         const date = new Date(payload.scheduledAt);
         if (!Number.isFinite(date.getTime())) throw new Error("Renseignez une date et une heure valides.");
         payload.scheduledAt = date.toISOString();
+        if (!editingRow?.id && form.previousEncounterId) {
+          payload.previousEncounterId = form.previousEncounterId;
+          payload.patientId = form.patientId;
+        }
+        if (selected.endpoint === "/specialties/dialysis/encounters") {
+          if (!payload.dialysisMachineId && !payload.plannedMinutes) delete payload.plannedMinutes;
+          if (editingRow?.status === "IN_PROGRESS" && editingRow.dialysisMachineId) {
+            delete payload.scheduledAt;
+            delete payload.dialysisMachineId;
+            delete payload.plannedMinutes;
+          }
+        }
         if (editingRow?.id) {
           payload.expectedUpdatedAt = editingRow.updatedAt;
           for (const field of effectiveFields) {
@@ -1024,10 +1067,24 @@ export default function HospitalResourceConsole() {
                       <button type="button" onClick={() => void load()} aria-label={hospitalUi(locale, "refresh")} title={hospitalUi(locale, "refresh")} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><RefreshCcw className="size-4" /><span className="sr-only">{hospitalUi(locale, "refresh")}</span></button>
                     </div>
                   </div>
-                  {!isDashboard && <div className={`mt-5 grid gap-3 ${statusOptions.length ? "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_155px_auto]" : "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_auto]"}`}>
+                  {specialtyQueue && canAccessSelected && (
+                    <div role="group" aria-label="Filtrer les suivis par statut" className="mt-5 flex flex-wrap items-center gap-2">
+                      {[{ value: "", label: "Tous les suivis" }, ...statusOptions].map(({ value, label }) => {
+                        const count = countByStatus && (value ? countByStatus[value] ?? 0 : Object.values(countByStatus).reduce((sum, n) => sum + n, 0));
+                        return (
+                          <Button key={value} type="button" size="sm" variant={statusFilter === value ? "default" : "outline"}
+                            aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setPage(1); setRowSelection(null); }}>
+                            {label}
+                            {count !== undefined && !loading && <span className="tabular-nums opacity-75">{count}</span>}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!isDashboard && <div className={`mt-5 grid gap-3 ${showStatusSelect ? "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_155px_auto]" : "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_145px_145px_auto]"}`}>
                     <label className="flex h-12 items-center gap-3 rounded-lg border border-border bg-muted/55 px-4 focus-within:border-ring focus-within:bg-card">
                       <Search className="size-5 shrink-0 text-slate-400" />
-                      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={selected.endpoint === "/billing/daily-summary" ? "Date (AAAA-MM-JJ) ou devise" : "Recherche globale: patient, dossier, médicament, référence..."} className="w-full min-w-0 bg-transparent text-sm font-semibold outline-none" />
+                      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={selected.endpoint === "/billing/daily-summary" ? "Date (AAAA-MM-JJ) ou devise" : specialtyQueue ? "Rechercher par patient, dossier ou motif" : "Recherche globale: patient, dossier, médicament, référence..."} className="w-full min-w-0 bg-transparent text-sm font-semibold outline-none" />
                     </label>
                     <label className="h-12 rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
                       <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Du</span>
@@ -1037,7 +1094,7 @@ export default function HospitalResourceConsole() {
                       <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Au</span>
                       <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="w-full bg-transparent text-sm font-medium text-foreground outline-none" />
                     </label>
-                    {statusOptions.length ? (
+                    {showStatusSelect ? (
                       <div className="flex min-h-12 min-w-0 flex-col justify-center rounded-lg border border-border bg-muted/55 px-3 py-1 focus-within:border-ring focus-within:bg-card">
                         <span className="block text-[10px] font-black uppercase tracking-wide text-muted-foreground">Statut</span>
                         <Select aria-label="Statut" value={statusFilter} onValueChange={(selection) => setStatusFilter(selection)} className="h-6 min-h-0 rounded-none border-0 bg-transparent p-0 font-medium focus-visible:ring-0">
@@ -1220,7 +1277,30 @@ export default function HospitalResourceConsole() {
                 ? [...selected.columns, ...selected.fields.map(({ name, label }) => ({ key: name, label }))]
                 : selected.columns}
               referenceLabels={referenceLabels}
-              actions={selected.endpoint === "/imaging/orders" ? (
+              actions={isSpecialtyEncounter(selected.endpoint) ? (
+                <SpecialtyWorkflowPanel key={`${selected.endpoint}/${viewRow.id}`} endpoint={`${selected.endpoint}/${viewRow.id}`}
+                  locale={locale} canReadDocuments={canAccessHospitalResource(user, "emr", "documents")}
+                  canUpdate={canUpdateSelected} onSaved={(status) => {
+                    if (status) setViewRow((current: any) => current?.id === viewRow.id ? { ...current, status } : current);
+                    void load({ silent: true });
+                  }}
+                  onOpenLinked={async (id) => {
+                    const { data } = await api.get(`${selected.endpoint}/${id}`);
+                    setViewRow((current: any) => current?.id === viewRow.id ? data : current);
+                  }}
+                  onPlan={canCreateSelected ? () => {
+                    setEditingRow(null);
+                    setForm({
+                      ...defaultForm(selected.fields),
+                      patientId: viewRow.patientId,
+                      previousEncounterId: viewRow.id,
+                      previousEncounterTitle: viewRow.title,
+                      followUpPatientName: viewRow.patientName,
+                    });
+                    setViewRow(null);
+                    setFormOpen(true);
+                  } : undefined} />
+              ) : selected.endpoint === "/imaging/orders" ? (
                 <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
               ) : laboratoryTreatment && ["PAID", "PAYE", "PAYÉ"].includes(String(viewRow.billingStatus ?? "").toUpperCase()) ? (
                 <div className="flex flex-wrap gap-2">
@@ -1301,12 +1381,16 @@ export default function HospitalResourceConsole() {
               <div role="dialog" aria-modal="true" aria-labelledby="hospital-form-title" className="ml-auto flex h-full w-full flex-col overflow-y-auto border-l border-border bg-card shadow-2xl xl:max-w-5xl">
                 <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-card px-4 py-4 sm:px-7 sm:py-5">
                   <div>
-                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{selected.endpoint === "/billing/cash-sessions" ? "Ma caisse" : editingRow && imagingTreatment ? "Traiter la demande d’imagerie" : editingRow ? hospitalUi(locale, "edit") : hospitalUi(locale, "newRecord")}</h2>
+                    <h2 id="hospital-form-title" className="text-xl font-semibold text-foreground">{selected.endpoint === "/billing/cash-sessions" ? "Ma caisse" : editingRow && imagingTreatment ? "Traiter la demande d’imagerie" : editingRow ? hospitalUi(locale, "edit") : form.previousEncounterId ? "Planifier le prochain suivi" : hospitalUi(locale, "newRecord")}</h2>
                     <p className="mt-1 text-sm font-semibold text-muted-foreground">{selected.endpoint === "/billing/cash-sessions" ? (currentCashSession ? "Caisse ouverte aujourd’hui" : "Ouverture de la caisse du jour") : selected.title}</p>
                   </div>
                   <button type="button" aria-label="Fermer le formulaire" onClick={() => setFormOpen(false)} className="rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted"><X className="size-5" /></button>
                 </div>
                 <div className="p-4 sm:p-7">
+                  {form.previousEncounterId && <div className="mb-5 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
+                    <p className="font-semibold">{form.followUpPatientName}</p>
+                    <p className="text-muted-foreground">Suivi précédent · {form.previousEncounterTitle}</p>
+                  </div>}
                   {editingRow?.id && imagingTreatment && <div className="mb-5">
                     <p className="mb-3 text-sm font-semibold">{editingRow.patientName || editingRow.medicalRecordNumber || "Demande sélectionnée"}</p>
                     <ImagingImagePanel key={editingRow.id} orderId={editingRow.id} canUpload={canTreat || canUpdateSelected} />
@@ -1321,7 +1405,7 @@ export default function HospitalResourceConsole() {
                       </div>
                       <div><span className="mb-2 block text-sm font-semibold text-foreground">Note de clôture (facultative)</span><RichTextEditor value={form.closingNote ?? ""} onChange={(closingNote) => setForm({ ...form, closingNote })} minHeight="min-h-32" /></div>
                     </div>
-                  ) : (!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
+                  ) : (!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).filter((field) => !(form.previousEncounterId && field.name === "patientId")).filter((field) => !(selected.endpoint === "/specialties/dialysis/encounters" && editingRow?.status === "IN_PROGRESS" && editingRow?.dialysisMachineId && ["scheduledAt", "plannedMinutes", "dialysisMachineId"].includes(field.name))).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} encounterId={selected.endpoint === "/specialties/dialysis/encounters" ? editingRow?.id : undefined} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-lg border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
@@ -1442,7 +1526,7 @@ function AccommodationCards({ rooms, rows, loading, onView, onEdit }: {
 }
 
 function editableFields(fields: any[], endpoint: string, editing: boolean, unidentified = false, reversal = false, platformAdmin = false) {
-  if (isSpecialtyEncounter(endpoint)) return fields.filter((field) => field.name !== (editing ? "patientId" : "status"));
+  if (isSpecialtyEncounter(endpoint)) return fields.filter((field) => field.name !== "status" && (!editing || field.name !== "patientId"));
 
   if (editing && (endpoint.startsWith("/icu/") || endpoint.startsWith("/blood-bank/"))) {
     const immutable = ["patientId", "admissionId", "donorId", "bagNumber", "collectionId"];
@@ -2469,6 +2553,9 @@ function RecordDetailsDrawer({ title, row, columns, referenceLabels, actions, on
 }
 
 function DetailValue({ value, fieldKey = "" }: { value: any; fieldKey?: string }) {
+  if (fieldKey === "odontogram" && value && typeof value === "object") {
+    return Object.keys(value).length ? <OdontogramSummary chart={value} /> : <p className="text-sm text-muted-foreground">Aucun constat enregistré.</p>;
+  }
   if (typeof value === "string" && isStatusField(fieldKey)) return <StatusIndicator value={value}>{hospitalValueLabel(value)}</StatusIndicator>;
   if (Array.isArray(value) && value.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
     const columns = Array.from(new Set(value.flatMap((item) => Object.keys(item).filter((key) => !isTechnicalDetailKey(key))))).slice(0, 6);
@@ -2583,6 +2670,11 @@ function formatFileSize(value: any) {
 }
 
 const hiddenDetailKeys = new Set([
+  "workflowProgress",
+  "workflowSteps",
+  "statusHistory",
+  "linkedEncounters",
+  "linkedDocuments",
   "canCancelReservation",
   "prepaid",
   "canVoidTransfusionInvoice",
