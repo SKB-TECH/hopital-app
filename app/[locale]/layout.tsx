@@ -11,6 +11,7 @@ import {ReactQueryProvider} from "@/providers";
 import { TenantConfigProvider } from "@/providers/TenantConfigProvider";
 import {Toaster} from "sonner";
 import PWARegister from "@/components/PWARegister";
+import DesktopOfflineNotice from "@/components/DesktopOfflineNotice";
 
 const themeBootstrap = `
 try {
@@ -104,6 +105,7 @@ export default async function LocaleLayout({
               <div className="flex min-h-screen flex-col">
                 <main className="flex-1">
                     <PWARegister />
+                    <DesktopOfflineNotice />
                     {children}
                   <Toaster
                       position="top-right"

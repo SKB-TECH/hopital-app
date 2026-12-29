@@ -99,6 +99,17 @@ export default function HospitalResourceConsole() {
     Boolean(row?.id && user?.id && row.cashierId === user.id && row.status === "OPEN") &&
     hasHospitalModulePermission(user, module.key, selected.key, "UPDATE");
 
+  const [canDownloadOffline, setCanDownloadOffline] = useState(false);
+  const [downloadingOffline, setDownloadingOffline] = useState(false);
+  const [canUseDraftBridge, setCanUseDraftBridge] = useState(false);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draft, setDraft] = useState<OfflineDraft | null>(null);
+  const [attemptedQueuedSubmission, setAttemptedQueuedSubmission] = useState(false);
+  useEffect(() => {
+    setCanDownloadOffline(Boolean(getDesktopTableBridge()));
+    setCanUseDraftBridge(Boolean(getDesktopDraftBridge()?.saveDraft));
+  }, []);
+
   const [rows, setRows] = useState<any[]>([]);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -198,6 +209,38 @@ export default function HospitalResourceConsole() {
     setForm(defaultForm(selected?.fields ?? []));
     load();
   }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize, patientDashboardDays]);
+
+  async function downloadOfflineTable() {
+    const desktop = getDesktopTableBridge();
+    if (!desktop || !user || !canAccessSelected || !selected || downloadingOffline) return;
+    setDownloadingOffline(true);
+    try {
+      const endpoint = selected.listEndpoint ?? selected.endpoint;
+      const { data } = await api.get(endpoint, {
+        params: resourceQueryParams(endpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize),
+      });
+      const columns = selected.columns.slice(0, 32);
+      const records = normalizeRows(data).slice(0, 100);
+      await desktop.saveTable({
+        key: `${module.key}:${selected.key}`,
+        userId: user.id,
+        title: `${module.title} · ${selected.title}`.slice(0, 180),
+        columns: columns.map(({ label }) => label.slice(0, 120)),
+        rows: records.map((row) => columns.map(({ key }) => {
+          const value = row[key];
+          if (isPhotoDetailKey(key) || isImageAttachment(value) || isImageUrl(value)) return "";
+          return safeCellText(displayCell(row, key, referenceLabels, locale)).slice(0, 500);
+        })),
+        page,
+      });
+      toast.success("Page disponible dans les listes hors ligne.");
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : "";
+      toast.error(message || "Impossible de télécharger cette page hors ligne.");
+    } finally {
+      setDownloadingOffline(false);
+    }
+  }
 
   const requestedRecord = selected?.endpoint === "/emr/documents" ? searchParams.get("document") : searchParams.get("suivi");
   useEffect(() => {
@@ -306,8 +349,108 @@ export default function HospitalResourceConsole() {
     if (statusFilter && !statusOptions.some((option) => option.value === statusFilter)) setStatusFilter("");
   }, [statusFilter, statusOptions]);
 
+  const draftKey = `${module.key}:${selected?.key}`;
+  const canUseDraft = canUseDraftBridge && Boolean(user) && canAccessSelected && canCreateSelected
+    && !editingRow && !form.previousEncounterId
+    && !["finance", "admin", "portals"].includes(module.group)
+    && Boolean(selected?.fields.some(isOfflineDraftField));
+
+  async function manageDraft(action: "save" | "read" | "discard") {
+    const desktop = getDesktopDraftBridge();
+    if (!desktop || !canUseDraft || !user || draftBusy) return;
+    const identity = { userId: user.id, key: draftKey };
+    setDraftBusy(true);
+    try {
+      if (action === "save") {
+        const fields: Record<string, OfflineDraftValue> = {};
+        for (const field of editableFields(selected.fields, selected.endpoint, false, form.unidentifiedPatient === true, false, false)) {
+          if (!isOfflineDraftField(field)) continue;
+          const value: unknown = form[field.name];
+          if (typeof value === "string" || typeof value === "boolean" || typeof value === "number"
+            || (Array.isArray(value) && value.every((item) => typeof item === "string"))) {
+            fields[field.name] = value;
+          }
+        }
+        if (!Object.keys(fields).length) throw new Error("Renseignez au moins un champ compatible.");
+        const saved = await desktop.saveDraft({ ...identity, previousDraftId: draft?.key === draftKey ? draft.id : undefined, title: `${module.title} · ${selected.title}`.slice(0, 180), fields });
+        setDraft(saved);
+        toast.success("Brouillon enregistré sur ce poste.");
+      } else if (action === "read") {
+        const saved = await desktop.readDraft(identity);
+        if (!saved) {
+          toast.info("Aucun brouillon enregistré pour ce formulaire.");
+          return;
+        }
+        const values = defaultForm(selected.fields);
+        for (const field of selected.fields.filter(isOfflineDraftField)) {
+          if (Object.hasOwn(saved.fields, field.name)) values[field.name] = saved.fields[field.name];
+        }
+        setForm(values);
+        setDraft(saved);
+        toast.success("Brouillon repris.");
+      } else if (draft?.key === draftKey) {
+        await desktop.removeDraft({ ...identity, id: draft.id });
+        setDraft(null);
+        toast.success("Copie du brouillon retirée de ce poste.");
+      }
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : "";
+      toast.error(message || "Impossible d’accéder au brouillon.");
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  async function queuePatientRegistration() {
+    const desktop = getDesktopDraftBridge();
+    if (!desktop?.registerPatient || !user || !canUseDraft || posting || attemptedQueuedSubmission
+      || selected.endpoint !== "/patients") return;
+    setPosting(true);
+    try {
+      if (form.photoUrl) throw new Error("Ajoutez la photo après la synchronisation.");
+      const patient = cleanPayload(form, selected.fields.filter(({ name }) => name !== "photoUrl"));
+      await desktop.registerPatient({ userId: user.id, patient, draftId: draft?.key === draftKey ? draft.id : undefined });
+      setDraft(null);
+      setForm(defaultForm(selected.fields));
+      setFormOpen(false);
+      toast.success("Fiche en attente de transmission. Le numéro de dossier sera attribué à la synchronisation.");
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : "";
+      toast.error(message || "Impossible de mettre la fiche en attente.");
+    } finally {
+      setPosting(false);
+    }
+  }
+
+  async function queueSecureBooking() {
+    const desktop = getDesktopDraftBridge();
+    if (!desktop?.queueBooking || !user || !canUseDraft || posting || attemptedQueuedSubmission
+      || selected.endpoint !== "/appointments/book") return;
+    setPosting(true);
+    try {
+      const { slotStart, ...fields } = cleanPayload(form, selected.fields.filter(({ name }) => name !== "bookingSource"));
+      const requested = new Date(slotStart);
+      if (!Number.isFinite(requested.getTime())) throw new Error("Renseignez le créneau demandé.");
+      await desktop.queueBooking({
+        userId: user.id, booking: { ...fields, scheduledAt: requested.toISOString() },
+        draftId: draft?.key === draftKey ? draft.id : undefined,
+      });
+      setDraft(null);
+      setForm(defaultForm(selected.fields));
+      setFormOpen(false);
+      toast.success("Demande en attente. Le rendez-vous sera confirmé après vérification du créneau.");
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : "";
+      toast.error(message || "Impossible de mettre la réservation en attente.");
+    } finally {
+      setPosting(false);
+    }
+  }
+
   const openCreate = () => {
     if (!canCreateSelected) return;
+    setDraft(null);
+    setAttemptedQueuedSubmission(false);
     setEditingRow(null);
     setForm(defaultForm(selected?.fields ?? []));
     setFormOpen(true);
@@ -521,8 +664,17 @@ export default function HospitalResourceConsole() {
         const response = await api.patch(`${selected.endpoint}/${editingRow.id}`, payload);
         savedRow = response.data;
       } else {
+        if (["/patients", "/appointments/book"].includes(selected.endpoint)) setAttemptedQueuedSubmission(true);
         const response = await api.post(selected.endpoint, payload);
         savedRow = response.data;
+        if (user && draft?.key === draftKey) {
+          try {
+            await getDesktopDraftBridge()?.removeDraft({ userId: user.id, key: draftKey, id: draft.id });
+          } catch {
+            toast.warning("Enregistrement envoyé. Le brouillon local reste à retirer.");
+          }
+          setDraft(null);
+        }
         if (selected.endpoint === "/pricing/price-lists" && savedRow?.id) {
           const activated = await api.patch(`/pricing/price-lists/${savedRow.id}/activate`);
           savedRow = activated.data;
@@ -1112,6 +1264,12 @@ export default function HospitalResourceConsole() {
                       {module.key === "reception" && <button type="button" onClick={() => window.open(`/${locale}/ticket-kiosk`, "_blank", "noopener,noreferrer")} aria-label="Impression tickets" title="Impression tickets" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><Printer className="size-4" /><span className="sr-only">Impression tickets</span></button>}
                       {moduleActions.map((action) => <button key={action.kind} onClick={() => action.kind === "resource-ai" ? openResourceAi() : openOperation(action.kind)} className="inline-flex min-h-10 rounded-lg items-center gap-2 border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted"><action.icon className="size-4" />{hospitalText(action.label, locale)}</button>)}
                       {!isDashboard && <button type="button" onClick={printCurrentList} disabled={posting || loading} aria-label="Imprimer la liste" title="Imprimer la liste" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">{posting ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}<span className="sr-only">Imprimer la liste</span></button>}
+                      {canDownloadOffline && canAccessSelected && !isDashboard && selected.columns.length > 0 && (
+                        <Button type="button" size="icon" variant="outline" onClick={() => void downloadOfflineTable()}
+                          disabled={loading || downloadingOffline} title="Télécharger la page pour le mode hors ligne" aria-label="Télécharger la page pour le mode hors ligne">
+                          {downloadingOffline ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                        </Button>
+                      )}
                       <button type="button" onClick={() => { if (specialtyQueue) setSpecialtyRefreshKey((value) => value + 1); void load(); }} aria-label={hospitalUi(locale, "refresh")} title={hospitalUi(locale, "refresh")} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted"><RefreshCcw className="size-4" /><span className="sr-only">{hospitalUi(locale, "refresh")}</span></button>
                     </div>
                   </div>
@@ -1475,6 +1633,31 @@ export default function HospitalResourceConsole() {
                     </div>
                   ) : (!editingRow && !canCreateSelected) || (editingRow && !canEditSelected) ? <p className="bg-muted/55 p-4 text-sm text-muted-foreground">{hospitalUi(locale, "readOnlyResource")}</p> : <div className="grid gap-5 md:grid-cols-2">{editableFields(selected.fields, selected.endpoint, Boolean(editingRow?.id), form.unidentifiedPatient === true, Boolean(editingRow?.reversalOf), getUserRoles(user).includes("SUPER_ADMIN")).filter((field) => !(form.previousEncounterId && field.name === "patientId")).filter((field) => !(selected.endpoint === "/specialties/dialysis/encounters" && editingRow?.status === "IN_PROGRESS" && editingRow?.dialysisMachineId && ["scheduledAt", "plannedMinutes", "dialysisMachineId"].includes(field.name))).map((field) => <FieldInput key={field.name} locale={locale} field={field} form={form} encounterId={selected.endpoint === "/specialties/dialysis/encounters" ? editingRow?.id : undefined} value={form[field.name]} onChange={(value) => setForm((current) => ({ ...current, [field.name]: value }))} />)}</div>}
 
+                  {canUseDraft && (
+                    <div className="mt-6 flex flex-wrap items-center gap-2">
+                      <Button type="button" variant="outline" size="sm" disabled={draftBusy || posting}
+                        onClick={() => void manageDraft("save")}>Enregistrer un brouillon local</Button>
+                      <Button type="button" variant="ghost" size="sm" disabled={draftBusy || posting}
+                        onClick={() => void manageDraft("read")}>Reprendre le brouillon</Button>
+                      {draft?.key === draftKey && (
+                        <Button type="button" variant="ghost" size="sm" disabled={draftBusy || posting}
+                          onClick={() => void manageDraft("discard")}>Retirer la copie locale</Button>
+                      )}
+                      {selected.endpoint === "/patients" && (
+                        <Button type="button" variant="outline" size="sm"
+                          disabled={draftBusy || posting || attemptedQueuedSubmission}
+                          title={attemptedQueuedSubmission ? "Vérifiez si la fiche a déjà été créée après la tentative d’envoi." : undefined}
+                          onClick={() => void queuePatientRegistration()}>Mettre en attente de synchronisation</Button>
+                      )}
+                      {selected.endpoint === "/appointments/book" && (
+                        <Button type="button" variant="outline" size="sm"
+                          disabled={draftBusy || posting || attemptedQueuedSubmission}
+                          title={attemptedQueuedSubmission ? "Vérifiez si le rendez-vous a été créé après la tentative d’envoi." : undefined}
+                          onClick={() => void queueSecureBooking()}>Mettre la demande en attente</Button>
+                      )}
+                      <p className="w-full text-xs text-muted-foreground">Les pièces jointes et les saisies détaillées en tableau ne sont pas incluses.</p>
+                    </div>
+                  )}
                   <div className="mt-8 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
                     <button onClick={() => setFormOpen(false)} className="h-11 rounded-lg border border-input bg-card px-5 text-sm font-black text-slate-800 hover:bg-slate-50">{hospitalUi(locale, "cancel")}</button>
                     <button disabled={posting || (selected.endpoint === "/billing/cash-sessions" && currentCashSession ? !canCloseCashSession(currentCashSession) : (!editingRow && !canCreateSelected) || (Boolean(editingRow) && !canEditSelected))} onClick={submit} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
@@ -2445,6 +2628,43 @@ function cleanMissingDescription(description: string, code: string) {
     if (code === "TRI-002") return "Triage / traitement";
   }
   return cleaned || code;
+}
+
+type OfflineDraftValue = string | number | boolean | string[];
+type OfflineDraft = { key: string; id: string; fields: Record<string, OfflineDraftValue> };
+type OfflineDraftTarget = { userId: string; key: string };
+
+function getDesktopDraftBridge() {
+  if (typeof window === "undefined") return undefined;
+  return (window as Window & { doclynDesktop?: {
+    queueBooking?(input: { userId: string; booking: Record<string, unknown>; draftId?: string }): Promise<void>;
+    registerPatient?(input: { userId: string; patient: Record<string, unknown>; draftId?: string }): Promise<void>;
+    saveDraft(input: OfflineDraftTarget & { previousDraftId?: string; title: string; fields: Record<string, OfflineDraftValue> }): Promise<OfflineDraft>;
+    readDraft(input: OfflineDraftTarget): Promise<OfflineDraft | null>;
+    removeDraft(input: OfflineDraftTarget & { id: string }): Promise<void>;
+  } }).doclynDesktop;
+}
+
+function isOfflineDraftField(field: { name: string; type?: string; autoGenerated?: boolean }) {
+  return !field.autoGenerated && !/password|secret|token|credential|pin/i.test(field.name)
+    && (!field.type || ["text", "number", "date", "datetime", "select", "multiselect", "textarea", "richtext", "checkbox", "color"].includes(field.type));
+}
+
+type OfflineTableDownload = {
+  userId: string;
+  key: string;
+  title: string;
+  columns: string[];
+  rows: string[][];
+  page: number;
+};
+
+function getDesktopTableBridge() {
+  if (typeof window === "undefined") return undefined;
+  const saveTable = (window as Window & {
+    doclynDesktop?: { saveTable?: (input: OfflineTableDownload) => Promise<void> };
+  }).doclynDesktop?.saveTable;
+  return saveTable ? { saveTable } : undefined;
 }
 
 function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {

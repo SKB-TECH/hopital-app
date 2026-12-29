@@ -56,3 +56,166 @@ a:focus-visible { outline: 2px solid #f58642; outline-offset: 3px; }
   main { background: #172433; border-color: #344254; }
   .brand { color: #ffac75; }
 }
+
+form { margin-top: 1rem; }
+label { display: block; margin-bottom: .4rem; font-weight: 600; }
+.entry { display: flex; gap: .5rem; }
+input, button { font: inherit; border: 1px solid #8695a6; border-radius: .5rem; padding: .55rem; }
+input { min-width: 0; flex: 1; }
+button { cursor: pointer; }
+ul { margin: 1rem 0 0; padding: 0; max-height: 45vh; overflow-y: auto; list-style: none; }
+li { display: flex; justify-content: space-between; gap: .8rem; border-bottom: 1px solid #8695a655; padding: .6rem 0; }
+li span { overflow-wrap: anywhere; }
+li small { flex-shrink: 0; opacity: .75; }
+
+#patients { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#patients h2 { font-size: 1.1rem; }
+#patient-search { box-sizing: border-box; width: 100%; }
+#patient-status { margin-top: .4rem; font-size: .875rem; }
+#patient-list { max-height: 13rem; margin-top: .4rem; }
+
+#nursing { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#nursing h2 { font-size: 1.1rem; }
+#note-form select, #note-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: .8rem;
+  border: 1px solid #8695a6;
+  border-radius: .5rem;
+  padding: .55rem;
+  font: inherit;
+}
+#pending-notes details { margin-top: .65rem; }
+#pending-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#note-vitals { min-width: 0; margin: 0 0 1rem; padding: .8rem; border: 1px solid #8695a655; border-radius: .5rem; }
+#note-vitals legend { padding: 0 .3rem; font-weight: 600; }
+.vitals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .6rem; }
+.vitals-grid label { margin: 0; font-size: .875rem; }
+.vitals-grid input { box-sizing: border-box; display: block; width: 100%; margin-top: .25rem; }
+.vitals-summary { display: grid; grid-template-columns: 1fr auto; gap: .25rem .75rem; font-size: .875rem; }
+.vitals-summary dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+#task-title { box-sizing: border-box; width: 100%; margin-bottom: .75rem; }
+#calendar { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#calendar h2 { font-size: 1.1rem; }
+#calendar-status { font-size: .875rem; }
+#calendar-list { max-height: 16rem; margin-top: .4rem; }
+#calendar-list time { flex-shrink: 0; font-size: .875rem; text-align: right; }
+
+#event-entry { margin: .7rem 0; }
+#event-entry summary { cursor: pointer; font-weight: 600; }
+#event-entry p { margin-top: .4rem; font-size: .875rem; }
+#event-title { box-sizing: border-box; width: 100%; margin-bottom: .75rem; }
+
+.offline-task-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .6rem; }
+.offline-task-actions button { padding: .3rem .55rem; font-size: .875rem; }
+
+#messages { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#messages h2 { font-size: 1.1rem; }
+#messages-status { font-size: .875rem; }
+#message-form input, #message-form select, #message-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: .75rem;
+  border: 1px solid #8695a6;
+  border-radius: .5rem;
+  padding: .55rem;
+  font: inherit;
+}
+#pending-messages details { margin-top: .65rem; }
+#pending-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#message-history { margin-top: 1rem; }
+#message-history summary { cursor: pointer; font-weight: 600; }
+#history-status { margin: .35rem 0; font-size: .875rem; }
+#history-contact { max-width: 100%; font: inherit; border: 1px solid #8695a6; border-radius: .5rem; padding: .55rem; }
+#history-list { max-height: 19rem; overflow-y: auto; list-style: none; padding: 0; margin: .5rem 0 0; }
+#history-list li { display: block; }
+#history-list p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#history-list time { color: inherit; opacity: .75; font-size: .85rem; }
+
+#offline-alerts { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#offline-alerts h2 { font-size: 1.1rem; }
+#alerts-status { font-size: .875rem; }
+#alerts-list { max-height: 20rem; overflow-y: auto; }
+#alerts-list details { padding: .55rem 0; border-bottom: 1px solid #8695a655; }
+#alerts-list summary { cursor: pointer; overflow-wrap: anywhere; }
+#alerts-list p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#alerts-list time { font-size: .875rem; opacity: .75; }
+#alerts-list button { margin-top: .35rem; }
+
+#patient-summary-status, #patient-stays-status { margin-top: .3rem; font-size: .875rem; }
+#patient-list .offline-patient { display: block; }
+.offline-patient summary { cursor: pointer; overflow-wrap: anywhere; }
+.offline-patient summary small { margin-left: .55rem; }
+.offline-patient dl { display: grid; grid-template-columns: minmax(7rem, 1fr) 2fr; gap: .3rem .75rem; margin: .65rem 0 .3rem; font-size: .875rem; }
+.offline-patient dd { margin: 0; overflow-wrap: anywhere; }
+
+.offline-patient h3 { margin: .85rem 0 .25rem; font-size: .95rem; }
+.offline-patient details > p { font-size: .85rem; }
+
+#offline-tables { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#offline-tables h2 { font-size: 1.1rem; }
+#table-selection { max-width: 100%; font: inherit; padding: .55rem; border: 1px solid #8695a6; border-radius: .5rem; }
+#table-status { margin: .4rem 0; font-size: .875rem; }
+#table-content { max-height: 22rem; overflow: auto; }
+#table-content table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+#table-content th, #table-content td { min-width: 6rem; text-align: left; vertical-align: top; padding: .5rem; border: 1px solid #8695a655; overflow-wrap: anywhere; }
+
+#offline-drafts { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#offline-drafts h2 { font-size: 1.1rem; }
+#offline-drafts p { font-size: .875rem; }
+#draft-list { max-height: 12rem; }
+
+#offline-registrations { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#offline-registrations h2 { font-size: 1.1rem; }
+#registrations-status { font-size: .875rem; }
+#registrations-list li { flex-wrap: wrap; align-items: center; }
+#registrations-list button { font-size: .85rem; }
+
+#registration-entry { margin: .55rem 0; }
+#registration-entry summary { cursor: pointer; font-weight: 600; }
+#registration-form input, #registration-form select {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: .25rem;
+  padding: .5rem;
+  border: 1px solid #8695a6;
+  border-radius: .5rem;
+  font: inherit;
+}
+#registration-form button { margin-top: .8rem; }
+
+#registration-additional { margin: .8rem 0; }
+#registration-additional > .vitals-grid { margin-top: .6rem; }
+#registration-additional fieldset {
+  min-width: 0;
+  margin: .75rem 0 0;
+  padding: .6rem;
+  border: 1px solid #8695a655;
+  border-radius: .5rem;
+}
+#registration-additional legend { padding: 0 .3rem; font-size: .875rem; font-weight: 600; }
+
+#offline-bookings { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#offline-bookings h2 { font-size: 1.1rem; }
+#booking-status { font-size: .875rem; }
+#booking-list li { flex-wrap: wrap; align-items: center; }
+#booking-list button { font-size: .85rem; }
+
+#booking-entry { margin: .55rem 0; }
+#booking-entry summary { cursor: pointer; font-weight: 600; }
+#booking-form input, #booking-form select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: .5rem;
+  border: 1px solid #8695a6;
+  border-radius: .5rem;
+  font: inherit;
+}
+#booking-form > label { margin-bottom: .65rem; }
+#booking-form > label input, #booking-form > label select { display: block; margin-top: .25rem; }
+#booking-options-status, #booking-local-time { font-size: .875rem; }
+#booking-form button { margin-top: .75rem; }
