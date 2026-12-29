@@ -4,6 +4,7 @@ if (location.protocol === 'file:') {
   contextBridge.exposeInMainWorld('doclynOffline', {
     registerPatient: (patient, draftId) => ipcRenderer.invoke('doclyn-offline:registerPatient', patient, draftId),
     readRegistrationDraft: () => ipcRenderer.invoke('doclyn-offline:readRegistrationDraft'),
+    requestService: (input) => ipcRenderer.invoke('doclyn-offline:requestService', input),
     bookAppointment: (booking) => ipcRenderer.invoke('doclyn-offline:bookAppointment', booking),
     recoverBooking: (id) => ipcRenderer.invoke('doclyn-offline:recoverBooking', id),
     recoverRegistration: (id) => ipcRenderer.invoke('doclyn-offline:recoverRegistration', id),

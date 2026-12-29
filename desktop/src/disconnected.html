@@ -8,18 +8,40 @@
   <link rel="stylesheet" href="disconnected.css">
 </head>
 <body>
-  <main>
-    <p class="brand">Doclyn</p>
-    <h1>Espace hors ligne</h1>
-    <p id="status" role="status">Vérification du stockage local…</p>
-    <section id="offline-tables" hidden>
+  <aside class="workspace-sidebar">
+    <span class="brand">Doclyn</span>
+    <nav id="workspace-nav" aria-label="Navigation hors ligne"></nav>
+  </aside>
+  <main id="workspace-main">
+    <header class="workspace-header">
+      <div>
+        <h1 id="workspace-title" tabindex="-1">Espace hors ligne</h1>
+        <p id="status" role="status">Vérification du stockage local…</p>
+      </div>
+      <div class="workspace-actions">
+        <button type="button" id="sync" hidden>Synchroniser</button>
+        <span class="portal-link" id="workspace-connection" role="status">Mode hors connexion</span>
+      </div>
+    </header>
+    <section id="workspace-home" data-pane="home">
+      <h2>Activité sur ce poste</h2>
+      <p id="workspace-summary" role="status"></p>
+    </section>
+    <section id="offline-tables" data-pane="tables" hidden>
       <h2>Listes téléchargées</h2>
       <label for="table-selection">Liste hospitalière</label>
       <select id="table-selection"></select>
+      <div id="table-controls" hidden>
+        <button type="button" id="table-previous">Page précédente disponible</button>
+        <button type="button" id="table-next">Page suivante disponible</button>
+        <label for="table-search">Rechercher dans cette page</label>
+        <input id="table-search" type="search">
+      </div>
       <p id="table-status" role="status"></p>
+      <p id="table-empty" role="status" hidden>Aucune ligne ne correspond à la recherche.</p>
       <div id="table-content"></div>
     </section>
-    <section id="offline-registrations" hidden>
+    <section id="offline-registrations" data-pane="patients" hidden>
       <h2>Enregistrements patients</h2>
       <p id="registration-access-status"></p>
       <p id="registrations-status" role="status"></p>
@@ -87,7 +109,27 @@
       </details>
       <ul id="registrations-list"></ul>
     </section>
-    <section id="offline-bookings" hidden>
+    <section id="offline-service-requests" data-pane="services" hidden>
+      <h2>Demandes de prestations</h2>
+      <p id="service-requests-status" role="status"></p>
+      <p id="service-options-status"></p>
+      <details id="service-request-entry" hidden>
+        <summary>Nouvelle demande à la caisse</summary>
+        <form id="service-request-form">
+          <label>Rechercher un patient <input id="service-patient-search" type="search" autocomplete="off"></label>
+          <label>Patient <select id="service-patient" required></select></label>
+          <label>Site <select id="service-facility" required></select></label>
+          <label>Rechercher une prestation <input id="service-search" type="search" autocomplete="off"></label>
+          <label>Prestation <select id="service-choice"></select></label>
+          <button id="add-service" type="button">Ajouter la prestation</button>
+          <div id="selected-services"></div>
+          <p>Le tarif sera vérifié à la reconnexion.</p>
+          <button type="submit">Mettre en attente de transmission</button>
+        </form>
+      </details>
+      <ul id="service-requests-list"></ul>
+    </section>
+    <section id="offline-bookings" data-pane="appointments" hidden>
       <h2>Demandes de rendez-vous</h2>
       <p id="booking-status" role="status"></p>
       <p id="booking-options-status"></p>
@@ -108,11 +150,12 @@
       </details>
       <ul id="booking-list"></ul>
     </section>
-    <section id="offline-drafts" hidden>
+    <section id="offline-drafts" data-pane="drafts" hidden>
       <h2>Brouillons enregistrés</h2>
       <p>Dans le portail, ouvrez le formulaire du module puis choisissez « Reprendre le brouillon ».</p>
       <ul id="draft-list" aria-label="Brouillons locaux"></ul>
     </section>
+    <section class="inactive-pane" data-pane="tasks" aria-label="Tâches">
     <form id="task-form" hidden>
       <label for="task-title">Nouvelle tâche personnelle</label>
       <input id="task-title" required maxlength="180" autocomplete="off">
@@ -120,7 +163,8 @@
       <div class="entry"><input type="datetime-local" id="task-due"><button type="submit">Ajouter</button></div>
     </form>
     <ul id="task-list" aria-label="Tâches"></ul>
-    <section id="calendar" hidden>
+    </section>
+    <section id="calendar" data-pane="calendar" hidden>
       <h2>Calendrier</h2>
       <p id="calendar-status" role="status"></p>
       <details id="event-entry" hidden>
@@ -136,7 +180,7 @@
       </details>
       <ul id="calendar-list" aria-label="Événements et échéances"></ul>
     </section>
-    <section id="messages" hidden>
+    <section id="messages" data-pane="messages" hidden>
       <h2>Messagerie</h2>
       <p id="messages-status" role="status"></p>
       <form id="message-form" hidden>
@@ -159,12 +203,12 @@
         </div>
       </details>
     </section>
-    <section id="offline-alerts" hidden>
+    <section id="offline-alerts" data-pane="alerts" hidden>
       <h2>Notifications</h2>
       <p id="alerts-status" role="status"></p>
       <div id="alerts-list"></div>
     </section>
-    <section id="patients" hidden>
+    <section id="patients" data-pane="patients" hidden>
       <h2>Patients affectés</h2>
       <label for="patient-search">Rechercher par nom ou numéro de dossier</label>
       <input type="search" id="patient-search" autocomplete="off">
@@ -173,7 +217,7 @@
       <p id="patient-stays-status"></p>
       <ul id="patient-list" aria-label="Patients affectés"></ul>
     </section>
-    <section id="nursing" hidden>
+    <section id="nursing" data-pane="nursing" hidden>
       <h2>Notes infirmières</h2>
       <p id="nursing-status" role="status"></p>
       <form id="note-form" hidden>
@@ -197,8 +241,6 @@
       </form>
       <div id="pending-notes"></div>
     </section>
-    <button type="button" id="sync" hidden>Synchroniser</button>
-    <a href="https://doclyn.app/?desktop-retry=1">Ouvrir le portail</a>
   </main>
   <script src="disconnected.js"></script>
 </body>

@@ -89,12 +89,14 @@ function createWindow() {
   const contents = window.webContents;
   let portalAvailable = true;
   let portalLoaded = false;
-  let offlineWindow;
+  let loadingOfflinePage = false;
+  let lastPortalUrl = portalUrl;
   let opening = false;
   let checking = false;
 
   const offline = createOfflineTasks({
     file: join(app.getPath('userData'), 'offline-tasks.enc'),
+    databaseFile: join(app.getPath('userData'), 'doclyn-offline.sqlite'),
     safeStorage,
     origin: new URL(portalUrl).origin,
     fetch: (url, options) => contents.session.fetch(url, options),
@@ -112,6 +114,7 @@ function createWindow() {
     read: () => offline.snapshot(),
     registerPatient: (patient, draftId) => offline.registerFromOfflineWorkspace(patient, draftId),
     readRegistrationDraft: () => offline.readRegistrationDraft(),
+    requestService: (input) => offline.requestServiceFromOfflineWorkspace(input),
     bookAppointment: (booking) => offline.bookFromOfflineWorkspace(booking),
     recoverBooking: (id) => offline.recoverBooking(id),
     recoverRegistration: (id) => offline.recoverRegistration(id),
@@ -128,7 +131,7 @@ function createWindow() {
   };
   for (const [name, handler] of Object.entries(handlers)) {
     ipcMain.handle(`doclyn-offline:${name}`, (event, ...args) => {
-      if (event.sender !== offlineWindow?.webContents || event.senderFrame?.parent !== null
+      if (event.sender !== contents || event.senderFrame?.parent !== null
         || event.senderFrame?.url !== pathToFileURL(disconnectedPage).href) {
         throw new Error('Accès hors ligne non autorisé.');
       }
@@ -187,6 +190,20 @@ function createWindow() {
   const menu = [
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: 'Hors ligne', submenu: [
+      { label: 'Activer les demandes de prestations hors ligne…', click: async () => {
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
+          message: 'Télécharger le catalogue pour préparer les demandes à la caisse ?',
+          detail: 'Le catalogue et les patients affectés sont conservés dans le stockage protégé. Les tarifs sont vérifiés par le serveur à la reconnexion.',
+        });
+        if (response !== 0) return;
+        try {
+          await offline.activate({ withServiceRequests: true });
+          void dialog.showMessageBox(window, { message: 'Les demandes de prestations sont disponibles dans l’espace hors ligne.' });
+        } catch (failure) {
+          dialog.showErrorBox('Prestations hors ligne indisponibles', failure.message);
+        }
+      } },
       { label: 'Activer les rendez-vous hors ligne…', click: async () => {
         const { response } = await dialog.showMessageBox(window, {
           type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
@@ -398,7 +415,7 @@ function createWindow() {
           dialog.showErrorBox('Notifications indisponibles', failure.message);
         }
       } },
-      { label: 'Ouvrir l’espace hors ligne', click: showDisconnected },
+      { label: 'Continuer hors connexion', click: showDisconnected },
       { label: 'Ouvrir le portail Doclyn', click: () => void openPortal() },
     ] },
     { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
@@ -407,37 +424,20 @@ function createWindow() {
 
   function showDisconnected() {
     if (window.isDestroyed()) return;
-    if (offlineWindow && !offlineWindow.isDestroyed()) {
-      if (offlineWindow.isMinimized()) offlineWindow.restore();
-      offlineWindow.focus();
-      return;
+    if (!loadingOfflinePage && contents.getURL() !== pathToFileURL(disconnectedPage).href) {
+      const currentUrl = contents.getURL();
+      if (portalLoaded && isPortal(currentUrl)) lastPortalUrl = currentUrl;
+      portalLoaded = false;
+      loadingOfflinePage = true;
+      void window.loadFile(disconnectedPage).catch(() => {}).finally(() => { loadingOfflinePage = false; });
     }
-    const child = new BrowserWindow({
-      parent: window, title: 'Doclyn · Espace hors ligne',
-      width: 720, height: 850, minWidth: 420, minHeight: 500, show: false,
-      webPreferences: { ...webPreferences, preload: offlinePreload },
-    });
-    offlineWindow = child;
-    child.removeMenu();
-    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    child.webContents.on('will-redirect', (event) => event.preventDefault());
-    child.webContents.on('will-navigate', (event) => {
-      event.preventDefault();
-      if (event.url === retryUrl) void openPortal();
-    });
-    child.on('closed', () => { if (offlineWindow === child) offlineWindow = undefined; });
-    child.once('ready-to-show', () => child.show());
-    void child.loadFile(disconnectedPage).catch(() => {
-      if (!child.isDestroyed()) child.destroy();
-    });
-    void offline.synchronize(!portalLoaded);
+    void offline.synchronize(true);
   }
 
   async function openPortal() {
     if (window.isDestroyed() || opening) return;
     if (portalLoaded) {
       if (window.isMinimized()) window.restore();
-      offlineWindow?.hide();
       window.focus();
       void checkConnection();
       return;
@@ -449,10 +449,9 @@ function createWindow() {
         showDisconnected();
         return;
       }
-      await window.loadURL(portalUrl);
+      await window.loadURL(lastPortalUrl);
       if (portalLoaded) {
         portalAvailable = true;
-        offlineWindow?.hide();
         window.focus();
       }
     } catch {
@@ -463,10 +462,24 @@ function createWindow() {
     }
   }
 
+  async function switchToLocalWhenReady() {
+    const currentUrl = contents.getURL();
+    const editing = await contents.executeJavaScript(
+      'Array.from(document.querySelectorAll("[data-doclyn-unsaved-input]")).some((element) => element.getClientRects().length > 0)',
+    ).catch(() => true);
+    if (!editing && !window.isDestroyed() && portalLoaded && !portalAvailable && contents.getURL() === currentUrl) {
+      showDisconnected();
+    }
+  }
+
   async function checkConnection() {
-    if (window.isDestroyed() || opening || checking) return;
+    if (window.isDestroyed() || opening || checking || loadingOfflinePage) return;
     if (!net.isOnline()) {
       portalAvailable = false;
+      if (portalLoaded) await switchToLocalWhenReady();
+      else if (contents.getURL() === pathToFileURL(disconnectedPage).href) {
+        await contents.executeJavaScript('window.updateWorkspaceConnection?.(false)').catch(() => {});
+      }
       return;
     }
     checking = true;
@@ -482,9 +495,20 @@ function createWindow() {
     } finally {
       checking = false;
     }
+    if (window.isDestroyed() || opening) return;
+    if (!portalAvailable && portalLoaded) await switchToLocalWhenReady();
+    if (portalLoaded || contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
+    const pending = await contents.executeJavaScript(
+      portalAvailable ? 'window.updateWorkspaceConnection?.(true)' : 'window.updateWorkspaceConnection?.(false)',
+    ).catch(() => undefined);
+    if (portalAvailable && pending === false) await openPortal();
   }
 
-  securePortalWindow(window, () => true);
+  securePortalWindow(window, (url) => {
+    if (contents.getURL() !== pathToFileURL(disconnectedPage).href) return true;
+    if (url === retryUrl) void openPortal();
+    return false;
+  });
   contents.on('did-fail-load', (_event, errorCode, _description, url, mainFrame) => {
     if (mainFrame && errorCode !== -3 && isPortal(url)) {
       portalAvailable = false;
@@ -502,15 +526,16 @@ function createWindow() {
     }
   });
 
-  const timer = setInterval(() => {
-    void checkConnection();
-    if (!window.isDestroyed() && net.isOnline()) void offline.synchronize(!portalLoaded);
-  }, 12000);
+  const timer = setInterval(async () => {
+    await checkConnection();
+    if (!window.isDestroyed() && portalAvailable) void offline.synchronize(!portalLoaded);
+  }, 5000);
   contents.on('did-finish-load', () => {
     if (portalLoaded) void offline.synchronize(false);
   });
   window.on('closed', () => {
     clearInterval(timer);
+    offline.close();
     cookies.removeListener('changed', onCookieChanged);
     ipcMain.removeHandler('doclyn-portal:status');
     ipcMain.removeHandler('doclyn-portal:offline');

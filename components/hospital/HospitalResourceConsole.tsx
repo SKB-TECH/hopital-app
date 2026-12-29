@@ -232,6 +232,8 @@ export default function HospitalResourceConsole() {
           return safeCellText(displayCell(row, key, referenceLabels, locale)).slice(0, 500);
         })),
         page,
+        pageSize,
+        filters: [debouncedQuery.trim(), fromDate, toDate, statusFilter],
       });
       toast.success("Page disponible dans les listes hors ligne.");
     } catch (failure) {
@@ -355,9 +357,9 @@ export default function HospitalResourceConsole() {
     && !["finance", "admin", "portals"].includes(module.group)
     && Boolean(selected?.fields.some(isOfflineDraftField));
 
-  async function manageDraft(action: "save" | "read" | "discard") {
+  async function manageDraft(action: "save" | "read" | "discard", automatic = false) {
     const desktop = getDesktopDraftBridge();
-    if (!desktop || !canUseDraft || !user || draftBusy) return;
+    if (!desktop || !canUseDraft || !user || draftBusy || (automatic && posting)) return;
     const identity = { userId: user.id, key: draftKey };
     setDraftBusy(true);
     try {
@@ -371,8 +373,14 @@ export default function HospitalResourceConsole() {
             fields[field.name] = value;
           }
         }
+        if (automatic) {
+          const defaults = defaultForm(selected.fields);
+          const hasChanges = Object.entries(fields).some(([name, value]) =>
+            JSON.stringify(value ?? "") !== JSON.stringify(defaults[name] ?? ""));
+          if (!hasChanges) return;
+        }
         if (!Object.keys(fields).length) throw new Error("Renseignez au moins un champ compatible.");
-        const saved = await desktop.saveDraft({ ...identity, previousDraftId: draft?.key === draftKey ? draft.id : undefined, title: `${module.title} · ${selected.title}`.slice(0, 180), fields });
+        const saved = await desktop.saveDraft({ ...identity, previousDraftId: draft?.key === draftKey ? draft.id : undefined, title: `${module.title} · ${selected.title}`.slice(0, 180), fields, preserveExisting: automatic });
         setDraft(saved);
         toast.success("Brouillon enregistré sur ce poste.");
       } else if (action === "read") {
@@ -395,11 +403,18 @@ export default function HospitalResourceConsole() {
       }
     } catch (failure) {
       const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : "";
-      toast.error(message || "Impossible d’accéder au brouillon.");
+      if (!automatic) toast.error(message || "Impossible d’accéder au brouillon.");
     } finally {
       setDraftBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!formOpen || !canUseDraft) return;
+    const saveOnDisconnect = () => { void manageDraft("save", true); };
+    window.addEventListener("doclyn:connection-lost", saveOnDisconnect);
+    return () => window.removeEventListener("doclyn:connection-lost", saveOnDisconnect);
+  });
 
   async function queuePatientRegistration() {
     const desktop = getDesktopDraftBridge();
@@ -2639,7 +2654,7 @@ function getDesktopDraftBridge() {
   return (window as Window & { doclynDesktop?: {
     queueBooking?(input: { userId: string; booking: Record<string, unknown>; draftId?: string }): Promise<void>;
     registerPatient?(input: { userId: string; patient: Record<string, unknown>; draftId?: string }): Promise<void>;
-    saveDraft(input: OfflineDraftTarget & { previousDraftId?: string; title: string; fields: Record<string, OfflineDraftValue> }): Promise<OfflineDraft>;
+    saveDraft(input: OfflineDraftTarget & { previousDraftId?: string; title: string; fields: Record<string, OfflineDraftValue>; preserveExisting?: boolean }): Promise<OfflineDraft>;
     readDraft(input: OfflineDraftTarget): Promise<OfflineDraft | null>;
     removeDraft(input: OfflineDraftTarget & { id: string }): Promise<void>;
   } }).doclynDesktop;
@@ -2657,6 +2672,8 @@ type OfflineTableDownload = {
   columns: string[];
   rows: string[][];
   page: number;
+  pageSize: number;
+  filters: [string, string, string, string];
 };
 
 function getDesktopTableBridge() {

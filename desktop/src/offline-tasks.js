@@ -1,45 +1,20 @@
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { createOfflineStore } from './offline-store.js';
 
 const draftRetention = 7 * 24 * 60 * 60 * 1000;
 const lease = 8 * 60 * 60 * 1000;
 const api = '/api/proxy/api/v1';
 const openTaskStatuses = ['PENDING', 'IN_PROGRESS', 'IN_REVIEW'];
 
-export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Date.now }) {
+export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, origin, now = Date.now }) {
   let busy;
   let activating = false;
   let sessionRevision = 0;
   let online = false;
   let issue = '';
 
-  function secureStorageAvailable() {
-    return safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend?.() !== 'basic_text');
-  }
-
-  function read() {
-    if (!secureStorageAvailable()) return null;
-    try {
-      return JSON.parse(safeStorage.decryptString(readFileSync(file)));
-    } catch (failure) {
-      if (failure.code === 'ENOENT') return null;
-      throw new Error('Le stockage local est inaccessible sur ce compte système.');
-    }
-  }
-
-  function write(value) {
-    if (!secureStorageAvailable()) throw new Error('Le stockage protégé du système est inaccessible.');
-    const encrypted = safeStorage.encryptString(JSON.stringify(value));
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.tmp`;
-    try {
-      writeFileSync(temporary, encrypted, { mode: 0o600 });
-      renameSync(temporary, file);
-    } finally {
-      rmSync(temporary, { force: true });
-    }
-  }
+  const store = createOfflineStore({ legacyFile: file, databaseFile, safeStorage });
+  const { available: secureStorageAvailable, read, write } = store;
 
   async function request(path, body) {
     return fetch(`${origin}${api}${path}`, {
@@ -206,10 +181,13 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       throw new Error('Reconnectez-vous avec le compte qui a activé les listes hors ligne.');
     }
 
-    const { key, title, columns, rows, page } = input;
+    const { key, title, columns, rows, page, pageSize = 50, filters = [] } = input;
     if (typeof key !== 'string' || !/^[a-z0-9_-]+:[a-z0-9_-]+$/i.test(key) || key.length > 120
       || typeof title !== 'string' || title.length > 180
       || !Number.isInteger(page) || page < 1
+      || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100
+      || !Array.isArray(filters) || filters.length > 4
+      || filters.some((filter) => typeof filter !== 'string' || filter.length > 1000)
       || !Array.isArray(columns) || !columns.length || columns.length > 32
       || columns.some((column) => typeof column !== 'string' || column.length > 120)
       || !Array.isArray(rows) || rows.length > 100
@@ -217,16 +195,22 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
         || row.some((cell) => typeof cell !== 'string' || cell.length > 500))) {
       throw new Error('La liste dépasse les limites du téléchargement hors ligne.');
     }
-    const table = { key, title, columns, rows, page, savedAt: now() };
+    const filtered = filters.some(Boolean);
+    const fingerprint = createHash('sha256').update(JSON.stringify([pageSize, filtered ? filters : []])).digest('hex');
+    const listKey = `${key}:${fingerprint}`;
+    const table = { key: `${listKey}:${page}`, listKey, title, columns, rows, page, pageSize, filtered, savedAt: now() };
     if (Buffer.byteLength(JSON.stringify(table), 'utf8') > 128 * 1024) {
       throw new Error('La liste est trop volumineuse. Réduisez le nombre de lignes par page.');
     }
-    const tables = [table, ...recentTables(current).filter((entry) => entry.key !== key)].slice(0, 20);
+    const previousPages = recentTables(current).filter((entry) =>
+      entry.key !== table.key && !(!filtered && pageSize === 50 && entry.page === page
+        && (entry.key === key || entry.key === `${key}:${page}`)));
+    const tables = [table, ...previousPages].slice(0, 100);
     write({ ...current, tables });
   }
 
   function readTable(key) {
-    return recentTables(read()).find((table) => table.key === key) ?? null;
+    return store.readDownloadedTable(key, now(), lease);
   }
 
   async function bookingOptions(owner) {
@@ -257,20 +241,73 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       || !options.facilities.some(({ id }) => id === booking?.facilityId)) {
       throw new Error('Le praticien ou le site n’est plus disponible hors ligne.');
     }
-    const reference = booking.patientRegistration;
-    const local = reference && state.pending.find((item) => item.kind === 'patient-registration'
-      && (item.registrationLink ?? item.id) === reference && item.status === 'pending');
-    const receipt = (state.registrationReceipts ?? []).find((row) => row.patientId && now() - row.savedAt < lease
-      && (reference ? row.registrationLink === reference : row.patientId === booking.patientId));
-    const assigned = patients.rows.find(({ id }) => id === booking.patientId);
-    if (!local && !receipt && !assigned) throw new Error('Le patient n’est plus disponible hors ligne.');
-    const patient = local ? local.patient.firstName + ' ' + local.patient.lastName : receipt?.name ?? assigned?.name;
+    const target = resolveOfflinePatient(state, booking);
     enqueueBooking({
       userId: state.ownerId,
-      booking: { ...booking, patientId: receipt?.patientId ?? assigned?.id },
-      registrationLink: local ? reference : undefined,
-      patientLabel: patient,
+      booking: { ...booking, patientId: target.patientId },
+      registrationLink: target.registrationLink,
+      patientLabel: target.patientLabel,
     });
+    return snapshot();
+  }
+
+  function resolveOfflinePatient(state, input) {
+    const reference = input?.patientRegistration;
+    const queued = reference && state.pending.find((item) => item.kind === 'patient-registration'
+      && (item.registrationLink ?? item.id) === reference && item.status === 'pending');
+    if (queued) {
+      return { registrationLink: reference, patientLabel: queued.patient.firstName + ' ' + queued.patient.lastName };
+    }
+    const receipt = (state.registrationReceipts ?? []).find((row) => row.patientId && now() - row.savedAt < lease
+      && (reference ? row.registrationLink === reference : row.patientId === input?.patientId));
+    if (receipt) return { patientId: receipt.patientId, patientLabel: receipt.name };
+    const assigned = state.patientIndex?.rows.find(({ id }) => id === input?.patientId);
+    if (!assigned) throw new Error('Le patient n’est plus disponible hors ligne.');
+    return { patientId: assigned.id, patientLabel: assigned.name };
+  }
+
+  async function serviceCatalog(owner) {
+    const result = await request('/pricing/service-requests/offline');
+    if ([401, 403, 404].includes(result.status)) return null;
+    if (!result.ok) throw new Error('Le catalogue des prestations est momentanément indisponible.');
+    const data = await result.json();
+    if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
+    if (!Array.isArray(data.services) || !Array.isArray(data.facilities)) throw new Error('Catalogue des prestations invalide.');
+    return {
+      services: data.services.slice(0, 500).map(({ code, name, category }) => ({ code, name, category })),
+      facilities: data.facilities.slice(0, 100).map(({ id, name }) => ({ id, name })),
+      truncated: data.truncated === true,
+      verifiedUntil: now() + lease,
+    };
+  }
+
+  function requestServiceFromOfflineWorkspace(input) {
+    const state = read();
+    const catalog = state?.serviceCatalog;
+    if (!state?.serviceRequestsEnabled || now() >= state.verifiedUntil || !catalog
+      || now() >= catalog.verifiedUntil || !state.patientIndex || now() >= state.patientIndex.verifiedUntil) {
+      throw new Error('Reconnectez-vous pour mettre à jour le catalogue et le répertoire patient.');
+    }
+    if (!catalog.facilities.some(({ id }) => id === input?.facilityId)) throw new Error('Choisissez un site disponible.');
+    const { patientId, registrationLink, patientLabel } = resolveOfflinePatient(state, input);
+    const { services, facilityId } = input;
+    if (!Array.isArray(services) || !services.length || services.length > 20
+      || services.some((line) => !line || !catalog.services.some(({ code }) => code === line.code)
+        || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 1000)
+      || new Set(services.map(({ code }) => code)).size !== services.length) {
+      throw new Error('Sélectionnez jusqu’à 20 prestations différentes avec des quantités valides.');
+    }
+    if (state.pending.length >= 200) throw new Error('Synchronisez les éléments en attente.');
+    const lines = services.map(({ code, quantity }) => ({ code, quantity })).sort((left, right) => left.code.localeCompare(right.code));
+    if (state.pending.some((item) => item.kind === 'service-request' && item.status === 'pending'
+      && item.registrationLink === registrationLink && item.serviceRequest.patientId === patientId
+      && item.serviceRequest.facilityId === facilityId && JSON.stringify(item.serviceRequest.services) === JSON.stringify(lines))) {
+      throw new Error('Cette demande est déjà dans la file d’attente.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'service-request', status: 'pending', registrationLink, patientLabel,
+      serviceRequest: { patientId, facilityId, services: lines },
+    }] });
     return snapshot();
   }
 
@@ -331,8 +368,8 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       throw new Error('Ce brouillon contient des champs qui ne peuvent pas être enregistrés sur le poste.');
     }
     const previous = recentDrafts(state).find((item) => item.key === key);
-    if (previous?.registrationLink && previous.id !== input.previousDraftId) {
-      throw new Error('Reprenez la fiche patient existante avant de sauvegarder des modifications.');
+    if (previous && (previous.registrationLink || input.preserveExisting === true) && previous.id !== input.previousDraftId) {
+      throw new Error('Reprenez le brouillon existant avant de sauvegarder des modifications.');
     }
     const draft = { key, title, fields, savedAt: now(), id: randomUUID(),
       ...(previous?.registrationLink && { registrationLink: previous.registrationLink }),
@@ -470,6 +507,13 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
     const patients = available && state.patientIndex && now() < state.patientIndex.verifiedUntil ? state.patientIndex : null;
     const options = available && patients && state.bookingOptions
       && now() < state.bookingOptions.verifiedUntil ? state.bookingOptions : null;
+    const catalog = available && patients && state.serviceCatalog
+      && now() < state.serviceCatalog.verifiedUntil ? state.serviceCatalog : null;
+    const recentPatients = available ? (state.registrationReceipts ?? [])
+      .filter(({ patientId, savedAt }) => patientId && now() - savedAt < lease)
+      .map(({ patientId, name, medicalRecordNumber }) => ({ id: patientId, name, medicalRecordNumber })) : [];
+    const pendingPatients = available ? state.pending.filter((item) => item.kind === 'patient-registration' && item.status === 'pending')
+      .map((item) => ({ id: item.registrationLink ?? item.id, name: item.patient.firstName + ' ' + item.patient.lastName })) : [];
     const nursing = available && state.nursingIndex && now() < state.nursingIndex.verifiedUntil ? state.nursingIndex : null;
     const calendar = available && state.calendarIndex && now() < state.calendarIndex.verifiedUntil ? state.calendarIndex : null;
     const pendingCalendar = available ? state.pending.filter((item) =>
@@ -492,12 +536,19 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
     const patientRows = patients?.rows ?? [];
     return {
       available, online, issue, hasSetup: Boolean(state),
+      serviceRequestsEnabled: available && state.serviceRequestsEnabled === true,
+      serviceCatalog: catalog && {
+        pendingPatients, recentPatients, services: catalog.services, facilities: catalog.facilities,
+        truncated: catalog.truncated || patients.truncated,
+      },
+      serviceRequests: available ? state.pending.filter(({ kind }) => kind === 'service-request')
+        .map(({ id, serviceRequest, status, reviewReason, registrationLink, patientLabel }) => ({
+          id, count: serviceRequest.services.length, status, reviewReason, waitingForPatient: Boolean(registrationLink), patientLabel,
+        })) : [],
+      serviceRequestReceipts: available ? (state.serviceRequestReceipts ?? []).filter(({ savedAt }) => now() - savedAt < lease) : [],
       bookingEnabled: available && state.bookingEnabled === true,
       bookingOptions: options && {
-        pendingPatients: state.pending.filter((item) => item.kind === 'patient-registration' && item.status === 'pending')
-          .map((item) => ({ id: item.registrationLink ?? item.id, name: item.patient.firstName + ' ' + item.patient.lastName })),
-        recentPatients: (state.registrationReceipts ?? []).filter(({ patientId, savedAt }) => patientId && now() - savedAt < lease)
-          .map(({ patientId, name, medicalRecordNumber }) => ({ id: patientId, name, medicalRecordNumber })),
+        pendingPatients, recentPatients,
         practitioners: options.practitioners,
         facilities: options.facilities,
         truncated: options.truncated || patients.truncated,
@@ -515,7 +566,7 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
         .filter(({ savedAt }) => now() - savedAt < lease)
         .map(({ id, medicalRecordNumber, name }) => ({ id, medicalRecordNumber, name })) : [],
       drafts: available ? recentDrafts(state).map(({ key, title, savedAt }) => ({ key, title, savedAt })) : [],
-      tables: recentTables(state).map(({ key, title, page, savedAt }) => ({ key, title, page, savedAt })),
+      tables: recentTables(state).map(({ key, listKey, title, page, pageSize, filtered, savedAt }) => ({ key, listKey, title, page, pageSize, filtered, savedAt })),
       patientsEnabled: available && state.patientIndexEnabled === true,
       patients: patients && { rows: patients.rows, truncated: patients.truncated },
       patientSummaryEnabled: available && state.patientSummaryEnabled === true,
@@ -589,7 +640,7 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
     };
   }
 
-  async function activate({ withPatients = false, withNursing = false, withCalendar = false, withMessages = false, withMessageHistory = false, withChannels = false, withChannelHistory = false, withAlerts = false, withPatientSummary = false, withPatientVitals = false, withPatientStays = false, withTables = false, withDrafts = false, withRegistration = false, withBooking = false } = {}) {
+  async function activate({ withPatients = false, withNursing = false, withCalendar = false, withMessages = false, withMessageHistory = false, withChannels = false, withChannelHistory = false, withAlerts = false, withPatientSummary = false, withPatientVitals = false, withPatientStays = false, withTables = false, withDrafts = false, withRegistration = false, withBooking = false, withServiceRequests = false } = {}) {
     if (activating) throw new Error('Une activation est déjà en cours.');
     activating = true;
     try {
@@ -604,11 +655,13 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
         throw new Error('Reconnectez le compte qui possède les éléments en attente sur ce poste.');
       }
       const currentTasks = await tasks();
-      withPatients ||= withNursing || withPatientSummary || withPatientStays || withBooking;
+      withPatients ||= withNursing || withPatientSummary || withPatientStays || withBooking || withServiceRequests;
       const owner = { ownerId: user.id, organizationId: user.organizationId };
       const registrationVerifiedUntil = withRegistration ? await registrationAccess(owner)
         : sameAccount ? previous.registrationVerifiedUntil : 0;
       if (withRegistration && !registrationVerifiedUntil) throw new Error('Votre compte ne peut pas activer l’enregistrement patient.');
+      const catalog = withServiceRequests ? await serviceCatalog(owner) : sameAccount ? previous.serviceCatalog : null;
+      if (withServiceRequests && !catalog) throw new Error('Votre compte ne peut pas activer les demandes de prestations.');
       const options = withBooking ? await bookingOptions(owner) : sameAccount ? previous.bookingOptions : null;
       if (withBooking && !options) throw new Error('Votre compte ne peut pas activer les rendez-vous hors ligne.');
       const calendar = withCalendar ? await calendarIndex(owner) : sameAccount ? previous.calendarIndex : null;
@@ -645,6 +698,8 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
         registrationVerifiedUntil,
         draftsEnabled: withDrafts || withRegistration || withBooking || Boolean(sameAccount && previous.draftsEnabled),
         drafts: sameAccount ? recentDrafts(previous) : [],
+        serviceRequestsEnabled: withServiceRequests || Boolean(sameAccount && previous.serviceRequestsEnabled), serviceCatalog: catalog,
+        serviceRequestReceipts: sameAccount ? previous.serviceRequestReceipts : [],
         bookingEnabled: withBooking || Boolean(sameAccount && previous.bookingEnabled),
         bookingOptions: options,
         bookingReceipts: sameAccount ? previous.bookingReceipts : [],
@@ -676,7 +731,7 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
   function lock() {
     sessionRevision += 1;
     const state = read();
-    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
+    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
 
   function enqueue(input, kind) {
@@ -806,7 +861,7 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       if (user || status === 403 || status === 401 && refresh) {
         const state = read();
         if (state && matches(state, { id: initial.ownerId, organizationId: initial.organizationId })) {
-          write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
+          write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
         }
       }
       issue = online ? 'Reconnectez le compte qui a activé le mode hors ligne.' : 'Synchronisation en attente de connexion.';
@@ -816,6 +871,15 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
     if (revision !== sessionRevision) return;
     const verified = read();
     write({ ...verified, tasks: serverTasks, drafts: recentDrafts(verified), verifiedUntil: now() + lease });
+    if (initial.serviceRequestsEnabled) {
+      try {
+        const catalog = await serviceCatalog(initial);
+        if (revision !== sessionRevision) return;
+        write({ ...read(), serviceCatalog: catalog });
+      } catch {
+        // Keep the last verified catalog until its lease expires.
+      }
+    }
     if (initial.bookingEnabled) {
       try {
         const options = await bookingOptions(initial);
@@ -950,7 +1014,7 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       const current = read();
       const item = current.pending.find((row) => row.id === id);
       if (!item) continue;
-      if (item.kind === 'appointment-booking' && item.registrationLink) {
+      if (item.registrationLink && ['appointment-booking', 'service-request'].includes(item.kind)) {
         const linked = current.pending.some((row) => row.kind === 'patient-registration'
           && (row.registrationLink ?? row.id) === item.registrationLink);
         const inDraft = recentDrafts(current).some((row) => row.registrationLink === item.registrationLink);
@@ -968,19 +1032,20 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       const isAlertRead = item.kind === 'alert-read';
       const isRegistration = item.kind === 'patient-registration';
       const isBooking = item.kind === 'appointment-booking';
+      const isServiceRequest = item.kind === 'service-request';
       const withVitals = isNote && Object.keys(item.vitals ?? {}).length > 0;
       if (withVitals && !supportsVitals) {
         issue = 'Des constantes restent en attente. Doclyn réessaiera automatiquement.';
         continue;
       }
-      const path = isBooking ? '/appointments/book/offline' : isRegistration ? '/patients/offline-registration'
+      const path = isServiceRequest ? '/pricing/service-requests/offline' : isBooking ? '/appointments/book/offline' : isRegistration ? '/patients/offline-registration'
         : isAlertRead ? `/workspace/notifications/${encodeURIComponent(item.alertId)}/offline-read`
         : isCompletion ? `/workspace/tasks/${encodeURIComponent(item.taskId)}/offline-completion`
         : isMessage && item.channelId ? `/workspace/channels/${encodeURIComponent(item.channelId)}/messages/offline`
           : isMessage ? '/workspace/messages/offline' : isNote ? '/nursing/notes/offline' : isEvent ? '/workspace/calendar' : '/workspace/tasks';
       const result = await request(path, {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
+        ...(isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
       });
       const acknowledgement = result.ok ? await result.json() : null;
       const saved = acknowledgement?.id === (isAlertRead ? item.alertId : isCompletion ? item.taskId : item.id);
@@ -998,6 +1063,13 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
       }
       if (saved) {
         const state = read();
+        if (isServiceRequest) {
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id), serviceRequestReceipts: [{
+            id: item.id, count: item.serviceRequest.services.length, unpriced: acknowledgement.unpriced,
+            patientLabel: item.patientLabel, savedAt: now(),
+          }, ...(state.serviceRequestReceipts ?? [])].slice(0, 10) });
+          continue;
+        }
         if (isBooking) {
           write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id), bookingReceipts: [{
             id: item.id, confirmationCode: acknowledgement.confirmationCode, scheduledAt: item.booking.scheduledAt, savedAt: now(),
@@ -1007,16 +1079,18 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
         if (isRegistration) {
           const registrationLink = item.registrationLink ?? item.id;
           const patientId = acknowledgement.patientId;
-          const hasLinkedBookings = state.pending.some((row) => row.kind === 'appointment-booking'
+          const hasLinkedRequests = state.pending.some((row) => ['appointment-booking', 'service-request'].includes(row.kind)
             && row.registrationLink === registrationLink);
-          if (hasLinkedBookings && typeof patientId !== 'string') {
+          if (hasLinkedRequests && typeof patientId !== 'string') {
             issue = 'Le numéro du dossier lié reste en attente de confirmation.';
             continue;
           }
-          const pending = state.pending.filter(({ id }) => id !== item.id).map((row) =>
-            row.kind === 'appointment-booking' && row.registrationLink === registrationLink
-              ? { ...row, registrationLink: undefined, booking: { ...row.booking, patientId },
-                patientLabel: item.patient.firstName + ' ' + item.patient.lastName } : row);
+          const pending = state.pending.filter(({ id }) => id !== item.id).map((row) => {
+            if (row.registrationLink !== registrationLink || !['appointment-booking', 'service-request'].includes(row.kind)) return row;
+            const field = row.kind === 'appointment-booking' ? 'booking' : 'serviceRequest';
+            return { ...row, registrationLink: undefined, [field]: { ...row[field], patientId },
+              patientLabel: item.patient.firstName + ' ' + item.patient.lastName };
+          });
           write({ ...state, pending, registrationReceipts: [{
             id: item.id, registrationLink, patientId, medicalRecordNumber: acknowledgement.medicalRecordNumber, savedAt: now(),
             name: item.patient.firstName + ' ' + item.patient.lastName,
@@ -1050,7 +1124,9 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
           }),
         });
       } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage) && result.status === 404)) {
-        const reviewReason = isBooking
+        const reviewReason = isServiceRequest
+          ? result.status === 403 ? 'Accès à vérifier' : 'Prestations ou site à vérifier'
+          : isBooking
           ? result.status === 409 ? 'Créneau ou référence déjà utilisé'
             : result.status === 403 ? 'Accès à vérifier' : 'Créneau ou informations à vérifier'
           : isRegistration
@@ -1082,5 +1158,5 @@ export function createOfflineTasks({ file, safeStorage, fetch, origin, now = Dat
     return busy;
   }
 
-  return { activate, saveTable, readTable, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize };
+  return { activate, saveTable, readTable, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

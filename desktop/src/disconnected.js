@@ -1,8 +1,91 @@
+const pendingForms = new Set();
+const connectionNotice = document.querySelector('#workspace-connection');
+
+document.addEventListener('input', ({ target }) => {
+  if (target.form) pendingForms.add(target.form);
+});
+document.addEventListener('submit', ({ target }) => pendingForms.add(target), true);
+document.addEventListener('reset', ({ target }) => pendingForms.delete(target));
+
+window.updateWorkspaceConnection = (online) => {
+  connectionNotice.textContent = online
+    ? 'Connexion rétablie. Terminez vos saisies pour reprendre automatiquement.'
+    : 'Mode hors connexion';
+  return pendingForms.size > 0;
+};
+
 const status = document.querySelector('#status');
 const form = document.querySelector('#task-form');
 const taskList = document.querySelector('#task-list');
 const retry = document.querySelector('#sync');
 const input = document.querySelector('#task-title');
+const workspaceNav = document.querySelector('#workspace-nav');
+const workspaceTitle = document.querySelector('#workspace-title');
+const workspaceSummary = document.querySelector('#workspace-summary');
+const workspacePanes = [...document.querySelectorAll('[data-pane]')];
+let workspaceView = 'home';
+let lastWorkspace = '';
+
+function workspaceEntries(state) {
+  const entries = [{ id: 'home', title: 'Espace hors ligne' }];
+  if (state.patientsEnabled || state.registrationEnabled || state.registrations?.length || state.registrationReceipts?.length) {
+    entries.push({ id: 'patients', title: 'Patients' });
+  }
+  if (state.nursingEnabled) entries.push({ id: 'nursing', title: 'Soins infirmiers' });
+  if (state.bookingEnabled || state.bookings?.length || state.bookingReceipts?.length) {
+    entries.push({ id: 'appointments', title: 'Rendez-vous' });
+  }
+  if (state.serviceRequestsEnabled || state.serviceRequests?.length || state.serviceRequestReceipts?.length) {
+    entries.push({ id: 'services', title: 'Demandes à la caisse' });
+  }
+  if (state.available) entries.push({ id: 'tasks', title: 'Tâches' });
+  if (state.calendarEnabled) entries.push({ id: 'calendar', title: 'Calendrier' });
+  if (state.messagesEnabled || state.channelsEnabled) entries.push({ id: 'messages', title: 'Messagerie' });
+  if (state.alertsEnabled) entries.push({ id: 'alerts', title: 'Notifications' });
+  if (state.tables?.length) entries.push({ id: 'tables', title: 'Listes téléchargées' });
+  if (state.drafts?.length) entries.push({ id: 'drafts', title: 'Brouillons' });
+  return entries;
+}
+
+function showWorkspaceView(entry, focus = false) {
+  workspaceView = entry.id;
+  workspaceTitle.textContent = entry.title;
+  for (const pane of workspacePanes) pane.classList.toggle('inactive-pane', pane.dataset.pane !== entry.id);
+  for (const button of workspaceNav.querySelectorAll('button')) {
+    if (button.dataset.view === entry.id) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (focus) workspaceTitle.focus({ preventScroll: true });
+}
+
+function renderWorkspaceNavigation(state) {
+  const entries = workspaceEntries(state);
+  const pending = [
+    state.pending, state.pendingNotes, state.pendingMessages, state.registrations, state.bookings, state.serviceRequests,
+  ].reduce((count, rows) => count + (rows?.length ?? 0), 0)
+    + (state.tasks?.filter(({ completion }) => completion).length ?? 0) + (state.missingTaskCompletions?.length ?? 0)
+    + (state.alerts?.rows.filter(({ localRead }) => localRead).length ?? 0)
+    + (state.calendar?.rows.filter(({ kind, status }) => kind === 'calendar' && ['pending', 'failed'].includes(status)).length ?? 0);
+  workspaceSummary.textContent = !state.available ? 'Les fonctions activées apparaîtront ici après vérification de votre compte.'
+    : pending === 1 ? 'Un élément reste à transmettre ou à vérifier sur ce poste.'
+      : pending ? `${pending} éléments restent à transmettre ou à vérifier sur ce poste.`
+        : 'Aucun élément en attente sur ce poste.';
+
+  const signature = JSON.stringify(entries);
+  if (signature === lastWorkspace) return;
+  lastWorkspace = signature;
+  workspaceNav.replaceChildren();
+  for (const entry of entries) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.view = entry.id;
+    button.textContent = entry.title;
+    button.addEventListener('click', () => showWorkspaceView(entry, true));
+    workspaceNav.append(button);
+  }
+  showWorkspaceView(entries.find(({ id }) => id === workspaceView) ?? entries[0]);
+}
+
 const registrationSection = document.querySelector('#offline-registrations');
 const registrationList = document.querySelector('#registrations-list');
 const registrationAccessStatus = document.querySelector('#registration-access-status');
@@ -157,6 +240,159 @@ registrationForm.addEventListener('submit', async (event) => {
   }
 });
 
+const serviceSection = document.querySelector('#offline-service-requests');
+const serviceStatus = document.querySelector('#service-requests-status');
+const serviceOptionsStatus = document.querySelector('#service-options-status');
+const serviceEntry = document.querySelector('#service-request-entry');
+const serviceForm = document.querySelector('#service-request-form');
+const servicePatientSearch = document.querySelector('#service-patient-search');
+const servicePatient = document.querySelector('#service-patient');
+const serviceFacility = document.querySelector('#service-facility');
+const serviceSearch = document.querySelector('#service-search');
+const serviceChoice = document.querySelector('#service-choice');
+const addService = document.querySelector('#add-service');
+const selectedServices = document.querySelector('#selected-services');
+const serviceList = document.querySelector('#service-requests-list');
+let serviceCatalog = null;
+let servicePatients = [];
+let serviceLines = [];
+let lastServiceOptions = '';
+let lastServiceRequests = '';
+
+function offlinePatientOptions(directory, patients) {
+  return directory ? [
+    ...patients,
+    ...(directory.recentPatients ?? []).filter((row) => !patients.some(({ id }) => id === row.id)),
+    ...(directory.pendingPatients ?? []).map((row) => ({ ...row, id: 'local:' + row.id, local: true })),
+  ].map((row) => ({ ...row, label: row.name + ' · ' + (row.local ? 'Fiche en attente' : row.medicalRecordNumber) })) : [];
+}
+
+function renderServicePatients() {
+  const query = servicePatientSearch.value.trim().toLocaleLowerCase('fr');
+  const rows = servicePatients.filter(({ id, label }) => id === servicePatient.value || label.toLocaleLowerCase('fr').includes(query));
+  bookingSelect(servicePatient, rows, rows.length ? 'Choisir un patient' : 'Aucun résultat');
+}
+
+function renderServiceChoices() {
+  const query = serviceSearch.value.trim().toLocaleLowerCase('fr');
+  const rows = (serviceCatalog?.services ?? []).filter(({ code, name, category }) =>
+    [code, name, category].some((value) => String(value ?? '').toLocaleLowerCase('fr').includes(query))
+    && !serviceLines.some((line) => line.code === code),
+  );
+  bookingSelect(serviceChoice, rows.map(({ code, name }) => ({ id: code, label: name + ' · ' + code })),
+    rows.length ? 'Choisir une prestation' : 'Aucun résultat');
+  addService.disabled = !serviceChoice.value || serviceLines.length >= 20;
+}
+
+function renderServiceLines() {
+  selectedServices.replaceChildren();
+  for (const line of serviceLines) {
+    const row = document.createElement('div');
+    const label = document.createElement('span');
+    label.textContent = line.name;
+    const quantity = document.createElement('input');
+    quantity.type = 'number';
+    quantity.min = '1';
+    quantity.max = '1000';
+    quantity.step = '1';
+    quantity.required = true;
+    quantity.value = String(line.quantity);
+    quantity.setAttribute('aria-label', 'Quantité · ' + line.name);
+    quantity.addEventListener('input', () => { line.quantity = quantity.valueAsNumber; });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Retirer';
+    remove.addEventListener('click', () => {
+      serviceLines = serviceLines.filter(({ code }) => line.code !== code);
+      renderServiceLines();
+      renderServiceChoices();
+    });
+    row.append(label, quantity, remove);
+    selectedServices.append(row);
+  }
+}
+
+function renderServiceRequests(state) {
+  serviceCatalog = state.serviceCatalog;
+  servicePatients = offlinePatientOptions(serviceCatalog, state.patients?.rows ?? []);
+  const canRequest = servicePatients.length && serviceCatalog?.services.length && serviceCatalog.facilities.length;
+  serviceEntry.hidden = !canRequest;
+  if (!canRequest && (serviceEntry.open || serviceLines.length)) {
+    serviceEntry.open = false;
+    serviceForm.reset();
+    serviceLines = [];
+    renderServiceLines();
+  }
+  serviceOptionsStatus.textContent = !state.serviceRequestsEnabled ? ''
+    : !serviceCatalog ? 'Reconnectez-vous pour actualiser le catalogue.'
+      : !canRequest ? 'Un patient, un site et une prestation téléchargés sont nécessaires.'
+        : serviceCatalog.truncated ? 'Le catalogue téléchargé est partiel.' : '';
+
+  const optionsSignature = JSON.stringify([serviceCatalog, servicePatients]);
+  if (optionsSignature !== lastServiceOptions) {
+    lastServiceOptions = optionsSignature;
+    renderServicePatients();
+    bookingSelect(serviceFacility, serviceCatalog?.facilities ?? [], 'Choisir un site');
+    renderServiceChoices();
+  }
+  const pending = state.serviceRequests ?? [];
+  const sent = state.serviceRequestReceipts ?? [];
+  serviceSection.hidden = !state.serviceRequestsEnabled && !pending.length && !sent.length;
+  const signature = JSON.stringify([pending, sent]);
+  if (signature === lastServiceRequests) return;
+  lastServiceRequests = signature;
+  serviceList.replaceChildren();
+  for (const request of [...pending, ...sent]) {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = (request.patientLabel ?? 'Patient') + ' · ' + request.count + ' prestation(s)';
+    const status = document.createElement('small');
+    status.textContent = request.savedAt ? request.unpriced ? 'À tarifer à la caisse' : 'À facturer à la caisse'
+      : request.status === 'failed' ? request.reviewReason ?? 'À vérifier'
+        : request.waitingForPatient ? 'En attente du dossier patient' : 'À transmettre';
+    row.append(label, status);
+    serviceList.append(row);
+  }
+}
+
+servicePatientSearch.addEventListener('input', renderServicePatients);
+serviceSearch.addEventListener('input', renderServiceChoices);
+serviceChoice.addEventListener('change', () => { addService.disabled = !serviceChoice.value || serviceLines.length >= 20; });
+addService.addEventListener('click', () => {
+  const selected = serviceCatalog?.services.find(({ code }) => code === serviceChoice.value);
+  if (!selected || serviceLines.length >= 20 || serviceLines.some(({ code }) => code === selected.code)) return;
+  serviceLines = [...serviceLines, { code: selected.code, name: selected.name, quantity: 1 }];
+  renderServiceLines();
+  renderServiceChoices();
+});
+serviceForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submit = serviceForm.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  try {
+    const state = await window.doclynOffline.requestService({
+      ...(servicePatient.value.startsWith('local:')
+        ? { patientRegistration: servicePatient.value.slice('local:'.length) }
+        : { patientId: servicePatient.value }),
+      facilityId: serviceFacility.value,
+      services: serviceLines.map(({ code, quantity }) => ({ code, quantity })),
+    });
+    serviceForm.reset();
+    serviceLines = [];
+    serviceEntry.open = false;
+    renderServiceLines();
+    renderServicePatients();
+    renderServiceChoices();
+    render(state);
+    serviceStatus.textContent = 'Demande enregistrée sur ce poste. Elle sera transmise à la caisse à la reconnexion.';
+  } catch (failure) {
+    const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : '';
+    serviceStatus.textContent = message || 'Impossible d’enregistrer cette demande.';
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 const bookingSection = document.querySelector('#offline-bookings');
 const bookingList = document.querySelector('#booking-list');
 const bookingStatus = document.querySelector('#booking-status');
@@ -183,10 +419,7 @@ function bookingSelect(element, rows, placeholder) {
 
 function renderBookingPatients() {
   const query = bookingSearch.value.trim().toLocaleLowerCase('fr');
-  const rows = bookingPatients.map((patient) => ({
-    ...patient, label: patient.name + ' · ' + (patient.local ? 'Fiche en attente' : patient.medicalRecordNumber),
-  }))
-    .filter(({ id, label }) => id === bookingPatient.value || label.toLocaleLowerCase('fr').includes(query));
+  const rows = bookingPatients.filter(({ id, label }) => id === bookingPatient.value || label.toLocaleLowerCase('fr').includes(query));
   bookingSelect(bookingPatient, rows, rows.length ? 'Choisir un patient' : 'Aucun résultat');
 }
 
@@ -207,11 +440,7 @@ function renderBookingTime() {
 
 function renderBookingOptions(state) {
   bookingOptions = state.bookingOptions;
-  bookingPatients = bookingOptions ? [
-    ...(state.patients?.rows ?? []),
-    ...(bookingOptions.recentPatients ?? []).filter((row) => !state.patients?.rows.some(({ id }) => id === row.id)),
-    ...(bookingOptions.pendingPatients ?? []).map((patient) => ({ ...patient, id: 'local:' + patient.id, local: true })),
-  ] : [];
+  bookingPatients = offlinePatientOptions(bookingOptions, state.patients?.rows ?? []);
   const available = bookingPatients.length && bookingOptions?.practitioners.length && bookingOptions.facilities.length;
   bookingEntry.hidden = !available;
   if (!available) {
@@ -329,13 +558,29 @@ const tablesSection = document.querySelector('#offline-tables');
 const tableSelection = document.querySelector('#table-selection');
 const tableStatus = document.querySelector('#table-status');
 const tableContent = document.querySelector('#table-content');
+const tableControls = document.querySelector('#table-controls');
+const tablePrevious = document.querySelector('#table-previous');
+const tableNext = document.querySelector('#table-next');
+const tableSearch = document.querySelector('#table-search');
+const tableEmpty = document.querySelector('#table-empty');
 let savedTables = [];
 let tableRequest = 0;
+
+function filterSelectedTable() {
+  const query = tableSearch.value.trim().toLocaleLowerCase('fr');
+  const rows = [...tableContent.querySelectorAll('tbody tr[data-record]')];
+  for (const row of rows) {
+    row.hidden = ![...row.cells].some((cell) => cell.textContent.toLocaleLowerCase('fr').includes(query));
+  }
+  tableEmpty.hidden = !query || !rows.length || rows.some((row) => !row.hidden);
+}
 
 async function renderSelectedTable() {
   const request = ++tableRequest;
   tableContent.replaceChildren();
   tableStatus.textContent = '';
+  tableControls.hidden = true;
+  tableEmpty.hidden = true;
   if (!tableSelection.value) return;
   try {
     const table = await window.doclynOffline.table(tableSelection.value);
@@ -345,6 +590,15 @@ async function renderSelectedTable() {
       return;
     }
     tableStatus.textContent = 'Page ' + table.page + ' · Copie du ' + calendarDate.format(new Date(table.savedAt));
+    const listKey = table.listKey ?? table.key.split(':', 2).join(':');
+    const pages = savedTables.filter((entry) => (entry.listKey ?? entry.key.split(':', 2).join(':')) === listKey)
+      .sort((left, right) => left.page - right.page);
+    const index = pages.findIndex(({ key }) => key === table.key);
+    tablePrevious.dataset.target = pages[index - 1]?.key ?? '';
+    tableNext.dataset.target = pages[index + 1]?.key ?? '';
+    tablePrevious.disabled = !tablePrevious.dataset.target;
+    tableNext.disabled = !tableNext.dataset.target;
+    tableControls.hidden = false;
     const grid = document.createElement('table');
     const header = grid.createTHead().insertRow();
     for (const name of table.columns) {
@@ -356,6 +610,7 @@ async function renderSelectedTable() {
     const body = grid.createTBody();
     for (const row of table.rows) {
       const line = body.insertRow();
+      line.dataset.record = '';
       for (const value of row) line.insertCell().textContent = value;
     }
     if (!table.rows.length) {
@@ -364,6 +619,7 @@ async function renderSelectedTable() {
       empty.textContent = 'Aucune ligne dans cette copie.';
     }
     tableContent.append(grid);
+    filterSelectedTable();
   } catch {
     if (request === tableRequest) tableStatus.textContent = 'Impossible d’ouvrir la copie locale.';
   }
@@ -376,12 +632,30 @@ function renderTables(state) {
   const selected = tableSelection.value;
   savedTables = tables;
   tableSelection.replaceChildren(new Option('Choisir une liste', ''));
-  for (const table of tables) tableSelection.add(new Option(table.title, table.key));
+  const orderedTables = [...tables].sort((left, right) =>
+    left.title.localeCompare(right.title, 'fr') || left.page - right.page);
+  for (const table of orderedTables) {
+    const label = [table.title, `Page ${table.page}`];
+    if (table.pageSize) label.push(`${table.pageSize} par page`);
+    if (table.filtered) label.push('Filtrée', calendarDate.format(new Date(table.savedAt)));
+    tableSelection.add(new Option(label.join(' · '), table.key));
+  }
   if (tables.some(({ key }) => key === selected)) tableSelection.value = selected;
   void renderSelectedTable();
 }
 
-tableSelection.addEventListener('change', renderSelectedTable);
+tableSelection.addEventListener('change', () => {
+  tableSearch.value = '';
+  void renderSelectedTable();
+});
+tableSearch.addEventListener('input', filterSelectedTable);
+for (const button of [tablePrevious, tableNext]) {
+  button.addEventListener('click', () => {
+    if (!button.dataset.target) return;
+    tableSelection.value = button.dataset.target;
+    void renderSelectedTable();
+  });
+}
 const taskDue = document.querySelector('#task-due');
 const calendarSection = document.querySelector('#calendar');
 const calendarStatus = document.querySelector('#calendar-status');
@@ -545,6 +819,7 @@ messageForm.addEventListener('submit', async (event) => {
       body: messageBody.value,
     });
     messageBody.value = '';
+    pendingForms.delete(messageForm);
     messageError = '';
     render(state);
   } catch {
@@ -775,6 +1050,7 @@ noteForm.addEventListener('submit', async (event) => {
         .map((field) => [field.name, field.valueAsNumber])),
     });
     noteText.value = '';
+    pendingForms.delete(noteForm);
     for (const field of vitalInputs) field.value = '';
     nursingMessage = '';
     render(state);
@@ -891,9 +1167,11 @@ patientSearch.addEventListener('input', renderPatients);
 let message = '';
 
 function render(state) {
+  renderWorkspaceNavigation(state);
   renderTables(state);
   renderDrafts(state);
   renderRegistrations(state);
+  renderServiceRequests(state);
   renderBookingOptions(state);
   renderBookings(state);
   renderNursing(state);
@@ -985,6 +1263,7 @@ form.addEventListener('submit', async (event) => {
     });
     input.value = '';
     taskDue.value = '';
+    pendingForms.delete(form);
     message = '';
     render(state);
   } catch {

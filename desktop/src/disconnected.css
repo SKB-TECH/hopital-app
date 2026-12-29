@@ -7,54 +7,95 @@
 
 body {
   display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
   min-height: 100vh;
-  place-items: center;
   margin: 0;
 }
 
-main {
+[hidden], .inactive-pane { display: none !important; }
+
+.workspace-sidebar {
   box-sizing: border-box;
-  width: min(90%, 31rem);
-  padding: 2rem;
-  border: 1px solid #dce2e8;
-  border-radius: 1rem;
+  padding: 1.25rem .8rem;
+  border-right: 1px solid #dce2e8;
   background: #fff;
 }
-
-.brand {
-  font-size: 1.125rem;
-  font-weight: 700;
+.workspace-sidebar .brand {
+  display: block;
+  margin: .4rem .7rem 1.1rem;
   color: #93400b;
+  font-size: 1.3rem;
+  font-weight: 750;
+  text-decoration: none;
 }
-
-h1 {
-  margin: 1rem 0 .5rem;
-  font-size: 1.625rem;
+#workspace-nav { display: grid; gap: .3rem; }
+#workspace-nav button {
+  width: 100%;
+  padding: .6rem .7rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: left;
 }
-
-p {
-  margin: 0;
-  line-height: 1.55;
+#workspace-nav button:hover { background: #f1f4f7; }
+#workspace-nav button[aria-current="page"] {
+  border-color: #e7b792;
+  background: #fff1e6;
+  color: #743307;
+  font-weight: 650;
 }
-
-a {
+main {
+  box-sizing: border-box;
+  width: min(100%, 88rem);
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+}
+.workspace-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .85rem 1rem;
+  padding-bottom: 1rem;
+}
+.workspace-header h1 { margin: 0 0 .3rem; font-size: 1.6rem; }
+.workspace-header p { font-size: .875rem; }
+.workspace-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.portal-link {
   display: inline-block;
-  margin-top: 1.5rem;
-  padding: .7rem 1rem;
+  padding: .55rem .75rem;
   border-radius: .5rem;
   background: #9a410b;
   color: #fff;
   font-weight: 600;
   text-decoration: none;
 }
+.portal-link:hover { background: #7b3306; }
+a:focus-visible, button:focus-visible { outline: 2px solid #f58642; outline-offset: 2px; }
+main > [data-pane] {
+  box-sizing: border-box;
+  padding: 1rem;
+  margin-top: .7rem;
+  border: 1px solid #dce2e8;
+  border-radius: .75rem;
+  background: #fff;
+}
+main > [data-pane] h2 { margin: 0 0 .6rem; font-size: 1.05rem; }
+p { margin: 0; line-height: 1.55; }
 
-a:hover { background: #7b3306; }
-a:focus-visible { outline: 2px solid #f58642; outline-offset: 3px; }
+@media (max-width: 680px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  .workspace-sidebar { border-right: 0; border-bottom: 1px solid #dce2e8; }
+  #workspace-nav { display: flex; flex-wrap: wrap; }
+  #workspace-nav button { width: auto; }
+}
 
 @media (prefers-color-scheme: dark) {
   :root { background: #101924; color: #f7f9fc; }
-  main { background: #172433; border-color: #344254; }
-  .brand { color: #ffac75; }
+  .workspace-sidebar, main > [data-pane] { background: #172433; border-color: #344254; }
+  .workspace-sidebar .brand { color: #ffac75; }
+  #workspace-nav button:hover { background: #223348; }
+  #workspace-nav button[aria-current="page"] { background: #433323; border-color: #946741; color: #ffd3ad; }
 }
 
 form { margin-top: 1rem; }
@@ -219,3 +260,25 @@ li small { flex-shrink: 0; opacity: .75; }
 #booking-form > label input, #booking-form > label select { display: block; margin-top: .25rem; }
 #booking-options-status, #booking-local-time { font-size: .875rem; }
 #booking-form button { margin-top: .75rem; }
+
+#offline-service-requests { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
+#offline-service-requests h2 { font-size: 1.1rem; }
+#service-request-entry summary { cursor: pointer; font-weight: 600; }
+#service-request-form input, #service-request-form select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: .5rem;
+  border: 1px solid #8695a6;
+  border-radius: .5rem;
+  font: inherit;
+}
+#service-request-form > label { margin-bottom: .65rem; }
+#service-request-form > label input, #service-request-form > label select { display: block; margin-top: .25rem; }
+#service-options-status, #service-requests-status, #service-request-form p { font-size: .875rem; }
+#selected-services > div { display: flex; gap: .5rem; align-items: center; margin-top: .5rem; }
+#selected-services input { width: 5rem; }
+#selected-services span { flex: 1; overflow-wrap: anywhere; }
+#service-request-form > p { margin: .6rem 0; }
+
+#table-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: .75rem; }
+#table-search { min-width: 12rem; max-width: 100%; }
