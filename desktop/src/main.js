@@ -8,6 +8,9 @@ import { createOfflineTasks } from './offline-tasks.js';
 const portalUrl = 'https://doclyn.app/';
 const portalOrigins = new Set(['https://doclyn.app', 'https://www.doclyn.app']);
 const retryUrl = 'https://doclyn.app/?desktop-retry=1';
+const patientIdPattern = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
+const patientRoute = new RegExp(`^/([a-z]{2})/hospital/patients/(${patientIdPattern})/?$`, 'i');
+const patientIdFormat = new RegExp(`^${patientIdPattern}$`, 'i');
 const disconnectedPage = fileURLToPath(new URL('./disconnected.html', import.meta.url));
 const offlinePreload = fileURLToPath(new URL('./offline-preload.cjs', import.meta.url));
 const windowsIcon = fileURLToPath(new URL('../assets/doclyn.ico', import.meta.url));
@@ -158,6 +161,20 @@ function createWindow() {
     }
     await offline.saveTable(input);
   });
+  ipcMain.handle('doclyn-portal:read-table', (event, input) => {
+    assertPortalSender(event);
+    const module = new URL(event.senderFrame.url).pathname.match(/^\/(?:fr|en)\/hospital\/([a-z0-9_-]+)\/?$/i)?.[1];
+    if (!module || typeof input?.key !== 'string' || !input.key.startsWith(module + ':') || input.key.length > 120
+      || ![25, 50, 100].includes(input.pageSize) || !Array.isArray(input.filters) || input.filters.length !== 4
+      || input.filters.some((filter) => typeof filter !== 'string' || filter.length > 1000)) return [];
+    return offline.readPortalTable(input);
+  });
+  ipcMain.handle('doclyn-portal:read-patient', (event, input) => {
+    assertPortalSender(event);
+    const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
+    if (!patientId || typeof input?.userId !== 'string') return null;
+    return offline.readPortalPatient(input.userId, patientId);
+  });
   ipcMain.handle('doclyn-portal:register-patient', (event, input) => {
     assertPortalSender(event);
     if (!/^\/(?:fr|en)\/hospital\/patients\/?$/i.test(new URL(event.senderFrame.url).pathname)) {
@@ -256,6 +273,20 @@ function createWindow() {
         try {
           await offline.activate({ withTables: true });
           void dialog.showMessageBox(window, { message: 'Vous pouvez télécharger une page depuis les listes hospitalières.' });
+        } catch (failure) {
+          dialog.showErrorBox('Listes hors ligne indisponibles', failure.message);
+        }
+      } },
+      { label: 'Préparer automatiquement les listes hors ligne…', click: async () => {
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
+          message: 'Conserver automatiquement les pages de listes consultées sur ce poste ?',
+          detail: 'Doclyn conserve jusqu’à 100 pages récentes dans le stockage SQLite protégé. Utilisez un compte système personnel.',
+        });
+        if (response !== 0) return;
+        try {
+          await offline.activate({ withAutomaticTables: true });
+          void dialog.showMessageBox(window, { message: 'Les prochaines pages de listes consultées seront préparées automatiquement.' });
         } catch (failure) {
           dialog.showErrorBox('Listes hors ligne indisponibles', failure.message);
         }
@@ -429,12 +460,17 @@ function createWindow() {
       if (portalLoaded && isPortal(currentUrl)) lastPortalUrl = currentUrl;
       portalLoaded = false;
       loadingOfflinePage = true;
-      void window.loadFile(disconnectedPage).catch(() => {}).finally(() => { loadingOfflinePage = false; });
+      const patientId = new URL(lastPortalUrl).pathname.match(patientRoute)?.[2];
+      void window.loadFile(disconnectedPage).then(() => {
+        if (patientId && contents.getURL() === pathToFileURL(disconnectedPage).href) {
+          return contents.executeJavaScript(`window.restoreLocalPatient?.(${JSON.stringify(patientId)})`);
+        }
+      }).catch(() => {}).finally(() => { loadingOfflinePage = false; });
     }
     void offline.synchronize(true);
   }
 
-  async function openPortal() {
+  async function openPortal(patientId) {
     if (window.isDestroyed() || opening) return;
     if (portalLoaded) {
       if (window.isMinimized()) window.restore();
@@ -449,7 +485,11 @@ function createWindow() {
         showDisconnected();
         return;
       }
-      await window.loadURL(lastPortalUrl);
+      const previous = new URL(lastPortalUrl);
+      const locale = previous.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+      const destination = typeof patientId === 'string' && patientIdFormat.test(patientId)
+        ? new URL(`/${locale}/hospital/patients/${patientId}`, previous.origin).href : lastPortalUrl;
+      await window.loadURL(destination);
       if (portalLoaded) {
         portalAvailable = true;
         window.focus();
@@ -465,7 +505,7 @@ function createWindow() {
   async function switchToLocalWhenReady() {
     const currentUrl = contents.getURL();
     const editing = await contents.executeJavaScript(
-      'Array.from(document.querySelectorAll("[data-doclyn-unsaved-input]")).some((element) => element.getClientRects().length > 0)',
+      'Array.from(document.querySelectorAll("[data-doclyn-unsaved-input], [data-doclyn-offline-list]")).some((element) => element.getClientRects().length > 0)',
     ).catch(() => true);
     if (!editing && !window.isDestroyed() && portalLoaded && !portalAvailable && contents.getURL() === currentUrl) {
       showDisconnected();
@@ -498,10 +538,10 @@ function createWindow() {
     if (window.isDestroyed() || opening) return;
     if (!portalAvailable && portalLoaded) await switchToLocalWhenReady();
     if (portalLoaded || contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
-    const pending = await contents.executeJavaScript(
+    const localView = await contents.executeJavaScript(
       portalAvailable ? 'window.updateWorkspaceConnection?.(true)' : 'window.updateWorkspaceConnection?.(false)',
     ).catch(() => undefined);
-    if (portalAvailable && pending === false) await openPortal();
+    if (portalAvailable && localView?.pending === false) await openPortal(localView.patientId);
   }
 
   securePortalWindow(window, (url) => {
@@ -540,6 +580,8 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:status');
     ipcMain.removeHandler('doclyn-portal:offline');
     ipcMain.removeHandler('doclyn-portal:save-table');
+    ipcMain.removeHandler('doclyn-portal:read-table');
+    ipcMain.removeHandler('doclyn-portal:read-patient');
     ipcMain.removeHandler('doclyn-portal:register-patient');
     ipcMain.removeHandler('doclyn-portal:queue-booking');
     for (const name of Object.keys(draftHandlers)) ipcMain.removeHandler(`doclyn-portal:${name}`);

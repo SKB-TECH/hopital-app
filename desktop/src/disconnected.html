@@ -209,13 +209,26 @@
       <div id="alerts-list"></div>
     </section>
     <section id="patients" data-pane="patients" hidden>
-      <h2>Patients affectés</h2>
-      <label for="patient-search">Rechercher par nom ou numéro de dossier</label>
-      <input type="search" id="patient-search" autocomplete="off">
-      <p id="patient-status" role="status"></p>
-      <p id="patient-summary-status"></p>
-      <p id="patient-stays-status"></p>
-      <ul id="patient-list" aria-label="Patients affectés"></ul>
+      <div id="patient-directory">
+        <h2>Patients affectés</h2>
+        <label for="patient-search">Rechercher par nom ou numéro de dossier</label>
+        <input type="search" id="patient-search" autocomplete="off">
+        <p id="patient-status" role="status"></p>
+        <p id="patient-summary-status"></p>
+        <p id="patient-stays-status"></p>
+        <ul id="patient-list" aria-label="Patients affectés"></ul>
+      </div>
+      <section id="local-patient-record" aria-labelledby="local-patient-name" hidden>
+        <button type="button" id="patient-back">Retour aux patients</button>
+        <h2 id="local-patient-name" tabindex="-1"></h2>
+        <p id="local-patient-reference"></p>
+        <nav id="local-patient-navigation" aria-label="Sections du dossier patient">
+          <button type="button" data-section="summary" aria-pressed="true" aria-controls="local-patient-fields">Synthèse</button>
+          <button type="button" data-section="admissions" aria-pressed="false" aria-controls="local-patient-fields">Hospitalisations</button>
+        </nav>
+        <p id="local-patient-status" role="status"></p>
+        <div id="local-patient-fields"></div>
+      </section>
     </section>
     <section id="nursing" data-pane="nursing" hidden>
       <h2>Notes infirmières</h2>

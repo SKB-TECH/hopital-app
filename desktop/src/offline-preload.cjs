@@ -29,6 +29,8 @@ if (location.origin === 'https://doclyn.app' || location.origin === 'https://www
     saveDraft: (input) => ipcRenderer.invoke('doclyn-portal:save-draft', input),
     readDraft: (input) => ipcRenderer.invoke('doclyn-portal:read-draft', input),
     removeDraft: (input) => ipcRenderer.invoke('doclyn-portal:remove-draft', input),
+    readPatient: (input) => ipcRenderer.invoke('doclyn-portal:read-patient', input),
+    readTable: (input) => ipcRenderer.invoke('doclyn-portal:read-table', input),
     saveTable: (input) => ipcRenderer.invoke('doclyn-portal:save-table', input),
     connectionStatus: () => ipcRenderer.invoke('doclyn-portal:status'),
     openOfflineWorkspace: () => ipcRenderer.invoke('doclyn-portal:offline'),

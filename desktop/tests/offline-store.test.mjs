@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createOfflineStore } from '../src/offline-store.js';
+import { createOfflineTasks } from '../src/offline-tasks.js';
+import { createHash } from 'node:crypto';
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'doclyn-sqlite-'));
@@ -148,4 +150,59 @@ test('ne rechiffre que les lignes modifiées et charge une liste par sa clé', (
   assert.deepEqual(encrypted, [JSON.stringify({ id: 'p2', name: 'Noémie' })]);
   assert.deepEqual(store.read(), updated);
   store.close();
+});
+
+
+test('limite la lecture depuis un module au compte, aux filtres et à la durée autorisés', (t) => {
+  const options = fixture(t);
+  const key = 'patients:patients';
+  const filters = ['', '', '', ''];
+  const fingerprint = createHash('sha256').update(JSON.stringify([50, []])).digest('hex');
+  const listKey = `${key}:${fingerprint}`;
+  const table = { key: `${listKey}:1`, listKey, page: 1, savedAt: 1000, rows: [['Dossier fictif']] };
+  const store = createOfflineStore(options);
+  store.write({ ...oldState, tablesEnabled: true, verifiedUntil: 2000, tables: [table] });
+  store.close();
+
+  let now = 1500;
+  const offline = createOfflineTasks({ ...options, file: options.legacyFile, now: () => now });
+  t.after(() => offline.close());
+  const request = { userId: 'staff', key, pageSize: 50, filters };
+  assert.deepEqual(offline.readPortalTable(request), [table]);
+  assert.deepEqual(offline.readPortalTable({ ...request, userId: 'other' }), []);
+  assert.deepEqual(offline.readPortalTable({ ...request, key: 'billing:invoices' }), []);
+  assert.deepEqual(offline.readPortalTable({ ...request, filters: ['filtre', '', '', ''] }), []);
+  now = 2000;
+  assert.deepEqual(offline.readPortalTable(request), []);
+});
+
+test('charge uniquement le dossier local du patient affecté pendant la période autorisée', (t) => {
+  const options = fixture(t);
+  const identity = { id: 'p1', name: 'Patient fictif' };
+  const clinical = { id: 'p1', bloodGroup: 'A+' };
+  const summary = { ...clinical, latestVitals: { recordedAt: '2026-12-29T08:00:00Z', measurements: { heartRate: '78' } } };
+  const stay = { patientId: 'p1', bedCode: 'A1' };
+  const store = createOfflineStore(options);
+  const state = {
+    ...oldState, verifiedUntil: 2000,
+    patientIndexEnabled: true, patientIndex: { rows: [identity], verifiedUntil: 1900 },
+    patientSummaryEnabled: true, patientSummary: { rows: [summary], verifiedUntil: 1700, vitalsIncluded: true },
+    patientStaysEnabled: true, patientStays: { rows: [stay, { patientId: 'p2' }], generatedAt: '2026-12-29T08:00:00Z', verifiedUntil: 1800 },
+  };
+  store.write(state);
+  store.close();
+  let now = 1500;
+  const offline = createOfflineTasks({ ...options, file: options.legacyFile, now: () => now });
+  t.after(() => offline.close());
+  assert.deepEqual(offline.readPortalPatient('staff', 'p1'), { identity, summary, generatedAt: undefined, stays: [stay], staysGeneratedAt: state.patientStays.generatedAt });
+  assert.equal(offline.readPortalPatient('staff', 'p2'), null);
+  assert.equal(offline.readPortalPatient('other', 'p1'), null);
+  const updatedStore = createOfflineStore(options);
+  updatedStore.write({ ...state, patientSummary: { ...state.patientSummary, vitalsIncluded: false } });
+  updatedStore.close();
+  assert.deepEqual(offline.readPortalPatient('staff', 'p1').summary, clinical);
+  now = 1700;
+  assert.equal(offline.readPortalPatient('staff', 'p1').summary, null);
+  now = 1900;
+  assert.equal(offline.readPortalPatient('staff', 'p1'), null);
 });

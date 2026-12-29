@@ -22,7 +22,9 @@ export default function DesktopOfflineNotice() {
     const updateStatus = (disconnected: boolean) => {
       if (canceled) return;
       setOffline(disconnected);
-      if (disconnected && !wasOffline) window.dispatchEvent(new Event("doclyn:connection-lost"));
+      if (disconnected !== wasOffline) {
+        window.dispatchEvent(new Event(disconnected ? "doclyn:connection-lost" : "doclyn:connection-restored"));
+      }
       wasOffline = disconnected;
     };
     const check = async () => {

@@ -35,6 +35,24 @@ const patientRelatedEndpoints = {
 
 type RelatedSection = keyof typeof patientRelatedEndpoints;
 
+type LocalPatientStay = { admittedAt?: string; facilityName?: string; wardName?: string; roomNumber?: string; bedCode?: string };
+type LocalPatientRecord = {
+  identity: { id: string; name: string; medicalRecordNumber?: string };
+  summary: (Record<string, unknown> & {
+    latestVitals?: { recordedAt: string; measurements?: Record<string, number | string> };
+  }) | null;
+  generatedAt?: string;
+  stays: LocalPatientStay[] | null;
+  staysGeneratedAt?: string;
+};
+
+function patientDesktopBridge() {
+  return (window as Window & { doclynDesktop?: {
+    connectionStatus?: () => Promise<{ online: boolean }>;
+    readPatient?: (input: { userId: string }) => Promise<LocalPatientRecord | null>;
+  } }).doclynDesktop;
+}
+
 export default function PatientRecordPage() {
   const params = useParams<{ locale: string; id: string }>();
   const { isCollapsed } = useSidebar();
@@ -44,6 +62,30 @@ export default function PatientRecordPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [data, setData] = useState<Record<string, any>>({});
+  const [desktopSupported, setDesktopSupported] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [localResult, setLocalResult] = useState<{ patientId: string; userId: string; record: LocalPatientRecord }>();
+  const canReadLocal = desktopSupported && canAccessHospitalResource(user, "patients", "patients");
+  const localRecord = localResult?.patientId === params.id && localResult.userId === user?.id ? localResult.record : undefined;
+
+  useEffect(() => {
+    const desktop = patientDesktopBridge();
+    if (!desktop?.readPatient || !desktop.connectionStatus) return;
+    setDesktopSupported(true);
+    let active = true;
+    const lost = () => setOffline(true);
+    const restored = () => setOffline(false);
+    window.addEventListener("doclyn:connection-lost", lost);
+    window.addEventListener("doclyn:connection-restored", restored);
+    void desktop.connectionStatus().then(({ online }) => {
+      if (active) setOffline(!online);
+    }).catch(() => {});
+    return () => {
+      active = false;
+      window.removeEventListener("doclyn:connection-lost", lost);
+      window.removeEventListener("doclyn:connection-restored", restored);
+    };
+  }, []);
 
   const availableSections = useMemo(() => (Object.keys(patientRelatedEndpoints) as RelatedSection[])
     .filter((key) => {
@@ -61,15 +103,46 @@ export default function PatientRecordPage() {
     setLoading(true);
     setData({});
     setError("");
-    setActive("contacts");
+    setLocalResult(undefined);
+    if (offline) {
+      setActive((current) => current === "admissions" && availableSections.includes("admissions") ? current : "summary");
+      const desktop = patientDesktopBridge();
+      if (!canReadLocal || !user?.id || !desktop?.readPatient) {
+        setLoading(false);
+        return;
+      }
+      const userId = user.id;
+      const readPatient = desktop.readPatient;
+      const readLocal = async () => {
+        try {
+          const record = await readPatient({ userId });
+          if (!controller.signal.aborted) setLocalResult(record ? { patientId: params.id, userId, record } : undefined);
+        } catch (err) {
+          if (!controller.signal.aborted) {
+            setLocalResult(undefined);
+            setError(readPatientRecordError(err, locale));
+          }
+        } finally {
+          if (!controller.signal.aborted) setLoading(false);
+        }
+      };
+      void readLocal();
+      const timer = window.setInterval(readLocal, 30000);
+      return () => {
+        controller.abort();
+        window.clearInterval(timer);
+      };
+    }
+    setActive((current) => current === "admissions" && availableSections.includes("admissions") ? current : "contacts");
     void loadPatientRecord(params.id, availableSections, controller.signal)
       .then((record) => { if (!controller.signal.aborted) setData(record); })
       .catch((err) => { if (!controller.signal.aborted) setError(readPatientRecordError(err, locale)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [availableSections, locale, params.id, userLoading]);
+  }, [availableSections, canReadLocal, locale, offline, params.id, user?.id, userLoading]);
 
-  const patient = data.patient;
+  const patient = offline ? localRecord && { ...localRecord.summary, ...localRecord.identity, firstName: localRecord.identity.name } : data.patient;
+  const displayedData = offline ? {} : data;
   const fullName = patientFullName(patient);
   const photoUrl = patientPhotoUrl(patient);
   const sections = patientRecordSections.filter(({ key }) => key === "summary" || (key !== "contacts" && key !== "specialties" && availableSections.includes(key)))
@@ -77,19 +150,41 @@ export default function PatientRecordPage() {
   if (specialties.length > 0) sections.push({ key: "specialties", label: "Spécialités", icon: Stethoscope });
   sections.unshift({ key: "contacts", label: locale === "en" ? "Contacts" : "Proches et contacts", icon: ContactRound });
 
+  const localSections = sections.filter(({ key }) => key === "summary" || key === "admissions");
+  const activeLocalSection = localSections.some(({ key }) => key === active) ? active : "summary";
+
   return (
     <div className="min-h-screen bg-muted/55">
       <DashboardSidebar />
       <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
-        <main className="mx-auto max-w-[1680px] p-4 sm:p-5 lg:p-8">
-          <PatientRecordHeader locale={locale} fullName={fullName} patient={patient} data={data} photoUrl={photoUrl} />
+        <main className="mx-auto max-w-[1680px] p-4 sm:p-5 lg:p-8" data-doclyn-offline-list={canReadLocal ? "" : undefined}>
+          <PatientRecordHeader locale={locale} fullName={fullName} patient={patient} data={displayedData} photoUrl={photoUrl} />
           {error && <div className="mb-6 border border-rose-200 bg-card p-4 text-sm font-bold text-rose-700">{String(error)}</div>}
           {loading ? (
             <div className="border border-border bg-card p-16 text-center text-muted-foreground">
               <Loader2 className="mx-auto mb-3 size-6 animate-spin" />
               {locale === "en" ? "Loading record..." : "Chargement du dossier..."}
             </div>
+          ) : offline ? (
+            localRecord && patient ? (
+              <div className="min-w-0 rounded-xl border border-border bg-card">
+                <PatientRecordNavigation active={activeLocalSection} sections={localSections} onChange={setActive} />
+                <section className="min-w-0 space-y-5 p-5 sm:p-6">
+                  {activeLocalSection === "admissions" ? (
+                    <LocalPatientAdmissions stays={localRecord.stays} generatedAt={localRecord.staysGeneratedAt} locale={locale} />
+                  ) : <>
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {localRecord.generatedAt
+                        ? `Synthèse locale du ${new Date(localRecord.generatedAt).toLocaleString(locale)} · Lecture seule`
+                        : "Identité locale · Lecture seule"}
+                    </p>
+                    {localRecord.summary && <PatientRecordSummary patient={patient} data={displayedData} locale={locale} onNavigate={setActive} />}
+                    <LocalPatientVitals reading={localRecord.summary?.latestVitals} locale={locale} />
+                  </>}
+                </section>
+              </div>
+            ) : <p role="status" className="rounded-lg border bg-card p-5 text-sm">Ce dossier ne dispose pas d’une copie locale accessible.</p>
           ) : patient ? (
             <div className="min-w-0 rounded-xl border border-border bg-card">
               <PatientRecordNavigation active={active} sections={sections} onChange={setActive} />
@@ -107,6 +202,83 @@ export default function PatientRecordPage() {
         </main>
       </div>
     </div>
+  );
+}
+
+function LocalPatientAdmissions({ stays, generatedAt, locale }: {
+  stays: LocalPatientStay[] | null;
+  generatedAt?: string;
+  locale: string;
+}) {
+  return (
+    <>
+      <div className="space-y-1">
+        <h2 className="text-xl font-semibold">Séjours en cours au téléchargement</h2>
+        <p role="status" className="text-sm text-muted-foreground">
+          {generatedAt && Number.isFinite(Date.parse(generatedAt))
+            ? `Copie locale du ${new Date(generatedAt).toLocaleString(locale)} · Lecture seule`
+            : "Lecture seule"}
+        </p>
+      </div>
+      {stays?.length ? (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-muted/55">
+              <tr>{["Admission", "Site", "Service", "Chambre", "Lit"].map((label) =>
+                <th className="px-4 py-3" key={label} scope="col">{label}</th>
+              )}</tr>
+            </thead>
+            <tbody>{stays.map((stay, index) => <tr key={index} className="border-t border-border">
+              {[
+                stay.admittedAt && Number.isFinite(Date.parse(stay.admittedAt)) ? new Date(stay.admittedAt).toLocaleString(locale) : undefined,
+                stay.facilityName, stay.wardName, stay.roomNumber, stay.bedCode,
+              ].map((value, column) => <td className="px-4 py-3" key={column}>{value || "Non renseigné"}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      ) : <p className="text-sm text-muted-foreground">
+        {stays === null ? "Aucune copie locale des hospitalisations disponible." : "Aucun séjour en cours dans cette copie."}
+      </p>}
+    </>
+  );
+}
+
+const localVitalFields = [
+  ["temperature", "Température", "°C"],
+  ["heartRate", "Pouls", "/min"],
+  ["respiratoryRate", "Respiration", "/min"],
+  ["spo2", "Saturation SpO₂", "%"],
+  ["systolicBloodPressure", "Tension systolique", "mmHg"],
+  ["diastolicBloodPressure", "Tension diastolique", "mmHg"],
+  ["painScale", "Douleur", "/10"],
+] as const;
+
+function LocalPatientVitals({ reading, locale }: {
+  reading?: NonNullable<LocalPatientRecord["summary"]>["latestVitals"];
+  locale: string;
+}) {
+  if (!reading || !Number.isFinite(Date.parse(reading.recordedAt))) return null;
+  const values = localVitalFields.flatMap(([key, label, unit]) => {
+    const value = reading.measurements?.[key];
+    if (value == null || (typeof value === "string" && !value.trim()) || !Number.isFinite(Number(value))) return [];
+    return [{ key, label, value: Number(value).toLocaleString(locale, { maximumFractionDigits: 10 }), unit }];
+  });
+  if (!values.length) return null;
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="border-b border-border px-4 py-3 sm:px-5">
+        <h2 className="text-sm font-semibold">Dernières constantes infirmières</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Relevé du {new Date(reading.recordedAt).toLocaleString(locale)}</p>
+      </div>
+      <dl className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
+        {values.map(({ key, label, value, unit }) => (
+          <div key={key} className="bg-card px-4 py-3 sm:px-5">
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className="mt-1 font-semibold tabular-nums">{value} {unit}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 

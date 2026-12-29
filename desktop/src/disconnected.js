@@ -11,7 +11,10 @@ window.updateWorkspaceConnection = (online) => {
   connectionNotice.textContent = online
     ? 'Connexion rétablie. Terminez vos saisies pour reprendre automatiquement.'
     : 'Mode hors connexion';
-  return pendingForms.size > 0;
+  return {
+    pending: pendingForms.size > 0,
+    patientId: workspaceView === 'patients' && !localPatientRecord.hidden ? selectedPatientId : undefined,
+  };
 };
 
 const status = document.querySelector('#status');
@@ -1062,11 +1065,142 @@ noteForm.addEventListener('submit', async (event) => {
   }
 });
 
+const patientDirectory = document.querySelector('#patient-directory');
+const localPatientRecord = document.querySelector('#local-patient-record');
+const localPatientName = document.querySelector('#local-patient-name');
+const localPatientReference = document.querySelector('#local-patient-reference');
+const localPatientStatus = document.querySelector('#local-patient-status');
+const localPatientFields = document.querySelector('#local-patient-fields');
+const localPatientSections = [...document.querySelectorAll('#local-patient-navigation button')];
+let localPatientSection = 'summary';
+let selectedPatientId;
+let patientToRestore;
+
+window.restoreLocalPatient = (patientId) => {
+  patientToRestore = patientId;
+  restorePreparedPatient();
+};
+
+function restorePreparedPatient() {
+  if (!patientToRestore || !patientIndex) return;
+  const patientId = patientToRestore;
+  patientToRestore = undefined;
+  if (!patientIndex.rows.some(({ id }) => id === patientId)) return;
+  selectedPatientId = patientId;
+  showWorkspaceView({ id: 'patients', title: 'Patients' });
+  renderLocalPatient();
+}
+
+function closeLocalPatient() {
+  selectedPatientId = undefined;
+  localPatientSection = 'summary';
+  localPatientRecord.hidden = true;
+  localPatientName.textContent = '';
+  localPatientReference.textContent = '';
+  localPatientStatus.textContent = '';
+  localPatientFields.replaceChildren();
+  patientDirectory.hidden = false;
+}
+
+document.querySelector('#patient-back').addEventListener('click', () => {
+  closeLocalPatient();
+  patientSearch.focus();
+});
+
+for (const button of localPatientSections) {
+  button.addEventListener('click', () => {
+    localPatientSection = button.dataset.section;
+    renderLocalPatient();
+  });
+}
+
+function addLocalPatientSection(title, values) {
+  const section = document.createElement('section');
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  const fields = document.createElement('dl');
+  for (const [name, value] of values) {
+    const field = document.createElement('dt');
+    field.textContent = name;
+    const data = document.createElement('dd');
+    data.textContent = value || 'Non renseigné';
+    fields.append(field, data);
+  }
+  section.append(heading, fields);
+  localPatientFields.append(section);
+}
+
+function renderLocalPatient() {
+  if (!selectedPatientId) return;
+  const patient = patientIndex?.rows.find(({ id }) => id === selectedPatientId);
+  if (!patient) {
+    closeLocalPatient();
+    return;
+  }
+  const clinical = patientSummary?.rows.find(({ id }) => id === patient.id);
+  const stays = patientStays?.rows.filter(({ patientId }) => patientId === patient.id) ?? [];
+  localPatientName.textContent = patient.name;
+  localPatientReference.textContent = patient.medicalRecordNumber || 'N° de dossier non renseigné';
+  for (const button of localPatientSections) {
+    button.setAttribute('aria-pressed', String(button.dataset.section === localPatientSection));
+  }
+  localPatientFields.replaceChildren();
+  patientDirectory.hidden = true;
+  localPatientRecord.hidden = false;
+
+  if (localPatientSection === 'admissions') {
+    localPatientStatus.textContent = patientStays
+      ? 'Copie des séjours en cours du ' + calendarDate.format(new Date(patientStays.generatedAt)) + ' · Lecture seule'
+      : 'Aucune copie locale des hospitalisations disponible.';
+    if (patientStays && !stays.length) {
+      const empty = document.createElement('p');
+      empty.textContent = 'Aucun séjour en cours dans cette copie.';
+      localPatientFields.append(empty);
+    }
+    for (const stay of stays) {
+      const admitted = new Date(stay.admittedAt ?? '');
+      addLocalPatientSection('Séjour en cours au téléchargement', [
+        ['Admission', Number.isFinite(admitted.getTime()) ? calendarDate.format(admitted) : ''],
+        ['Site', stay.facilityName], ['Service', stay.wardName],
+        ['Chambre', stay.roomNumber], ['Lit', stay.bedCode],
+      ]);
+    }
+    return;
+  }
+
+  localPatientStatus.textContent = clinical
+    ? 'Synthèse locale du ' + calendarDate.format(new Date(patientSummary.generatedAt)) + ' · Lecture seule'
+    : 'Identité locale · Aucune synthèse clinique disponible.';
+  if (clinical) {
+    const born = new Date(clinical.dateOfBirth ?? '');
+    addLocalPatientSection('Synthèse clinique', [
+      ['Date de naissance', Number.isFinite(born.getTime()) ? birthDate.format(born) : ''],
+      ['Groupe sanguin', clinical.bloodGroup],
+      ['Allergies', clinical.allergies?.join(', ')],
+      ['Maladies chroniques', clinical.chronicConditions?.join(', ')],
+    ]);
+  }
+  if (clinical && patientSummary.vitalsIncluded) {
+    const latest = clinical.latestVitals;
+    const recorded = new Date(latest?.recordedAt ?? '');
+    const measures = Number.isFinite(recorded.getTime()) ? vitalInputs.flatMap((field) => {
+      const value = latest.measurements?.[field.name];
+      if (value == null || value === '' || !Number.isFinite(Number(value))) return [];
+      return [[field.labels[0].textContent.trim(), Number(value).toLocaleString('fr', { maximumFractionDigits: 10 })]];
+    }) : [];
+    addLocalPatientSection('Dernières constantes infirmières', [
+      ['Relevé', Number.isFinite(recorded.getTime()) ? calendarDate.format(recorded) : 'Aucun relevé disponible'],
+      ...measures,
+    ]);
+  }
+}
+
 function renderPatients() {
-  const signature = JSON.stringify([patientIndex, patientSummary?.rows, patientSummary?.vitalsIncluded, patientStays, patientSearch.value]);
+  const signature = JSON.stringify([patientIndex, patientSummary, patientStays, patientSearch.value]);
   if (signature === lastPatientList) return;
   lastPatientList = signature;
-  const opened = new Set([...patientList.querySelectorAll('details[open]')].map((row) => row.dataset.id));
+  restorePreparedPatient();
+  renderLocalPatient();
   patientList.replaceChildren();
   if (!patientIndex) {
     patientSearch.disabled = true;
@@ -1076,89 +1210,27 @@ function renderPatients() {
   patientSearch.disabled = false;
   const query = patientSearch.value.trim().toLocaleLowerCase('fr');
   const rows = patientIndex.rows.filter(({ name, medicalRecordNumber }) =>
-    `${name} ${medicalRecordNumber}`.toLocaleLowerCase('fr').includes(query));
+    `${name} ${medicalRecordNumber ?? ''}`.toLocaleLowerCase('fr').includes(query));
   patientStatus.textContent = rows.length
     ? `${rows.length} patient(s)${patientIndex.truncated ? ' · Répertoire limité aux 200 premiers dossiers' : ''}`
     : query ? 'Aucun résultat.' : 'Aucun patient affecté à ce compte.';
   for (const row of rows) {
     const item = document.createElement('li');
+    const reference = document.createElement('small');
+    reference.textContent = row.medicalRecordNumber ?? '';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Ouvrir le dossier';
+    open.setAttribute('aria-label', `Ouvrir le dossier de ${row.name}`);
+    open.addEventListener('click', () => {
+      selectedPatientId = row.id;
+      localPatientSection = 'summary';
+      renderLocalPatient();
+      localPatientName.focus();
+    });
     const label = document.createElement('span');
     label.textContent = row.name;
-    const reference = document.createElement('small');
-    reference.textContent = row.medicalRecordNumber;
-    const clinical = patientSummary?.rows.find(({ id }) => id === row.id);
-    const stay = patientStays?.rows.find(({ patientId }) => patientId === row.id);
-    if (clinical || stay) {
-      item.className = 'offline-patient';
-      const details = document.createElement('details');
-      details.dataset.id = row.id;
-      details.open = opened.has(row.id);
-      const heading = document.createElement('summary');
-      heading.append(label, reference);
-      if (stay) {
-        const admitted = document.createElement('small');
-        admitted.textContent = 'Séjour en cours au téléchargement';
-        heading.append(admitted);
-      }
-      details.append(heading);
-      const values = [];
-      if (stay) {
-        const date = new Date(stay.admittedAt);
-        values.push(
-          ['Admission', Number.isFinite(date.getTime()) ? calendarDate.format(date) : 'Non renseignée'],
-          ['Site', stay.facilityName || 'Non renseigné'],
-          ['Service', stay.wardName || 'Non renseigné'],
-          ['Chambre', stay.roomNumber || 'Non renseignée'],
-          ['Lit', stay.bedCode || 'Non renseigné'],
-        );
-      }
-      if (clinical) {
-        const born = new Date(clinical.dateOfBirth ?? '');
-        values.push(
-          ['Date de naissance', Number.isFinite(born.getTime()) ? birthDate.format(born) : 'Non renseignée'],
-          ['Groupe sanguin', clinical.bloodGroup || 'Non renseigné'],
-          ['Allergies', clinical.allergies?.join(', ') || 'Aucune renseignée'],
-          ['Maladies chroniques', clinical.chronicConditions?.join(', ') || 'Aucune renseignée'],
-        );
-      }
-      const fields = document.createElement('dl');
-      for (const [name, value] of values) {
-        const field = document.createElement('dt');
-        field.textContent = name;
-        const data = document.createElement('dd');
-        data.textContent = value;
-        fields.append(field, data);
-      }
-      details.append(fields);
-      if (clinical && patientSummary.vitalsIncluded) {
-        const latest = clinical.latestVitals;
-        const date = new Date(latest?.recordedAt ?? '');
-        const title = document.createElement('h3');
-        title.textContent = 'Dernières constantes infirmières';
-        details.append(title);
-        const timing = document.createElement('p');
-        timing.textContent = Number.isFinite(date.getTime())
-          ? 'Relevé du ' + calendarDate.format(date) + '.'
-          : 'Aucun relevé disponible.';
-        details.append(timing);
-        if (Number.isFinite(date.getTime())) {
-          const measures = document.createElement('dl');
-          for (const field of vitalInputs) {
-            const raw = latest.measurements?.[field.name];
-            if (raw == null || raw === '' || !Number.isFinite(Number(raw))) continue;
-            const key = document.createElement('dt');
-            key.textContent = field.labels[0].textContent.trim();
-            const reading = document.createElement('dd');
-            reading.textContent = Number(raw).toLocaleString('fr', { maximumFractionDigits: 10 });
-            measures.append(key, reading);
-          }
-          details.append(measures);
-        }
-      }
-      item.append(details);
-    } else {
-      item.append(label, reference);
-    }
+    item.append(label, reference, open);
     patientList.append(item);
   }
 }

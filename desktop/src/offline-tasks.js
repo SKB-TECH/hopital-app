@@ -170,8 +170,24 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       : [];
   }
 
+  function tableScope(key, pageSize, filters) {
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([pageSize, filters.some(Boolean) ? filters : []])).digest('hex');
+    return `${key}:${fingerprint}`;
+  }
+
+  function readPortalTable({ userId, key, pageSize, filters }) {
+    const state = read();
+    if (!state || state.ownerId !== userId) return [];
+    const scope = tableScope(key, pageSize, filters);
+    return recentTables(state)
+      .filter((table) => table.listKey === scope)
+      .sort((left, right) => left.page - right.page);
+  }
+
   async function saveTable(input) {
     const state = read();
+    if (input?.automatic === true && !state?.automaticTablesEnabled) return;
     if (!state?.tablesEnabled) throw new Error('Activez les listes hors ligne dans le menu Hors ligne.');
     const revision = sessionRevision;
     const { user } = await account();
@@ -196,8 +212,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       throw new Error('La liste dépasse les limites du téléchargement hors ligne.');
     }
     const filtered = filters.some(Boolean);
-    const fingerprint = createHash('sha256').update(JSON.stringify([pageSize, filtered ? filters : []])).digest('hex');
-    const listKey = `${key}:${fingerprint}`;
+    const listKey = tableScope(key, pageSize, filters);
     const table = { key: `${listKey}:${page}`, listKey, title, columns, rows, page, pageSize, filtered, savedAt: now() };
     if (Buffer.byteLength(JSON.stringify(table), 'utf8') > 128 * 1024) {
       throw new Error('La liste est trop volumineuse. Réduisez le nombre de lignes par page.');
@@ -207,6 +222,26 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         && (entry.key === key || entry.key === `${key}:${page}`)));
     const tables = [table, ...previousPages].slice(0, 100);
     write({ ...current, tables });
+  }
+
+  function readPortalPatient(userId, patientId) {
+    const state = read();
+    const time = now();
+    if (!state || state.ownerId !== userId || !(time < state.verifiedUntil)
+        || !state.patientIndexEnabled || !(time < state.patientIndex?.verifiedUntil)) return null;
+    const identity = state.patientIndex.rows.find(({ id }) => id === patientId);
+    if (!identity) return null;
+    const summary = state.patientSummaryEnabled && time < state.patientSummary?.verifiedUntil
+      ? state.patientSummary : null;
+    const staySnapshot = state.patientStaysEnabled && time < state.patientStays?.verifiedUntil
+      ? state.patientStays : null;
+    const stays = staySnapshot?.rows.filter((stay) => stay.patientId === patientId) ?? null;
+    const staysGeneratedAt = staySnapshot?.generatedAt;
+    const patientSummary = summary?.rows.find(({ id }) => id === patientId);
+    if (!patientSummary) return { identity, summary: null, generatedAt: undefined, stays, staysGeneratedAt };
+    const { latestVitals, ...clinical } = patientSummary;
+    return { identity, summary: { ...clinical, ...(summary.vitalsIncluded === true && latestVitals && { latestVitals }) },
+      generatedAt: summary.generatedAt, stays, staysGeneratedAt };
   }
 
   function readTable(key) {
@@ -640,7 +675,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     };
   }
 
-  async function activate({ withPatients = false, withNursing = false, withCalendar = false, withMessages = false, withMessageHistory = false, withChannels = false, withChannelHistory = false, withAlerts = false, withPatientSummary = false, withPatientVitals = false, withPatientStays = false, withTables = false, withDrafts = false, withRegistration = false, withBooking = false, withServiceRequests = false } = {}) {
+  async function activate({ withPatients = false, withNursing = false, withCalendar = false, withMessages = false, withMessageHistory = false, withChannels = false, withChannelHistory = false, withAlerts = false, withPatientSummary = false, withPatientVitals = false, withPatientStays = false, withTables = false, withAutomaticTables = false, withDrafts = false, withRegistration = false, withBooking = false, withServiceRequests = false } = {}) {
     if (activating) throw new Error('Une activation est déjà en cours.');
     activating = true;
     try {
@@ -704,7 +739,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         bookingOptions: options,
         bookingReceipts: sameAccount ? previous.bookingReceipts : [],
         registrationReceipts: sameAccount ? previous.registrationReceipts : [],
-        tablesEnabled: withTables || Boolean(sameAccount && previous.tablesEnabled),
+        tablesEnabled: withTables || withAutomaticTables || Boolean(sameAccount && previous.tablesEnabled),
+        automaticTablesEnabled: withAutomaticTables || Boolean(sameAccount && previous.automaticTablesEnabled),
         tables: sameAccount ? previous.tables : [],
         patientIndexEnabled: indexEnabled, patientIndex: index,
         patientSummaryEnabled: withPatientSummary || Boolean(sameAccount && previous.patientSummaryEnabled), patientSummary: summary,
@@ -1158,5 +1194,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { activate, saveTable, readTable, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { activate, saveTable, readTable, readPortalTable, readPortalPatient, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

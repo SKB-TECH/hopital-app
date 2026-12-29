@@ -187,14 +187,7 @@ li small { flex-shrink: 0; opacity: .75; }
 #alerts-list button { margin-top: .35rem; }
 
 #patient-summary-status, #patient-stays-status { margin-top: .3rem; font-size: .875rem; }
-#patient-list .offline-patient { display: block; }
-.offline-patient summary { cursor: pointer; overflow-wrap: anywhere; }
-.offline-patient summary small { margin-left: .55rem; }
-.offline-patient dl { display: grid; grid-template-columns: minmax(7rem, 1fr) 2fr; gap: .3rem .75rem; margin: .65rem 0 .3rem; font-size: .875rem; }
-.offline-patient dd { margin: 0; overflow-wrap: anywhere; }
 
-.offline-patient h3 { margin: .85rem 0 .25rem; font-size: .95rem; }
-.offline-patient details > p { font-size: .85rem; }
 
 #offline-tables { margin: 1.2rem 0; border-top: 1px solid #8695a655; }
 #offline-tables h2 { font-size: 1.1rem; }
@@ -282,3 +275,14 @@ li small { flex-shrink: 0; opacity: .75; }
 
 #table-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: .75rem; }
 #table-search { min-width: 12rem; max-width: 100%; }
+
+#local-patient-record h2 { margin: .75rem 0 .25rem; font-size: 1.4rem; }
+#local-patient-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; margin-top: 1rem; }
+#local-patient-fields section { padding: 1rem; border: 1px solid #8695a655; border-radius: .75rem; }
+#local-patient-fields h3 { margin: 0 0 .75rem; font-size: 1rem; }
+#local-patient-fields dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: .5rem; }
+#local-patient-fields dd { margin: 0; overflow-wrap: anywhere; }
+
+#local-patient-navigation { display: flex; flex-wrap: wrap; gap: .5rem; border-bottom: 1px solid #8695a655; }
+#local-patient-navigation button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: inherit; }
+#local-patient-navigation button[aria-pressed="true"] { border-bottom-color: currentColor; font-weight: 700; }

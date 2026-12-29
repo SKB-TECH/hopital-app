@@ -190,7 +190,10 @@ export default function HospitalResourceConsole() {
       if (sequence !== loadSequence.current) return;
       setRows(nextRows);
       const labels = await buildReferenceLabels(referenceKeysForRows(selected.columns.map((column) => column.key), nextRows), nextRows);
-      if (sequence === loadSequence.current) setReferenceLabels(labels);
+      if (sequence === loadSequence.current) {
+        setReferenceLabels(labels);
+        void saveOfflineTable(nextRows, labels, true).catch(() => {});
+      }
     } catch (err: any) {
       if (sequence !== loadSequence.current) return;
       const message = readError(err);
@@ -210,6 +213,28 @@ export default function HospitalResourceConsole() {
     load();
   }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize, patientDashboardDays]);
 
+  async function saveOfflineTable(sourceRows: any[], labels: Record<string, Record<string, string>>, automatic = false) {
+    const desktop = getDesktopTableBridge();
+    if (!desktop || !user || !selected?.columns.length || !canAccessSelected || isDashboard) return;
+    const columns = selected.columns.slice(0, 32);
+    const records = sourceRows.slice(0, 100);
+    await desktop.saveTable({
+      key: `${module.key}:${selected.key}`,
+      userId: user.id,
+      title: `${module.title} · ${selected.title}`.slice(0, 180),
+      columns: columns.map(({ label }) => label.slice(0, 120)),
+      rows: records.map((row) => columns.map(({ key }) => {
+        const value = row[key];
+        if (isPhotoDetailKey(key) || isImageAttachment(value) || isImageUrl(value)) return "";
+        return safeCellText(displayCell(row, key, labels, locale)).slice(0, 500);
+      })),
+      automatic,
+      page,
+      pageSize,
+      filters: [debouncedQuery.trim(), fromDate, toDate, statusFilter],
+    });
+  }
+
   async function downloadOfflineTable() {
     const desktop = getDesktopTableBridge();
     if (!desktop || !user || !canAccessSelected || !selected || downloadingOffline) return;
@@ -219,22 +244,7 @@ export default function HospitalResourceConsole() {
       const { data } = await api.get(endpoint, {
         params: resourceQueryParams(endpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize),
       });
-      const columns = selected.columns.slice(0, 32);
-      const records = normalizeRows(data).slice(0, 100);
-      await desktop.saveTable({
-        key: `${module.key}:${selected.key}`,
-        userId: user.id,
-        title: `${module.title} · ${selected.title}`.slice(0, 180),
-        columns: columns.map(({ label }) => label.slice(0, 120)),
-        rows: records.map((row) => columns.map(({ key }) => {
-          const value = row[key];
-          if (isPhotoDetailKey(key) || isImageAttachment(value) || isImageUrl(value)) return "";
-          return safeCellText(displayCell(row, key, referenceLabels, locale)).slice(0, 500);
-        })),
-        page,
-        pageSize,
-        filters: [debouncedQuery.trim(), fromDate, toDate, statusFilter],
-      });
+      await saveOfflineTable(normalizeRows(data), referenceLabels);
       toast.success("Page disponible dans les listes hors ligne.");
     } catch (failure) {
       const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : "";
@@ -1155,6 +1165,51 @@ export default function HospitalResourceConsole() {
   }
   const isStaffSchedule = ["/hr/shifts", "/appointments/practitioner-schedules"].includes(selected.endpoint);
   const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
+  const offlineListSupported = canDownloadOffline && canAccessSelected && !isDashboard
+    && !specialtyOverview && module.key !== "workspace" && selected.columns.length > 0;
+  const [desktopOffline, setDesktopOffline] = useState(false);
+  const localRequestKey = JSON.stringify([user?.id, module.key, selected.key, pageSize, debouncedQuery, fromDate, toDate, statusFilter]);
+  const [localResult, setLocalResult] = useState<{ key: string; pages: OfflineTablePage[] }>();
+  const localPages = localResult?.key === localRequestKey ? localResult.pages : [];
+  const [localPage, setLocalPage] = useState(0);
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localSearch, setLocalSearch] = useState("");
+
+  useEffect(() => {
+    const desktop = getDesktopTableBridge();
+    if (!desktop?.connectionStatus) return;
+    let active = true;
+    const onLost = () => setDesktopOffline(true);
+    const onRestored = () => setDesktopOffline(false);
+    window.addEventListener("doclyn:connection-lost", onLost);
+    window.addEventListener("doclyn:connection-restored", onRestored);
+    void desktop.connectionStatus().then(({ online }) => {
+      if (active) setDesktopOffline(!online);
+    }).catch(() => {});
+    return () => {
+      active = false;
+      window.removeEventListener("doclyn:connection-lost", onLost);
+      window.removeEventListener("doclyn:connection-restored", onRestored);
+    };
+  }, []);
+
+  useEffect(() => {
+    const desktop = getDesktopTableBridge();
+    if (!desktopOffline || !offlineListSupported || !user || !desktop?.readTable) return;
+    let active = true;
+    setLocalResult(undefined);
+    setLocalPage(0);
+    setLocalSearch("");
+    setLocalLoading(true);
+    void desktop.readTable({
+      userId: user.id, key: `${module.key}:${selected.key}`, pageSize,
+      filters: [debouncedQuery.trim(), fromDate, toDate, statusFilter],
+    }).then((pages) => {
+      if (active) setLocalResult({ key: localRequestKey, pages });
+    }).catch(() => {}).finally(() => { if (active) setLocalLoading(false); });
+    return () => { active = false; };
+  }, [desktopOffline, offlineListSupported, localRequestKey, user?.id, module.key, selected.key, pageSize, debouncedQuery, fromDate, toDate, statusFilter]);
+
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
   const nursingShortcuts = selected.endpoint === "/nursing/dashboard"
     ? ([["notes", "Notes infirmières"], ["medications", "Administrations"], ["tasks", "Tâches infirmières"]] as const)
@@ -1226,7 +1281,41 @@ export default function HospitalResourceConsole() {
       <DashboardSidebar />
       <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
-        <main className="p-5 lg:p-8">
+        <main className="p-5 lg:p-8" data-doclyn-offline-list={offlineListSupported ? "" : undefined}>
+          {offlineListSupported && desktopOffline && !formOpen && !operation && !viewRow ? (
+            <section className="overflow-hidden rounded-lg border border-border bg-card">
+              <div className="space-y-3 border-b border-border px-5 py-4">
+                <h1 className="text-xl font-semibold">{selected.title}</h1>
+                <p role="status" className="text-sm text-muted-foreground">
+                  {localLoading ? "Chargement depuis SQLite…" : localPages[localPage]
+                    ? `Copie locale du ${new Date(localPages[localPage].savedAt).toLocaleString(locale)} · Lecture seule`
+                    : "Aucune page téléchargée pour cette liste et ces filtres."}
+                </p>
+                {localPages.length > 0 && <input type="search" aria-label="Rechercher dans la page locale"
+                  placeholder="Rechercher dans la page locale" value={localSearch} onChange={(event) => setLocalSearch(event.target.value)}
+                  className="h-10 rounded-md border border-input bg-background px-3 text-sm" />}
+              </div>
+              {localPages[localPage] && (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-muted/55"><tr>{localPages[localPage].columns.map((column, index) =>
+                        <th key={index} scope="col" className="px-4 py-3">{column}</th>)}</tr></thead>
+                      <tbody>{localPages[localPage].rows.filter((cells) => cells.some((cell) =>
+                        cell.toLocaleLowerCase(locale).includes(localSearch.trim().toLocaleLowerCase(locale))
+                      )).map((cells, index) => <tr key={index} className="border-t border-border">{cells.map((cell, column) =>
+                        <td key={column} className="px-4 py-3">{cell}</td>)}</tr>)}</tbody>
+                    </table>
+                  </div>
+                  <div className="flex items-center justify-end gap-3 border-t border-border px-5 py-3">
+                    <Button variant="outline" disabled={localPage <= 0} onClick={() => setLocalPage(localPage - 1)}>Précédent</Button>
+                    <span className="text-sm">Page {localPages[localPage].page}</span>
+                    <Button variant="outline" disabled={localPage + 1 >= localPages.length} onClick={() => setLocalPage(localPage + 1)}>Suivant</Button>
+                  </div>
+                </>
+              )}
+            </section>
+          ) : <>
           {error && <ProfessionalError message={error} />}
 
           <div className="space-y-6">
@@ -1683,6 +1772,7 @@ export default function HospitalResourceConsole() {
               </div>
             </div>
           )}
+          </>}
         </main>
       </div>
     </div>
@@ -2665,7 +2755,11 @@ function isOfflineDraftField(field: { name: string; type?: string; autoGenerated
     && (!field.type || ["text", "number", "date", "datetime", "select", "multiselect", "textarea", "richtext", "checkbox", "color"].includes(field.type));
 }
 
+type OfflineTablePage = { columns: string[]; rows: string[][]; page: number; savedAt: number };
+type OfflineTableRequest = { userId: string; key: string; pageSize: number; filters: [string, string, string, string] };
+
 type OfflineTableDownload = {
+  automatic?: boolean;
   userId: string;
   key: string;
   title: string;
@@ -2678,10 +2772,14 @@ type OfflineTableDownload = {
 
 function getDesktopTableBridge() {
   if (typeof window === "undefined") return undefined;
-  const saveTable = (window as Window & {
-    doclynDesktop?: { saveTable?: (input: OfflineTableDownload) => Promise<void> };
-  }).doclynDesktop?.saveTable;
-  return saveTable ? { saveTable } : undefined;
+  const desktop = (window as Window & {
+    doclynDesktop?: {
+      saveTable: (input: OfflineTableDownload) => Promise<void>;
+      readTable?: (input: OfflineTableRequest) => Promise<OfflineTablePage[]>;
+      connectionStatus?: () => Promise<{ online: boolean }>;
+    };
+  }).doclynDesktop;
+  return desktop?.saveTable ? desktop : undefined;
 }
 
 function displayCell(row: any, key: string, referenceLabels: Record<string, Record<string, string>>, locale = "fr") {
