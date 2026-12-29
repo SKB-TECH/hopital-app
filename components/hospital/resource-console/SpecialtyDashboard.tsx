@@ -106,7 +106,7 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, refre
   }
 
   return (
-    <section className="grid gap-5 rounded-2xl border border-border bg-indigo-50/55 p-4 sm:gap-6 sm:p-6 xl:grid-cols-[minmax(0,2.1fr)_minmax(290px,1fr)] dark:bg-indigo-950/30" aria-label={`Tableau de bord · ${title}`}>
+    <section className="grid gap-5 rounded-2xl border border-border bg-muted/30 p-4 sm:gap-6 sm:p-6 xl:grid-cols-[minmax(0,2.1fr)_minmax(290px,1fr)] dark:bg-muted/35" aria-label={`Tableau de bord · ${title}`}>
       <div className="min-w-0 space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -119,11 +119,11 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, refre
           </div>
         </header>
 
-        <div className="relative isolate flex min-h-36 items-center gap-4 overflow-hidden rounded-2xl bg-linear-to-br from-indigo-800 to-indigo-600 px-5 py-7 text-white sm:gap-6 sm:px-7">
+        <div className="relative isolate flex min-h-36 items-center gap-4 overflow-hidden rounded-2xl bg-linear-to-br from-slate-900 to-slate-800 px-5 py-7 text-white sm:gap-6 sm:px-7">
           <div className="grid size-16 shrink-0 place-items-center rounded-2xl bg-white/15 sm:size-20"><Stethoscope className="size-9 sm:size-11" aria-hidden /></div>
           <div className="min-w-0">
             <h2 className="break-words text-xl font-semibold sm:text-2xl">{accountName ? `Bonjour, ${accountName}` : "Suivi des patients"}</h2>
-            {accountName && <p className="mt-1 text-sm text-indigo-100">Suivi des patients en {title.toLocaleLowerCase("fr")}</p>}
+            {accountName && <p className="mt-1 text-sm text-slate-200">Suivi des patients en {title.toLocaleLowerCase("fr")}</p>}
           </div>
           <div aria-hidden className="pointer-events-none absolute -bottom-20 -right-14 -z-10 size-56 rounded-full border-[28px] border-white/10" />
         </div>
@@ -200,7 +200,7 @@ export function SpecialtyDashboard({ title, endpoint, accountName, counts, refre
         </section>
         <section>
           <h2 className="mb-3 text-base font-semibold">Patients dans la semaine</h2>
-          {data && <div className="rounded-xl bg-indigo-700 px-3 py-4 text-white">
+          {data && <div className="rounded-xl bg-slate-900 px-3 py-4 text-white">
             <div className="h-40">
               <Line aria-label={days.map((day, index) => `${dateLabel.format(day)} : ${volumes[index]}`).join(", ")} role="img"
                 data={{ labels: days.map((day) => dayLabel.format(day)), datasets: [{ label: "Patients", data: volumes, borderColor: "#fda4af", backgroundColor: "#fda4af", pointRadius: 3, tension: 0.3 }] }}

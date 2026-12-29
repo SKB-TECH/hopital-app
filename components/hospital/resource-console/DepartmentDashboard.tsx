@@ -1,12 +1,38 @@
 "use client";
 
+import { useState } from "react";
+import Link from "next/link";
+import { ArcElement, BarElement, CategoryScale, Chart as ChartJS, Filler, LinearScale, LineElement, PointElement, Tooltip } from "chart.js";
+import { Bar, Doughnut, Line } from "react-chartjs-2";
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
+import { StatusIndicator, isStatusField } from "@/components/ui/status-indicator";
 import { printHospitalPage } from "@/components/hospital/HospitalPrintIdentity";
 
-import { Activity, AlertTriangle, Baby, BarChart3, CircleDollarSign, Clock3, HeartPulse, Loader2, Printer, TrendingUp, UsersRound } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, Baby, BarChart3, CircleDollarSign, Clock3, HeartPulse, Loader2, Printer, TrendingUp, UsersRound } from "lucide-react";
 import { hospitalMetricLabel } from "@/shared/config/hospital-modules";
-import { formatValue } from "./utils";
+import { formatValue, isTechnicalKey } from "./utils";
 import { ResizableTable } from "@/components/ui/resizable-table";
 
+ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, LinearScale, LineElement, PointElement, Tooltip);
+
+const seriesColors = ["#137b66", "#8066cf", "#e38649", "#4393b9", "#c2567b", "#9380b7"];
+const chartFields = ["count", "total", "value", "valeur", "patients", "visits", "consultations", "appointments", "units", "beds", "occupied", "payments", "acts", "revenue", "amount", "quantity", "quantitySold", "totalPrice"];
+const workActivity: Record<string, { title: string; detail: string; detailTitle: string; series: { key: string; label: string }[] }> = {
+  consultationActivity: {
+    title: "Activité des consultations", detail: "doctorProductivity", detailTitle: "Consultations par praticien · 30 derniers jours",
+    series: [{ key: "consultationsOpened", label: "Consultations ouvertes" }, { key: "consultationsCompleted", label: "Consultations terminées" }],
+  },
+  nursingActivity: {
+    title: "Activité des soins infirmiers", detail: "shiftActivities", detailTitle: "Tâches enregistrées aujourd’hui",
+    series: [{ key: "notesRecorded", label: "Notes de soins" }, { key: "medicationsAdministered", label: "Administrations" }, { key: "tasksCompleted", label: "Tâches terminées" }],
+  },
+};
+const distributions = [
+  { title: "Occupation des lits de réanimation", fields: ["occupiedIcuBeds", "availableIcuBeds"] },
+];
+const dateAxis = ["day", "date", "period", "month"];
+
+type DashboardShortcut = { label: string; href: string };
 type DashboardColumn = { key: string; label: string };
 type Tone = "violet" | "emerald" | "amber" | "rose";
 
@@ -18,7 +44,7 @@ const toneClass: Record<Tone, string> = {
   rose: "bg-destructive/10 text-destructive",
 };
 
-export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: { loading: boolean; data: Record<string, any>; columns: DashboardColumn[]; locale?: string }) {
+export function DepartmentDashboard({ loading, data, columns, shortcuts = [], locale = "fr" }: { loading: boolean; data: Record<string, any>; columns: DashboardColumn[]; shortcuts?: DashboardShortcut[]; locale?: string }) {
   if (loading) {
     return (
       <div className="rounded-lg bg-background p-16 text-center text-sm font-semibold text-muted-foreground dark:bg-background dark:text-slate-300">
@@ -42,7 +68,9 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
   const reportKeys = ["finance", "revenueByModule", "pharmacyStock"];
   const reportColumns = columns.filter((column) => reportKeys.includes(column.key) && !isSimpleDashboardValue(data?.[column.key]));
   const complex = columns.filter((column) => !reportKeys.includes(column.key) && !isSimpleDashboardValue(data?.[column.key]));
-  const primary = bestChartColumn(complex, data);
+  const activity = complex.find(({ key }) => key in workActivity);
+  const settings = activity && workActivity[activity.key];
+  const primary = activity ?? bestChartColumn(complex, data);
   const secondary = complex.filter((column) => column.key !== primary?.key);
   const alerts = simple.filter((column) => isAlertMetric(column.key, data?.[column.key]));
   const metrics = simple.filter((column) => data[column.key] != null)
@@ -51,21 +79,34 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
   if (columns.some((column) => column.key === "bedOccupancy") && typeof occupancyRate === "number" && Number.isFinite(occupancyRate)) {
     metrics.push({ key: "bedOccupancyRate", label: hospitalMetricLabel("bedOccupancyRate"), value: occupancyRate });
   }
-  const sideColumn = secondary.find((column) => rowsFromValue(data?.[column.key]).length > 0);
-  const detailColumns = secondary.filter((column) => column !== sideColumn && rowsFromValue(data?.[column.key]).length > 0);
-  const hasSidePanel = alerts.length > 0 || Boolean(sideColumn && rowsFromValue(data?.[sideColumn.key]).length > 0);
+  const breakdown = distributions.find(({ fields }) => fields.every((key) => nonNegative(data[key]) !== undefined));
+  const sideColumn = secondary.find((column) => column.key === settings?.detail)
+    ?? secondary.find((column) => Boolean(readSeries(data[column.key], true)));
+  const detailColumns = [primary, ...secondary].filter((column): column is DashboardColumn =>
+    Boolean(column && column !== activity && column.key !== settings?.detail && rowsFromValue(data[column.key]).length > 0));
+  const hasSidePanel = alerts.length > 0 || Boolean(sideColumn || breakdown);
 
   return (
-    <div className="space-y-5 bg-background dark:bg-background sm:p-0">
+    <div className="min-w-0 space-y-4">
       {metrics.length > 0 && <section aria-label="Indicateurs" className={metricGridClass(metrics.length)}>
         {metrics.map((column, index) => (
           <DashboardMetric key={column.key} label={displayLabel(column)} name={column.key} value={column.value} tone={TONES[index % TONES.length]} />
         ))}
       </section>}
 
-      {(primary || hasSidePanel) && <section className={primary && hasSidePanel ? "grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]" : "grid gap-5"}>
-        {primary && <MainChartPanel column={primary} data={data} locale={locale} />}
-        {hasSidePanel ? <SidePanel alerts={alerts} column={sideColumn} data={data} locale={locale} /> : null}
+      {(primary || hasSidePanel) && <section className={primary && hasSidePanel ? "grid gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : "grid gap-4"}>
+        {activity && settings ? <WorkActivityPanel title={settings.title} rows={rowsFromValue(data[activity.key])} series={settings.series} shortcuts={shortcuts} />
+          : primary && <MainChartPanel column={primary} data={data} locale={locale} />}
+        {hasSidePanel && <div className={`min-w-0 space-y-4 ${!primary && alerts.length && breakdown ? "xl:grid xl:grid-cols-2 xl:gap-4 xl:space-y-0" : ""}`}>
+          {sideColumn && settings ? <CompactDataPanel storageKey={sideColumn.key} title={settings.detailTitle}
+            value={data[sideColumn.key]} locale={locale}
+            emptyText={sideColumn.key === "shiftActivities" ? "Aucune tâche enregistrée aujourd’hui." : undefined} />
+            : sideColumn ? <DistributionPanel title={displayLabel(sideColumn)} series={readSeries(data[sideColumn.key], true)!} />
+            : breakdown && <DistributionPanel title={breakdown.title} series={breakdown.fields.map((key) => ({
+              label: humanize(key), value: Number(data[key]),
+            }))} />}
+          {alerts.length > 0 && <SidePanel alerts={alerts} data={data} locale={locale} />}
+        </div>}
       </section>}
 
       {!metrics.length && !primary && !hasSidePanel && !reportColumns.length && <p className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
@@ -78,7 +119,7 @@ export function DepartmentDashboard({ loading, data, columns, locale = "fr" }: {
 
       {detailColumns.length ? (
         <section className={compactGridClass(detailColumns.length)}>
-          {detailColumns.map((column) => <CompactDataPanel key={column.key} title={displayLabel(column)} value={data?.[column.key]} locale={locale} />)}
+          {detailColumns.map((column) => <CompactDataPanel key={column.key} storageKey={column.key} title={column === primary || column === sideColumn ? `Détail · ${displayLabel(column)}` : displayLabel(column)} value={data?.[column.key]} locale={locale} />)}
         </section>
       ) : null}
     </div>
@@ -119,12 +160,12 @@ function ReportAmounts({ column, value }: { column: DashboardColumn; value: Reco
 }
 
 function SurgeryControlDashboard({ data, columns, locale }: { data: Record<string, any>; columns: DashboardColumn[]; locale: string }) {
-  const metrics = columns.filter((column) => isSimpleDashboardValue(data?.[column.key])).slice(0, 5);
+  const metrics = columns.filter((column) => data?.[column.key] != null && isSimpleDashboardValue(data[column.key]));
   const rooms = rowsFromValue(data?.roomControl);
   const upcoming = rowsFromValue(data?.upcomingSlots);
   const team = rowsFromValue(data?.surgicalTeamUtilization);
   return (
-    <div className="space-y-5 bg-background sm:p-0">
+    <div className="min-w-0 space-y-4">
       <section className="rounded-lg border border-border bg-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
@@ -136,7 +177,7 @@ function SurgeryControlDashboard({ data, columns, locale }: { data: Record<strin
             <Printer className="size-4" /> Imprimer la vacation
           </button>
         </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {metrics.map((column, index) => <PharmacySalesMetric key={column.key} label={displayLabel(column)} value={data?.[column.key]} tone={TONES[index % TONES.length]} />)}
         </div>
       </section>
@@ -235,12 +276,12 @@ function surgeryProgress(room: any) {
 }
 
 function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<string, any>; columns: DashboardColumn[]; locale: string }) {
-  const metrics = columns.filter((column) => isSimpleDashboardValue(data?.[column.key])).slice(0, 5);
+  const metrics = columns.filter((column) => data?.[column.key] != null && isSimpleDashboardValue(data[column.key]));
   const partogram = rowsFromValue(data?.recentPartogram).slice().reverse();
   const fetalAlerts = rowsFromValue(data?.fetalAlerts);
   const recentBirths = rowsFromValue(data?.recentBirths);
   return (
-    <div className="space-y-5 bg-background sm:p-0">
+    <div className="min-w-0 space-y-4">
       <section className="rounded-lg border border-border bg-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
@@ -252,7 +293,7 @@ function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<
             <Printer className="size-4" /> Imprimer la garde
           </button>
         </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {metrics.map((column, index) => <PharmacySalesMetric key={column.key} label={displayLabel(column)} value={data?.[column.key]} tone={TONES[index % TONES.length]} />)}
         </div>
       </section>
@@ -293,8 +334,8 @@ function MaternityBirthSuiteDashboard({ data, columns, locale }: { data: Record<
 }
 
 function BirthPartogramPanel({ rows }: { rows: any[] }) {
-  const chartRows = rows.length >= 2 ? rows : [{ cervicalDilationCm: 0, occurredAt: "Début" }, { cervicalDilationCm: 10, occurredAt: "Action" }];
-  const values = chartRows.map((row) => Number(row.cervicalDilationCm ?? 0));
+  const chartRows = rows.filter((row) => nonNegative(row.cervicalDilationCm) !== undefined);
+  const values = chartRows.map((row) => Number(row.cervicalDilationCm));
   const points = values.map((value, index) => ({ x: 50 + (index * 710) / Math.max(values.length - 1, 1), y: 250 - (Math.max(0, Math.min(10, value)) / 10) * 205 }));
   return (
     <section className="rounded-lg border border-border bg-card p-5">
@@ -305,7 +346,7 @@ function BirthPartogramPanel({ rows }: { rows: any[] }) {
         </div>
         <BarChart3 className="size-5 text-blue-700" />
       </div>
-      <div className="relative h-[330px] overflow-hidden rounded-lg bg-gradient-to-b from-blue-50 to-white">
+      {points.length ? <div className="relative h-[330px] overflow-hidden rounded-lg bg-gradient-to-b from-blue-50 to-white">
         <svg viewBox="0 0 820 320" className="h-full w-full" role="img" aria-label="Partogramme">
           {[0, 2, 4, 6, 8, 10].map((value) => {
             const y = 250 - (value / 10) * 205;
@@ -321,7 +362,7 @@ function BirthPartogramPanel({ rows }: { rows: any[] }) {
           <span className="text-amber-600">Ligne alerte</span>
           <span className="text-rose-700">Ligne action</span>
         </div>
-      </div>
+      </div> : <p className="rounded-lg bg-muted/45 p-4 text-sm text-muted-foreground">Aucune mesure enregistrée.</p>}
     </section>
   );
 }
@@ -350,15 +391,15 @@ function RecentBirthsGrid({ rows }: { rows: any[] }) {
 }
 
 function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string, any>; columns: DashboardColumn[]; locale: string }) {
-  const metrics = columns.filter((column) => isSimpleDashboardValue(data?.[column.key])).slice(0, 5);
+  const metrics = columns.filter((column) => data?.[column.key] != null && isSimpleDashboardValue(data[column.key]));
   const salesLines = rowsFromValue(data?.salesLines);
-  const salesByDay = rowsFromValue(data?.salesByDay).filter((row) => Number.isFinite(Number(findNumericValue(row))));
+  const salesByDay = rowsFromValue(data?.salesByDay).filter((row) => row.revenue != null && row.revenue !== "" && Number.isFinite(Number(row.revenue)));
   const paymentMethods = rowsFromValue(data?.paymentMethods);
   const currencies = [...new Set(salesByDay.map((row) => String(row.currency ?? "")))];
   const units = Number(data?.unitsSoldThisMonth ?? salesLines.reduce((sum, row) => sum + Number(row.quantitySold ?? 0), 0));
 
   return (
-    <div className="pharmacy-sales-report space-y-5 bg-background sm:p-0 print:bg-white print:p-0">
+    <div className="pharmacy-sales-report min-w-0 space-y-4 print:bg-white print:p-0">
       <style jsx global>{`
         @media print {
           body * { visibility: hidden; }
@@ -378,7 +419,7 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
             <Printer className="size-4" /> Imprimer le rapport
           </button>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {metrics.map((column, index) => <PharmacySalesMetric key={column.key} label={displayLabel(column)} value={data?.[column.key]} tone={TONES[index % TONES.length]} />)}
         </div>
       </section>
@@ -412,43 +453,23 @@ function PharmacySalesDashboard({ data, columns, locale }: { data: Record<string
   );
 }
 
-function PharmacySalesMetric({ label, value, tone }: { label: string; value: any; tone: Tone }) {
-  return (
-    <article className="rounded-lg border border-border bg-muted/55 p-4 print:border-slate-300">
-      <div className={`mb-4 flex size-10 items-center justify-center rounded-lg ${toneClass[tone]}`}>{metricIcon(label)}</div>
-      <p className="text-xs font-black uppercase text-muted-foreground">{label}</p>
-      <p className="mt-1 break-words text-xl font-bold text-foreground">{/(vente|payé|recette|montant)/i.test(label) ? formatValue(value) : formatDashboardNumber(value)}</p>
-    </article>
-  );
+function PharmacySalesMetric({ label, value, tone }: { label: string; value: unknown; tone: Tone }) {
+  return <DashboardMetric label={label} name={label} value={value} tone={tone} />;
 }
 
-function SalesChartPanel({ rows, title }: { rows: any[]; title: string }) {
-  const points = chartPoints(rows, 740, 250);
+function SalesChartPanel({ rows, title }: { rows: { day: string; revenue: number | string }[]; title: string }) {
+  const sorted = [...rows].sort((a, b) => String(a.day).localeCompare(String(b.day)));
   return (
-    <section className="rounded-lg border border-border bg-card p-5 print:border-slate-300 print:shadow-none">
-      <div className="mb-4 flex items-center justify-between gap-4">
-        <div>
-          <h3 className="text-base font-black text-slate-950">{title}</h3>
-          <p className="mt-1 text-xs font-semibold text-slate-400">Courbe des ventes pharmacie</p>
-        </div>
-        <BarChart3 className="size-5 text-blue-700" />
-      </div>
-      <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-secondary/15 to-card print:h-[230px]">
-        <svg viewBox="0 0 820 300" className="h-full w-full" role="img" aria-label={title}>
-          {[0, 1, 2, 3].map((line) => <line key={line} x1="45" x2="790" y1={56 + line * 58} y2={56 + line * 58} stroke="#e7edf7" strokeWidth="1" />)}
-          <defs>
-            <linearGradient id="pharmacy-sales-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--chart-1)" stopOpacity="0.24" />
-              <stop offset="100%" stopColor="var(--chart-1)" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <path d={`${areaPath(points)} L ${points.at(-1)?.x ?? 45} 265 L ${points[0]?.x ?? 45} 265 Z`} fill="url(#pharmacy-sales-area)" />
-          <path d={smoothPath(points)} fill="none" stroke="var(--chart-1)" strokeWidth="4" strokeLinecap="round" />
-          {points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r="4" fill="var(--chart-1)" stroke="white" strokeWidth="3" />)}
-        </svg>
-        <div className="absolute inset-x-5 bottom-4 grid grid-cols-4 gap-2 text-[11px] font-bold text-muted-foreground md:grid-cols-6">
-          {rows.slice(0, 6).map((row, index) => <span key={index} className="truncate">{shortLabel(rowLabel(row))}</span>)}
-        </div>
+    <section className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs sm:p-5 print:border-slate-300">
+      <h3 className="mb-4 font-semibold tracking-tight">{title}</h3>
+      <div className="h-60 sm:h-72 print:h-[230px]">
+        <Line role="img" aria-label={title}
+          data={{ labels: sorted.map((row) => formatValue(row.day)), datasets: [{
+            label: title, data: sorted.map((row) => Number(row.revenue)), borderColor: seriesColors[0],
+            backgroundColor: "#137b6622", fill: true, tension: 0.28,
+          }] }}
+          options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+            scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true } } }} />
       </div>
     </section>
   );
@@ -495,18 +516,59 @@ function SummaryLine({ label, value, strong = false }: { label: string; value: s
 
 function DashboardMetric({ label, name, value, tone }: { label: string; name: string; value: unknown; tone: Tone }) {
   const metricValue = value == null ? null : metricNumber(value);
+  const unit = typeof metricValue === "number" ? metricUnit(name) : undefined;
   return (
-    <article className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-card p-4 sm:p-5">
-      <div className="flex items-center gap-3">
-        <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${toneClass[tone]}`}>{metricIcon(name)}</span>
+    <article className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-card p-4 shadow-xs">
+      <div className="flex items-center gap-2">
+        <span className={`grid size-8 shrink-0 place-items-center rounded-xl ${toneClass[tone]}`}>{metricIcon(name)}</span>
         <h3 className="min-w-0 break-words text-sm font-medium text-muted-foreground">{label}</h3>
       </div>
-      <p className="mt-4 break-words text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl">
+      <p className="mt-2.5 break-words text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl">
         {metricValue == null ? (typeof value === "string" ? value : "—") : formatDashboardNumber(metricValue)}
-        {metricValue != null && isPercentageMetric(name) ? <span className="ml-1 text-sm text-muted-foreground">%</span> : null}
+        {unit && <span className="ml-1 text-sm text-muted-foreground">{unit}</span>}
       </p>
     </article>
   );
+}
+
+function WorkActivityPanel({ title, rows, series, shortcuts }: {
+  title: string; rows: Record<string, unknown>[]; series: { key: string; label: string }[]; shortcuts: DashboardShortcut[];
+}) {
+  const days = rows.filter(({ day }) => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day));
+  const dateLabel = new Intl.DateTimeFormat("fr", { weekday: "short", day: "numeric", timeZone: "UTC" });
+  const hasEvents = days.some((row) => series.some(({ key }) => Number(row[key]) > 0));
+
+  return <section className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs sm:p-5">
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold tracking-tight">{title}</h3><p className="text-xs text-muted-foreground">7 derniers jours</p>
+    </header>
+    {hasEvents ? <div className="h-52 sm:h-64">
+        <Line role="img" aria-label={title} data={{
+          labels: days.map(({ day }) => dateLabel.format(new Date(`${day}T00:00:00Z`))),
+          datasets: series.map(({ key, label }, index) => ({
+            label, data: days.map((row) => Number(row[key] ?? 0)), borderColor: seriesColors[index],
+            backgroundColor: `${seriesColors[index]}22`, tension: 0.25, pointRadius: 3,
+            fill: index === 0, borderDash: index === 0 ? [] : [5, 4],
+          })),
+        }} options={{
+          maintainAspectRatio: false, responsive: true, plugins: { legend: { align: "start", labels: { usePointStyle: true, boxWidth: 8 } } },
+          scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+        }} />
+      </div> : (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/45 p-3.5">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-card text-muted-foreground"><Activity className="size-4" aria-hidden /></span>
+        <p className="text-sm font-medium text-foreground">
+          {days.length ? "Aucune activité enregistrée sur cette période." : "Historique d’activité indisponible."}
+        </p>
+      </div>
+    )}
+    {shortcuts.length > 0 && <nav aria-label="Accès aux soins infirmiers" className="mt-4 flex flex-wrap gap-2">
+      {shortcuts.map(({ href, label }) => <Link key={href} href={href}
+        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted">
+        {label}<ArrowRight className="size-3.5" aria-hidden />
+      </Link>)}
+    </nav>}
+  </section>;
 }
 
 function MainChartPanel({ column, data, locale }: { column: DashboardColumn; data: Record<string, any>; locale: string }) {
@@ -535,37 +597,72 @@ function MainChartPanel({ column, data, locale }: { column: DashboardColumn; dat
       </section>;
     }
   }
-  const sourceRows = rowsFromValue(data?.[column.key]);
-  const rows = sourceRows.filter((row) => findNumericValue(row) != null && Number.isFinite(Number(findNumericValue(row))));
-  const points = chartPoints(rows, 740, 250);
+  const rows = rowsFromValue(data?.[column.key]);
+  const series = readSeries(data?.[column.key]);
+  if (!series) return null;
   const title = displayLabel(column);
-
+  const chronological = rows.every((row) => dateAxis.some((key) => typeof row?.[key] === "string" && /^\d{4}-\d{2}/.test(row[key])));
+  const ordered = chronological ? [...series].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "")) : series;
+  const dataset = { labels: ordered.map(({ label }) => label), datasets: [{
+    label: title, data: ordered.map(({ value }) => value), backgroundColor: chronological ? "#137b6622" : "#8066cfaa",
+    borderColor: chronological ? seriesColors[0] : seriesColors[1], borderRadius: 5, fill: chronological, tension: 0.28, pointRadius: ordered.length > 24 ? 0 : 3,
+  }] };
+  const options = { maintainAspectRatio: false, responsive: true, plugins: { legend: { display: false } },
+    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 9 } }, y: { beginAtZero: true } } };
   return (
-    <section className="rounded-lg border border-border bg-white p-5 dark:border-slate-800 dark:bg-card dark:shadow-none">
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><BarChart3 className="size-4 text-[var(--navigation-active-ink)]" />{title}</h3>
-        </div>
+    <section className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs sm:p-5">
+      <h3 className="mb-4 font-semibold tracking-tight">{title}</h3>
+      <div className="h-60 sm:h-72">
+        {chronological ? <Line data={dataset} options={options} role="img" aria-label={title} />
+          : <Bar data={dataset} options={options} role="img" aria-label={title} />}
       </div>
-      {rows.length ? <div className="relative h-[300px] overflow-hidden rounded-lg bg-gradient-to-b from-secondary/15 to-card">
-        <svg viewBox="0 0 820 300" className="h-full w-full" role="img" aria-label={title}>
-          {[0, 1, 2, 3].map((line) => <line key={line} x1="45" x2="790" y1={56 + line * 58} y2={56 + line * 58} className="stroke-slate-200 dark:stroke-slate-800" strokeWidth="1" />)}
-          <defs>
-            <linearGradient id="hospital-dashboard-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--chart-2)" stopOpacity="0.26" />
-              <stop offset="100%" stopColor="var(--chart-2)" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <path d={`${areaPath(points)} L ${points.at(-1)?.x ?? 45} 265 L ${points[0]?.x ?? 45} 265 Z`} fill="url(#hospital-dashboard-area)" />
-          <path d={smoothPath(points)} fill="none" stroke="var(--chart-1)" strokeWidth="4" strokeLinecap="round" />
-          {points.map((point, index) => index % Math.ceil(points.length / 6 || 1) === 0 ? <circle key={index} cx={point.x} cy={point.y} r="4" fill="var(--chart-1)" className="stroke-white dark:stroke-slate-950" strokeWidth="3" /> : null)}
-        </svg>
-        <div className="absolute inset-x-5 bottom-4 grid grid-cols-4 gap-2 text-[11px] font-bold text-slate-400 dark:text-slate-500 md:grid-cols-6">
-          {rows.slice(0, 6).map((row, index) => <span key={index} className="truncate">{shortLabel(rowLabel(row))}</span>)}
-        </div>
-      </div> : <p className="rounded-lg bg-muted/55 p-8 text-center text-sm text-muted-foreground">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</p>}
     </section>
   );
+}
+
+type SeriesPoint = { label: string; value: number; date?: string };
+
+function nonNegative(value: unknown) {
+  return (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) && Number(value) >= 0
+    ? Number(value) : undefined;
+}
+
+function readSeries(value: unknown, distribution = false): SeriesPoint[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const rows = value.filter((row) => row && typeof row === "object" && !Array.isArray(row));
+  if (rows.length !== value.length || rows.length < 2 || rows.some((row) => row.currency)) return undefined;
+  const candidates = distribution ? ["count", "patients", "visits", "units", "beds", "acts", "quantity", "total"] : chartFields;
+  const field = candidates.find((key) => rows.every((row) => nonNegative(row[key]) !== undefined));
+  if (!field) return undefined;
+  const result = rows.map((row) => {
+    const date = dateAxis.map((key) => row[key]).find((item) => typeof item === "string" && /^\d{4}-\d{2}/.test(item));
+    return { label: date ? formatValue(date) : rowLabel(row), value: Number(row[field]), date };
+  });
+  if (result.some(({ label }) => label === "-") || new Set(result.map(({ label }) => label)).size !== result.length) return undefined;
+  if (distribution && (result.length > 12 || !result.some(({ value }) => value > 0) || result.some(({ date }) => date))) return undefined;
+  return result;
+}
+
+function DistributionPanel({ title, series }: { title: string; series: SeriesPoint[] }) {
+  const total = series.reduce((sum, item) => sum + item.value, 0);
+  return <section className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs sm:p-5">
+    <h3 className="mb-3 font-semibold tracking-tight">{title}</h3>
+    {total > 0 ? <div className="grid items-center gap-3 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)]">
+      <div className="mx-auto h-36 w-full max-w-48">
+        <Doughnut role="img" aria-label={title} data={{ labels: series.map(({ label }) => label), datasets: [{
+          data: series.map(({ value }) => value), backgroundColor: series.map((_, index) => seriesColors[index % seriesColors.length]),
+          borderWidth: 0, borderRadius: 4, spacing: 3,
+        }] }} options={{ maintainAspectRatio: false, cutout: "66%", plugins: { legend: { display: false } } }} />
+      </div>
+      <ul className="space-y-2 text-xs">
+        {series.map(({ label, value }, index) => <li key={label} className="flex items-center gap-2">
+          <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: seriesColors[index % seriesColors.length] }} />
+          <span className="min-w-0 flex-1 break-words text-muted-foreground">{label}</span>
+          <strong className="tabular-nums">{formatDashboardNumber(value)}</strong>
+        </li>)}
+      </ul>
+    </div> : <p className="text-sm text-muted-foreground">Aucune valeur enregistrée.</p>}
+  </section>;
 }
 
 function CashierPerformanceChart({ rows, title, locale }: { rows: any[]; title: string; locale: string }) {
@@ -614,82 +711,50 @@ function CashierPerformanceChart({ rows, title, locale }: { rows: any[]; title: 
   );
 }
 
-function SidePanel({ alerts, column, data, locale }: { alerts: DashboardColumn[]; column?: DashboardColumn; data: Record<string, any>; locale: string }) {
-  const rows = column ? rowsFromValue(data?.[column.key]).slice(0, 6) : alerts.map((item) => ({ indicateur: displayLabel(item), valeur: data?.[item.key], status: "A surveiller" }));
+function SidePanel({ alerts, data, locale }: { alerts: DashboardColumn[]; data: Record<string, any>; locale: string }) {
+  return <section className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs sm:p-5">
+    <h3 className="mb-3 font-semibold tracking-tight">{locale === "en" ? "Priority items" : "Points à traiter"}</h3>
+    <dl className="divide-y divide-border">
+      {alerts.map((item) => <div key={item.key} className="flex items-center gap-2 py-2.5 text-sm first:pt-0 last:pb-0">
+        <AlertTriangle className="size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+        <dt className="min-w-0 flex-1">{displayLabel(item)}</dt><dd className="font-semibold tabular-nums">{formatDashboardNumber(data[item.key])}</dd>
+      </div>)}
+    </dl>
+  </section>;
+}
+
+function CompactDataPanel({ title, storageKey, value, emptyText = "Aucune donnée à afficher.", locale = "fr" }: { title: string; storageKey: string; value: unknown; emptyText?: string; locale?: string }) {
+  const rows = rowsFromValue(value);
+  const [expanded, setExpanded] = useState(false);
+  const keys = [...new Set(rows.flatMap((row) => row && typeof row === "object" ? Object.keys(row) : ["valeur"]))]
+    .filter((key) => !isTechnicalKey(key) && rows.some((row) => {
+      const item = row && typeof row === "object" ? row[key] : key === "valeur" ? row : undefined;
+      return item != null && item !== "" && !isUuid(item);
+    }));
   return (
-    <section className="rounded-lg border border-border bg-white dark:border-slate-800 dark:bg-card dark:shadow-none">
-      <div className="flex items-center justify-between border-b border-border px-5 py-4 dark:border-slate-800">
-        <h3 className="text-base font-black text-slate-950 dark:text-white">{column ? displayLabel(column) : (locale === "en" ? "Priority items" : "Points prioritaires")}</h3>
-      </div>
-      <div className="overflow-hidden">
-        <ResizableTable storageKey="dashboard-metrics" className="w-full">
-          <thead>
-            <tr><th>{locale === "en" ? "Item" : "Élément"}</th><th className="text-right">Valeur</th><th className="text-right">Statut</th></tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {rows.length ? rows.map((row, index) => {
-              const value = findNumericValue(row);
-              return <tr key={index} className="text-sm"><td className="max-w-[180px] truncate px-5 py-3 font-bold text-slate-700 dark:text-slate-200">{rowLabel(row)}</td><td className="px-3 py-3 text-right font-black text-slate-950 dark:text-white">{formatDashboardNumber(value ?? "-")}</td><td className="px-5 py-3 text-right"><StatusPill warning={Boolean(value && Number(value) > 0 && alerts.length)} /></td></tr>;
-            }) : <tr><td colSpan={3} className="px-5 py-12 text-center text-sm font-semibold text-slate-400 dark:text-slate-500">{locale === "en" ? "No data available." : "Aucune donnée disponible."}</td></tr>}
-          </tbody>
+    <section className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs sm:p-5">
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold tracking-tight">{title}</h3>
+        {rows.length > 6 && <button type="button" className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted"
+          aria-expanded={expanded} onClick={() => setExpanded((state) => !state)}>{expanded ? "Réduire" : `Voir les ${rows.length} lignes`}</button>}
+      </header>
+      {keys.length ? <div className="overflow-x-auto rounded-lg border border-border">
+        <ResizableTable storageKey={`dashboard:${storageKey}`} minimumColumnWidth={88} className="w-full text-left text-sm">
+          <thead className="border-b border-border bg-muted/60 text-xs text-muted-foreground"><tr>
+            {keys.map((key) => <th key={key} scope="col" className="px-3 py-2.5 font-medium">{key === "valeur" ? "Valeur" : humanize(key)}</th>)}
+          </tr></thead>
+          <tbody className="divide-y divide-border">{(expanded ? rows : rows.slice(0, 6)).map((row, index) => <tr key={index}>
+            {keys.map((key) => {
+              const item = row && typeof row === "object" ? row[key] : row;
+              const label = typeof item === "string" ? hospitalValueLabel(item, locale) : formatValue(item);
+              return <td key={key} className="break-words px-3 py-2.5">{isStatusField(key) ?
+                <StatusIndicator value={item}>{label}</StatusIndicator> :
+                typeof item === "string" && label !== item ? label : formatValue(item)}</td>;
+            })}
+          </tr>)}</tbody>
         </ResizableTable>
-      </div>
+      </div> : <p className="text-sm text-muted-foreground">{emptyText}</p>}
     </section>
-  );
-}
-
-function CompactDataPanel({ title, value, locale = "fr" }: { title: string; value: any; locale?: string }) {
-  const rows = rowsFromValue(value).slice(0, 5);
-  const chartable = rows.filter((row) => Number.isFinite(Number(findNumericValue(row))));
-  return (
-    <section className="rounded-lg border border-border bg-card p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h3 className="font-semibold text-foreground">{title}</h3>
-      </div>
-      {title === hospitalMetricLabel("salesLines") ? <SalesLinesTable rows={rowsFromValue(value)} /> : chartable.length >= 2 ? <RankedBars rows={chartable} /> : <KeyValueRows rows={rows} locale={locale} />}
-    </section>
-  );
-}
-
-function SalesLinesTable({ rows }: { rows: any[] }) {
-  if (!rows.length) return <p className="rounded-lg border border-dashed border-border bg-muted/55 p-6 text-center text-sm font-semibold text-muted-foreground">Aucune vente pharmacie.</p>;
-  return (
-    <div className="overflow-hidden border border-border">
-      <div className="grid grid-cols-[minmax(0,1fr)_90px_110px_110px] bg-muted/55 px-3 py-2 text-[11px] font-black uppercase text-muted-foreground">
-        <span>Médicament</span><span className="text-right">Quantité</span><span className="text-right">Prix unit.</span><span className="text-right">Total</span>
-      </div>
-      <div className="divide-y divide-slate-100">
-        {rows.slice(0, 8).map((row, index) => (
-          <div key={index} className="grid grid-cols-[minmax(0,1fr)_90px_110px_110px] gap-2 px-3 py-3 text-sm">
-            <span className="min-w-0 truncate font-bold text-slate-800">{formatValue(row.medicine)}</span>
-            <span className="text-right font-black text-slate-700">{formatDashboardNumber(row.quantitySold)}</span>
-            <span className="text-right font-bold text-slate-600">{formatDashboardNumber(row.unitPrice)}</span>
-            <span className="text-right font-black text-slate-950">{formatDashboardNumber(row.totalPrice)}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function RankedBars({ rows }: { rows: any[] }) {
-  const max = Math.max(...rows.map((row) => Number(findNumericValue(row) ?? 0)), 1);
-  return (
-    <div className="space-y-4">
-      {rows.map((row, index) => {
-        const value = Number(findNumericValue(row) ?? 0);
-        return (
-          <div key={index} className="grid grid-cols-[24px_1fr_auto] items-center gap-3 text-sm">
-            <span className="font-black text-slate-400">{index + 1}</span>
-            <div className="min-w-0">
-              <div className="mb-1 flex items-center justify-between gap-3"><span className="truncate font-bold text-slate-700">{rowLabel(row)}</span></div>
-              <div className="h-2 rounded-full bg-slate-100"><div className="h-full rounded-full bg-violet-600" style={{ width: `${Math.max((value / max) * 100, value ? 5 : 0)}%` }} /></div>
-            </div>
-            <span className="font-black text-slate-800">{formatDashboardNumber(value)}</span>
-          </div>
-        );
-      })}
-    </div>
   );
 }
 
@@ -698,14 +763,11 @@ function KeyValueRows({ rows, locale = "fr" }: { rows: any[]; locale?: string })
   return <div className="space-y-3">{rows.map((row, index) => <div key={index} className="rounded-lg bg-muted/55 p-3 text-sm font-bold text-slate-700">{typeof row === "object" && row !== null ? rowLabel(row) : formatValue(row)}</div>)}</div>;
 }
 
-function StatusPill({ warning }: { warning: boolean }) {
-  return <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-black ${warning ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}>{warning ? "Suivi" : "Stable"}</span>;
-}
-
 function metricGridClass(count: number) {
   if (count <= 1) return "grid gap-4";
   if (count === 2) return "grid gap-4 md:grid-cols-2";
   if (count === 3) return "grid gap-4 md:grid-cols-3";
+  if (count === 5) return "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5";
   return "grid gap-4 md:grid-cols-2 xl:grid-cols-4";
 }
 
@@ -725,14 +787,20 @@ function metricIcon(name: string) {
 }
 
 function bestChartColumn(columns: DashboardColumn[], data: Record<string, any>) {
-  return columns.find((column) => rowsFromValue(data?.[column.key]).filter((row) => Number.isFinite(Number(findNumericValue(row)))).length >= 2) ?? columns[0];
+  return columns.find(({ key }) => (key === "cashierPerformance" || key === "invoices") && rowsFromValue(data[key]).some((row) => row.currency))
+    ?? columns.find(({ key }) => Boolean(readSeries(data[key])));
 }
 
 function rowsFromValue(value: any) { return Array.isArray(value) ? value : objectToRows(value); }
-function isPercentageMetric(name: string) { return /(rate|occupancy|compliance|ratio|percent|percentage)/i.test(name); }
+function metricUnit(name: string) {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[\s_-]+/);
+  if (words.some((word) => ["minutes", "minute"].includes(word))) return "min";
+  if (words.some((word) => ["seconds", "second"].includes(word))) return "s";
+  if (words.some((word) => ["days", "day"].includes(word))) return "j";
+  if (words.some((word) => ["rate", "ratio", "percent", "percentage", "compliance"].includes(word))) return "%";
+}
 function isSimpleDashboardValue(value: any) { return value === null || value === undefined || ["string", "number", "boolean"].includes(typeof value); }
 function objectToRows(value: any) { if (!value || typeof value !== "object") return []; return Object.entries(value).map(([key, val]) => ({ indicateur: humanize(key), valeur: val })); }
-function findNumericValue(row: any): any { if (typeof row === "number") return row; if (!row || typeof row !== "object") return undefined; const entry = Object.entries(row).find(([, value]) => Number.isFinite(Number(value))); if (entry) return entry[1]; return metricNumber(row); }
 function rowLabel(row: any) {
   if (!row || typeof row !== "object") return formatValue(row);
   const fullName = [row.firstName ?? row.first_name, row.lastName ?? row.last_name].filter(Boolean).join(" ").trim();
@@ -750,14 +818,13 @@ function cleanDashboardLabel(value: any) {
   return label;
 }
 function isUuid(value: any) { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
-function shortLabel(value: any) { return String(formatValue(value)).slice(0, 16); }
 function formatMoney(value: any, currency = "USD") {
   const numeric = Number(value ?? 0);
   if (!Number.isFinite(numeric)) return formatValue(value);
   const amount = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: numeric % 1 ? 2 : 0 }).format(numeric).replace(/[\u202f\u00a0]/g, " ");
   return `${amount} ${currency}`;
 }
-function formatDashboardNumber(value: any) { const numeric = Number(value); if (Number.isFinite(numeric)) return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(numeric); return formatValue(value); }
+function formatDashboardNumber(value: any) { const numeric = Number(value); if (Number.isFinite(numeric)) return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(numeric); return formatValue(value); }
 function isAlertMetric(key: string, value: any) { const numeric = Number(value ?? 0); if (!Number.isFinite(numeric) || numeric <= 0) return false; return /(critical|alert|pending|waiting|overdue|expired|expiring|low|outOfStock|outstanding|unpaid|emergency|missed|due)/i.test(key); }
 function humanize(key: string) { return hospitalMetricLabel(key); }
 function displayLabel(column: DashboardColumn) { return !column.label || column.label === column.key ? humanize(column.key) : column.label; }
@@ -777,12 +844,4 @@ function metricNumber(value: any): number | string {
   }
   return 0;
 }
-function chartPoints(rows: any[], width: number, height: number) {
-  const values = rows.map((row) => Number(findNumericValue(row)));
-  const max = Math.max(...values, 1);
-  const min = Math.min(...values, 0);
-  const range = Math.max(max - min, 1);
-  return values.map((value, index) => ({ x: 45 + (index * width) / Math.max(values.length - 1, 1), y: 36 + (1 - (value - min) / range) * (height - 56) }));
-}
 function smoothPath(points: Array<{ x: number; y: number }>) { if (!points.length) return ""; return points.map((point, index) => `${index ? "L" : "M"}${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "); }
-function areaPath(points: Array<{ x: number; y: number }>) { return smoothPath(points); }

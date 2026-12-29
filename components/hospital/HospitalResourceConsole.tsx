@@ -37,6 +37,9 @@ import { EmergencyIdentityPanel } from "@/components/hospital/resource-console/E
 import { AccountingPeriodPanel } from "@/components/hospital/resource-console/AccountingPeriodPanel";
 import { AccountingReviewPanel } from "@/components/hospital/resource-console/AccountingReviewPanel";
 import { CashierDashboard } from "@/components/hospital/resource-console/CashierDashboard";
+import { PediatricsDashboard } from "@/components/dashboard/PediatricsDashboard";
+import { PatientsDashboard } from "@/components/dashboard/PatientsDashboard";
+import { ReportsDashboard } from "@/components/dashboard/ReportsDashboard";
 import { DepartmentDashboard } from "@/components/hospital/resource-console/DepartmentDashboard";
 import { FieldInput } from "@/components/hospital/resource-console/FieldInput";
 import { ProfessionalError } from "@/components/hospital/resource-console/ProfessionalError";
@@ -103,6 +106,7 @@ export default function HospitalResourceConsole() {
   const [toDate, setToDate] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [patientDashboardDays, setPatientDashboardDays] = useState(30);
   const [pageSize, setPageSize] = useState(50);
   const [totalRows, setTotalRows] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -153,7 +157,10 @@ export default function HospitalResourceConsole() {
     try {
       const listEndpoint = selected.listEndpoint ?? selected.endpoint;
       const [response, cashSessionResponse] = await Promise.all([
-        api.get(listEndpoint, { params: resourceQueryParams(listEndpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize) }),
+        api.get(listEndpoint, { params: {
+          ...resourceQueryParams(listEndpoint, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize),
+          ...(listEndpoint === "/patients/dashboard/summary" && { days: patientDashboardDays }),
+        } }),
         selected.endpoint === "/billing/cash-sessions" ? api.get("/billing/cash-sessions/current") : Promise.resolve(null),
       ]);
       if (sequence !== loadSequence.current) return;
@@ -190,7 +197,7 @@ export default function HospitalResourceConsole() {
   useEffect(() => {
     setForm(defaultForm(selected?.fields ?? []));
     load();
-  }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize]);
+  }, [selected?.endpoint, userLoading, user?.id, canAccessModule, canAccessSelected, debouncedQuery, fromDate, toDate, statusFilter, page, pageSize, patientDashboardDays]);
 
   const requestedRecord = selected?.endpoint === "/emr/documents" ? searchParams.get("document") : searchParams.get("suivi");
   useEffect(() => {
@@ -982,6 +989,11 @@ export default function HospitalResourceConsole() {
   const isStaffSchedule = ["/hr/shifts", "/appointments/practitioner-schedules"].includes(selected.endpoint);
   const isDashboard = selected.view !== "table" && (selected.key === "dashboard" || (selected.canCreate === false && selected.fields.length === 0));
   const isAppointmentsCalendar = selected.endpoint === "/appointments";
+  const nursingShortcuts = selected.endpoint === "/nursing/dashboard"
+    ? ([["notes", "Notes infirmières"], ["medications", "Administrations"], ["tasks", "Tâches infirmières"]] as const)
+      .filter(([key]) => canAccessHospitalResource(user, "nursing", key))
+      .map(([key, label]) => ({ label, href: `/${locale}/hospital/nursing?resource=${key}` }))
+    : undefined;
 
   useEffect(() => {
     if (userLoading || !user) return;
@@ -1058,7 +1070,7 @@ export default function HospitalResourceConsole() {
                 onCreate={canCreateSelected ? openCreate : undefined}
                 onOpen={openView} /> : (
               <section className={isDashboard ? "space-y-6" : "overflow-hidden rounded-lg border border-border bg-card"}>
-                <div className={isDashboard ? "rounded-xl border border-border bg-card p-4 sm:p-5" : "border-b border-border px-4 py-5 sm:px-6"}>
+                {!["/reports/dashboard", "/patients/dashboard/summary", "/pediatrics/dashboard"].includes(selected.endpoint) && <div className={isDashboard ? "border-b border-border pb-3" : "border-b border-border px-4 py-5 sm:px-6"}>
                   {specialtyHistory && <Button type="button" variant="ghost" size="sm" className="-ml-2 mb-3"
                     onClick={() => router.push(`/${locale}/hospital/${module.key}?resource=encounters`)}>
                     <ArrowLeft className="size-4" aria-hidden /> Tableau de bord
@@ -1141,8 +1153,22 @@ export default function HospitalResourceConsole() {
                     ) : null}
                     <button onClick={() => { setQuery(""); setDebouncedQuery(""); setFromDate(""); setToDate(""); setStatusFilter(""); }} className="h-12 rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">Effacer</button>
                   </div>}
-                </div>
-                {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} onOpenInvoices={() => router.push(`/${locale}/hospital/billing?resource=invoices`)} onRefresh={() => void load()} /> : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
+                </div>}
+                {!canAccessSelected ? <div className="p-8 text-sm font-semibold text-amber-800">{hospitalUi(locale, "moduleNotAssigned")}</div> : selected.endpoint === "/billing/cashier-dashboard" && !loading ? <CashierDashboard data={rows[0] ?? {}} onOpenPendingCharges={() => router.push(`/${locale}/hospital/billing?resource=route-invoice`)} onOpenInvoices={() => router.push(`/${locale}/hospital/billing?resource=invoices`)} onRefresh={() => void load()} /> : selected.endpoint === "/reports/dashboard" ? (
+                  <ReportsDashboard report={rows[0]} locale={locale} refreshing={loading}
+                    calendarHref={canAccessHospitalResource(user, "appointments", "appointments") ? `/${locale}/hospital/appointments?resource=appointments` : undefined}
+                    financeHref={canAccessHospitalResource(user, "reports", "finance") ? `/${locale}/hospital/reports?resource=finance` : undefined}
+                    operationsHref={canAccessHospitalResource(user, "reports", "operations") ? `/${locale}/hospital/reports?resource=operations` : undefined}
+                    clinicalHref={canAccessHospitalResource(user, "reports", "clinical") ? `/${locale}/hospital/reports?resource=clinical` : undefined} />
+                ) : selected.endpoint === "/patients/dashboard/summary" ? (
+                  <PatientsDashboard data={rows[0]} locale={locale} loading={loading} days={patientDashboardDays}
+                    onDays={setPatientDashboardDays} onRefresh={() => void load()}
+                    canViewPatients={canAccessHospitalResource(user, "patients", "patients")} />
+                ) : selected.endpoint === "/pediatrics/dashboard" ? (
+                  <PediatricsDashboard data={rows[0]} locale={locale} loading={loading} onRefresh={() => void load()}
+                    resources={accessibleResources.map(({ key }) => key)}
+                    canViewPatient={canAccessHospitalResource(user, "patients", "patients")} />
+                ) : isDashboard ? <DepartmentDashboard loading={loading} data={rows[0] ?? {}} columns={selected.columns} locale={locale} shortcuts={nursingShortcuts} /> : isAppointmentsCalendar ? <AppointmentsCalendarView rows={filtered} loading={loading} onRefresh={load} onCreate={openCreate} locale={locale} /> : <div>
                   {isAccommodation && accommodationView === "cards" ? (
                     <AccommodationCards rooms={selected.endpoint === "/admissions/rooms"} rows={filtered} loading={loading} onView={openView} onEdit={canEditSelected ? openEdit : undefined} />
                   ) : isStaffSchedule && scheduleView === "board" ? <StaffScheduleBoard rows={filtered} locale={locale} loading={loading} onOpen={openView} /> : <div className="overflow-x-auto bg-white dark:bg-slate-950">

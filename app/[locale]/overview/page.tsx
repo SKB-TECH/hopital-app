@@ -1,313 +1,367 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { type LucideIcon, Activity, AlertTriangle, Bed, CreditCard, Database, FileText, HeartPulse, Loader2, RefreshCcw, Stethoscope, TrendingUp, Users, WalletCards } from "lucide-react";
-import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
-import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
-import { useSidebar } from "@/contexts/SidebarContext";
-import { api } from "@/shared/lib/http/api";
-import { useMe } from "@/shared/hooks/auth.hooks";
-import { usesPlatformNavigation } from "@/shared/lib/auth/module-access";
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
+import {
+  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BedDouble, CalendarDays,
+  CircleCheck, Clock3, FlaskConical, HeartPulse, Pill, Receipt, RefreshCcw, Search, Stethoscope, UserRound, Users, Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import { CategoryScale, Chart as ChartJS, Filler, LinearScale, LineElement, PointElement, Tooltip } from "chart.js";
+import { Line } from "react-chartjs-2";
+import { MonthCalendar } from "@/components/dashboard/MonthCalendar";
+import DashboardNavbar from "@/components/dashboard/DashboardNavbar";
+import { OverviewOperations, type HospitalOverview } from "@/components/dashboard/OverviewOperations";
+import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
+import { ContentTabs } from "@/components/ui/section-tabs";
+import { Button } from "@/components/ui/button";
+import { StatusIndicator } from "@/components/ui/status-indicator";
+import { useSidebar } from "@/contexts/SidebarContext";
+import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
+import { useMe } from "@/shared/hooks/auth.hooks";
+import { canAccessHospitalResource, usesPlatformNavigation } from "@/shared/lib/auth/module-access";
+import { api } from "@/shared/lib/http/api";
+import { userErrorMessage } from "@/shared/lib/http/user-error";
+
+ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Filler);
+
+type Amount = { currency: string; amount: string };
+type DayTotal = { day: string; total: number; completed: number; upcoming: number };
+type Layout = {
+  zone: string;
+  encashments: (Amount & { day: string })[];
+  billed: (Amount & { category: string; previous: boolean })[];
+  balances: (Amount & { invoices: number })[];
+  calendar: DayTotal[];
+  schedule: { id: string; scheduledAt: string; status: string; type: string; practitionerName?: string; department?: string }[];
+  practitioners: { id: string; name: string; department?: string; patients: number }[];
+  departments: { name: string; patients: number; previous: number }[];
+  practitionerCount: number;
+  labCount: number;
+  pharmacySalesThisMonth: string | null;
+};
+
+const shortcuts = [
+  { label: "Patients", module: "patients", resource: "patients" },
+  { label: "Rendez-vous", module: "appointments", resource: "appointments" },
+  { label: "Praticiens", module: "appointments", resource: "practitioner-schedules" },
+  { label: "Rapports", module: "reports", resource: "clinical" },
+  { label: "Finance", module: "billing", resource: "invoices" },
+  { label: "Pharmacie", module: "pharmacy", resource: "sales-report" },
+  { label: "Laboratoire", module: "laboratory", resource: "orders" },
+  { label: "Personnel", module: "hr", resource: "employees" },
+  { label: "Hospitalisation", module: "admissions", resource: "beds" },
+];
+const integers = new Intl.NumberFormat("fr");
+const dateShort = new Intl.DateTimeFormat("fr", { day: "numeric", month: "short", timeZone: "UTC" });
+const tones = [
+  "bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-100",
+  "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100",
+  "bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-100",
+  "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-100",
+  "bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-100",
+];
+const iso = (date: Date) => date.toISOString().slice(0, 10);
+const dateOf = (day: string) => new Date(`${day}T00:00:00Z`);
+const addDays = (day: string, delta: number) => iso(new Date(dateOf(day).getTime() + delta * 86400000));
+const localToday = () => new Intl.DateTimeFormat("fr-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const formatMoney = (amount: number, currency: string) => `${new Intl.NumberFormat("fr", { maximumFractionDigits: 2 }).format(amount)} ${currency}`;
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+
+function sumAmounts(rows: Amount[]) {
+  const totals = new Map<string, number>();
+  for (const { currency, amount } of rows) totals.set(currency, (totals.get(currency) ?? 0) + Number(amount));
+  return totals;
+}
 
 export default function OverviewPage() {
   const { isCollapsed } = useSidebar();
   const router = useRouter();
   const locale = useLocale();
   const { data: user, isLoading: userLoading } = useMe();
-  const isPlatformAdmin = usesPlatformNavigation(user);
-  const [data, setData] = useState<any>(null);
-  const [health, setHealth] = useState("checking");
-  const [loading, setLoading] = useState(true);
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const [report, ready] = await Promise.allSettled([api.get("/reports/dashboard"), api.get("/health/ready", { skipAuth: true } as any)]);
-      if (report.status === "fulfilled") setData(report.value.data);
-      setHealth(ready.status === "fulfilled" ? "online" : "offline");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const platform = usesPlatformNavigation(user);
+  const [today] = useState(localToday);
+  const [selectedDay, setSelectedDay] = useState(today);
+  const [period, setPeriod] = useState({ from: addDays(today, -6), to: today });
+  const [draft, setDraft] = useState(period);
+  const [revision, setRevision] = useState(0);
+  const [layout, setLayout] = useState<Layout>();
+  const [overview, setOverview] = useState<HospitalOverview>();
+  const [error, setError] = useState("");
+  const [overviewError, setOverviewError] = useState("");
+  const [periodError, setPeriodError] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [search, setSearch] = useState("");
+  const [section, setSection] = useState<"overview" | "operations">("overview");
+  const visibleShortcuts = shortcuts.filter(({ module, resource }) => canAccessHospitalResource(user, module, resource));
+  const linkFor = (module: string, resource: string) => canAccessHospitalResource(user, module, resource)
+    ? `/${locale}/hospital/${module}?resource=${resource}` : undefined;
+  const agendaLink = linkFor("appointments", "appointments");
+  const cliniciansLink = linkFor("appointments", "practitioner-schedules");
+  const clinicalReportLink = linkFor("reports", "clinical");
 
   useEffect(() => {
-    if (userLoading || !user) return;
-    if (isPlatformAdmin) {
-      router.replace(`/${locale}/hospital/administration`);
-      return;
-    }
-    void load();
-  }, [isPlatformAdmin, locale, router, user, userLoading]);
+    if (platform) router.replace(`/${locale}/hospital/administration`);
+  }, [platform, router, locale]);
 
-  const kpis = useMemo(() => [
-    { label: "Patients", value: n(data?.overview?.patients), detail: `+${n(data?.patientFlow?.newPatientsToday)} aujourd’hui`, icon: Users, tone: "blue" },
-    { label: "Admissions actives", value: n(data?.overview?.currentAdmissions), detail: `${n(data?.bedOccupancy?.occupancyRate)}% occupation lits`, icon: Bed, tone: "indigo" },
-    { label: "Consultations ouvertes", value: n(data?.overview?.openConsultations), detail: `${n(data?.patientFlow?.consultationsToday)} aujourd’hui`, icon: Stethoscope, tone: "emerald" },
-    { label: "Recettes du mois", value: money(data?.finance?.revenueThisMonth), detail: `${money(data?.finance?.revenueToday)} aujourd’hui`, icon: WalletCards, tone: "amber" },
-    { label: "Factures impayées", value: n(data?.finance?.outstandingInvoices), detail: money(data?.finance?.outstandingAmount), icon: CreditCard, tone: "rose" },
-    { label: "Employés actifs", value: n(data?.workforce?.activeEmployees), detail: `${n(data?.workforce?.attendanceRate)}% présence`, icon: Activity, tone: "slate" },
-    { label: "Lits disponibles", value: n(data?.bedOccupancy?.availableBeds), detail: `${n(data?.bedOccupancy?.totalBeds)} lits au total`, icon: Bed, tone: "indigo" },
-    { label: "Examens labo en attente", value: n(data?.diagnostics?.labPending), detail: `${n(data?.diagnostics?.labCritical)} résultats critiques`, icon: Database, tone: "amber" },
-  ], [data]);
+  useEffect(() => {
+    if (userLoading || !user?.id || platform) return;
+    const controller = new AbortController();
+    setLayout(undefined);
+    setError("");
+    api.get<Layout>("/reports/dashboard/layout", { params: { ...period, day: selectedDay }, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setLayout(data); })
+      .catch((failure) => { if (!controller.signal.aborted) setError(userErrorMessage(failure)); });
+    return () => controller.abort();
+  }, [userLoading, user?.id, platform, period, selectedDay, revision]);
 
-  const flowBars = [
-    { label: "Arrivées", value: n(data?.patientFlow?.arrivalsToday) },
-    { label: "Consultations", value: n(data?.patientFlow?.consultationsToday) },
-    { label: "Admissions", value: n(data?.patientFlow?.admissionsToday) },
-    { label: "Sorties", value: n(data?.patientFlow?.dischargesToday) },
-    { label: "Urgences attente", value: n(data?.patientFlow?.emergencyWaiting) },
-  ];
+  useEffect(() => {
+    if (userLoading || !user?.id || platform) return;
+    const controller = new AbortController();
+    setOverviewError("");
+    api.get<HospitalOverview>("/reports/dashboard", { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setOverview(data); })
+      .catch((failure) => { if (!controller.signal.aborted) setOverviewError(userErrorMessage(failure)); });
+    return () => controller.abort();
+  }, [userLoading, user?.id, platform, revision]);
 
-  const alertItems = [
-    { label: "Résultats labo critiques", value: n(data?.alerts?.criticalLabResults), tone: "rose" },
-    { label: "Articles stock bas", value: n(data?.alerts?.lowStockItems), tone: "amber" },
-    { label: "Demandes sang urgence", value: n(data?.alerts?.emergencyBloodRequests), tone: "rose" },
-    { label: "Factures impayées", value: n(data?.alerts?.unpaidInvoices), tone: "blue" },
-    { label: "Congés en attente", value: n(data?.alerts?.pendingLeaveApprovals), tone: "slate" },
-  ];
+  if (userLoading || platform) return <div className="min-h-screen bg-background" />;
 
-  if (userLoading || isPlatformAdmin) return <div className="min-h-screen bg-background" />;
+  const currentCash = layout?.encashments.filter((row) => row.day >= period.from) ?? [];
+  const priorCash = layout?.encashments.filter((row) => row.day < period.from) ?? [];
+  const billedBy = (category: string, previous: boolean) => layout?.billed.filter((row) => row.category === category && row.previous === previous) ?? [];
+  const currencies = [...new Set(layout?.encashments.map((row) => row.currency) ?? [])].sort();
+  const chartCurrency = currencies.includes(currency) ? currency : currencies[0];
+  const rangeDays = Array.from({ length: Math.round((Date.parse(period.to) - Date.parse(period.from)) / 86400000) + 1 }, (_, index) => addDays(period.from, index));
+  const plotByDay = new Map(currentCash.filter((row) => row.currency === chartCurrency).map((row) => [row.day, Number(row.amount)]));
+  const daily = layout?.calendar.find((entry) => entry.day === selectedDay);
+  const searchMatches = visibleShortcuts.filter(({ label }) => label.toLocaleLowerCase("fr").includes(search.trim().toLocaleLowerCase("fr")));
+  const dateFormatter = new Intl.DateTimeFormat("fr", { hour: "2-digit", minute: "2-digit", timeZone: layout?.zone ?? "Africa/Kinshasa" });
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-muted/45">
       <DashboardSidebar />
       <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
-        <main className="p-4 sm:p-6 lg:p-6">
-          <div className="mb-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="flex items-center gap-3">
-                  <span className="flex size-10 items-center justify-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]"><HeartPulse className="size-5" /></span>
-                  <div>
-                    <h1 className="text-[27px] font-bold leading-tight tracking-tight text-foreground">Tableau de bord hôpital</h1>
-                  </div>
-                </div>
-                <p className="mt-2 max-w-3xl text-sm text-muted-foreground">Vue consolidée automatique : patients, soins, lits, diagnostics, pharmacie, banque de sang, facturation et ressources humaines.</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <StatusPill health={health} />
-                <button onClick={load} className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-black text-slate-800 hover:bg-slate-50"><RefreshCcw className="size-4" />Actualiser</button>
+        <main id="vue-globale" className="mx-auto max-w-[1680px] scroll-mt-24 space-y-5 px-4 py-5 sm:px-6 lg:px-8">
+          <header className="border-b border-border">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pb-2">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[27px]">Tableau de bord</h1>
+              <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+                {visibleShortcuts.length > 0 && <div className="relative min-w-0 flex-1 sm:w-60">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                  <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Rechercher un module"
+                    placeholder="Rechercher un module" className="h-9 w-full rounded-lg border border-border bg-card pl-9 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50" />
+                  {search.trim() && <div className="absolute inset-x-0 top-full z-20 mt-1 rounded-lg border border-border bg-card p-1 shadow-lg">
+                    {searchMatches.length ? searchMatches.map(({ label, module, resource }) =>
+                      <Link key={`${module}/${resource}`} className="block rounded px-3 py-2 text-sm hover:bg-muted"
+                        href={`/${locale}/hospital/${module}?resource=${resource}`}>{label}</Link>)
+                      : <p className="px-3 py-2 text-sm text-muted-foreground">Aucun module trouvé.</p>}
+                  </div>}
+                </div>}
+                <Button variant="ghost" size="icon" className="size-9 shrink-0 text-muted-foreground hover:text-foreground" aria-label="Actualiser le tableau de bord" onClick={() => setRevision((value) => value + 1)}>
+                  <RefreshCcw className="size-4" />
+                </Button>
               </div>
             </div>
-          </div>
+            <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-1">
+              <ContentTabs id="overview-tabs" className="-mx-2 w-full rounded-none px-2 pb-0 pt-0 sm:w-auto sm:min-w-80 sm:px-2" label="Navigation du tableau de bord" active={section} onChange={setSection} items={[
+                { key: "overview", label: "Vue globale" },
+                { key: "operations", label: "Suivi hospitalier" },
+              ]} />
+              {section === "overview" && <details className="relative mb-1.5 shrink-0">
+                <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <CalendarDays className="size-4" aria-hidden />{dateShort.format(dateOf(period.from))} – {dateShort.format(dateOf(period.to))}
+                </summary>
+                <form className="absolute right-0 top-full z-10 mt-2 grid w-64 gap-3 rounded-lg border border-border bg-card p-4 shadow-lg"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (draft.to < draft.from || Date.parse(draft.to) - Date.parse(draft.from) > 30 * 86400000) {
+                      setPeriodError("Sélectionnez une période de 31 jours maximum.");
+                      return;
+                    }
+                    setPeriodError("");
+                    setPeriod(draft);
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                  }}>
+                  <label className="grid gap-1 text-sm">Du<input type="date" required value={draft.from} onChange={(event) => setDraft({ ...draft, from: event.target.value })} className="rounded border border-input bg-card p-2" /></label>
+                  <label className="grid gap-1 text-sm">Au<input type="date" required value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })} className="rounded border border-input bg-card p-2" /></label>
+                  {periodError && <p role="alert" className="text-xs text-destructive">{periodError}</p>}
+                  <Button size="sm" type="submit">Appliquer</Button>
+                </form>
+              </details>}
+            </div>
+          </header>
 
-          {!loading && !data ? (
-            <p role="status" className="rounded-lg border border-border bg-card p-6 text-muted-foreground">Les données du tableau de bord ne sont pas disponibles. Réessaie avec le bouton Actualiser.</p>
-          ) : <>
-          <section aria-label="Indicateurs principaux" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {kpis.slice(0, 4).map((card) => <KpiCard key={card.label} {...card} loading={loading} featured />)}
+          <div id="overview-tabs-panel" role="tabpanel" aria-labelledby={`overview-tabs-${section}`} tabIndex={0} className="min-w-0 space-y-5">
+          {section === "overview" ? <>
+          {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-card p-3 text-sm text-destructive">{error}</p>}
+          {!layout && !error && <p role="status" className="sr-only">Chargement du tableau de bord…</p>}
+
+          <section aria-label="Indicateurs financiers" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+            <MoneyCard title="Encaissements des factures" icon={Wallet} tone={0} current={layout && currentCash} previous={priorCash} />
+            <MoneyCard title="Consultations facturées" icon={Stethoscope} tone={1} current={layout && billedBy("consultation", false)} previous={billedBy("consultation", true)} />
+            <MoneyCard title="Hospitalisation facturée" icon={BedDouble} tone={2} current={layout && billedBy("hospitalization", false)} previous={billedBy("hospitalization", true)} />
+            <MoneyCard title="Reste à encaisser" icon={Receipt} tone={3} current={layout?.balances}
+              detail={layout ? `${integers.format(layout.balances.reduce((count, row) => count + row.invoices, 0))} factures avec solde` : "Solde actuel"} />
           </section>
-          <section aria-label="Indicateurs complémentaires" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {kpis.slice(4).map((card) => <KpiCard key={card.label} {...card} loading={loading} />)}
+
+          <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)_minmax(0,0.85fr)]">
+            <Panel title="Aperçu des rendez-vous">
+              <div className="grid gap-4 @min-[410px]:grid-cols-[minmax(0,1fr)_minmax(130px,0.6fr)]">
+                <MonthCalendar selected={selectedDay} totals={layout?.calendar ?? []} onSelect={setSelectedDay} />
+                <div className="space-y-2">
+                  <AppointmentStat label="Rendez-vous" value={layout ? daily?.total ?? 0 : undefined} icon={Users} tone={0} />
+                  <AppointmentStat label="Terminés" value={layout ? daily?.completed ?? 0 : undefined} icon={CircleCheck} tone={1} />
+                  <AppointmentStat label="Planifiés" value={layout ? daily?.upcoming ?? 0 : undefined} icon={Clock3} tone={3} />
+                  {agendaLink && <TextLink href={agendaLink}>Ouvrir les rendez-vous</TextLink>}
+                </div>
+              </div>
+            </Panel>
+
+            <Panel title="Évolution des encaissements" action={currencies.length > 0 && <select aria-label="Devise du graphique"
+              className="max-w-24 rounded border border-input bg-card px-2 py-1 text-xs" value={chartCurrency} onChange={(event) => setCurrency(event.target.value)}>
+              {currencies.map((code) => <option key={code}>{code}</option>)}
+            </select>}>
+              {chartCurrency ? <>
+                <p className="mb-3 text-lg font-semibold tabular-nums">{formatMoney(sumAmounts(currentCash).get(chartCurrency) ?? 0, chartCurrency)}</p>
+                <div className="h-52">
+                  <Line role="img" aria-label={`Encaissements par jour en ${chartCurrency}`}
+                    data={{ labels: rangeDays.map((day) => dateShort.format(dateOf(day))), datasets: [{
+                      label: chartCurrency, data: rangeDays.map((day) => plotByDay.get(day) ?? 0), borderColor: "#c46a26",
+                      backgroundColor: "#e3843420", pointRadius: rangeDays.length > 14 ? 1 : 3, tension: 0.28, fill: true,
+                    }] }}
+                    options={{ responsive: true, maintainAspectRatio: false, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7 } }, y: { beginAtZero: true } } }} />
+                </div>
+              </> : <Empty>{layout ? "Aucun encaissement sur cette période." : error ? "Données indisponibles." : "Chargement…"}</Empty>}
+            </Panel>
+
+            <Panel title="Activité des praticiens" action={cliniciansLink && <TextLink href={cliniciansLink}>Horaires</TextLink>}>
+              {layout?.practitioners.length ? <ul className="divide-y divide-border">
+                {layout.practitioners.map(({ id, name, department, patients }, index) => (
+                  <li className="flex items-center gap-2.5 py-2.5 first:pt-0 last:pb-0" key={id}>
+                    <span className={`grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold ${tones[index % tones.length]}`}>{initials(name)}</span>
+                    <div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{name}</p>
+                      {department && <p className="text-xs text-muted-foreground">{department}</p>}
+                      <p className="text-xs text-muted-foreground">{integers.format(patients)} patient{patients === 1 ? "" : "s"}</p></div>
+                  </li>
+                ))}
+              </ul> : <Empty>{layout ? "Aucun rendez-vous terminé sur la période." : error ? "Données indisponibles." : "Chargement…"}</Empty>}
+            </Panel>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <Panel title="Synthèse des services" action={clinicalReportLink && <TextLink href={clinicalReportLink}>Rapport clinique</TextLink>}>
+              {layout?.departments.length ? <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-5">
+                {layout.departments.map(({ name, patients, previous }, index) => {
+                  const Icon = [HeartPulse, Activity, Stethoscope, Users, BedDouble][index % 5];
+                  return <article key={name} className="rounded-xl border border-border/85 bg-muted/25 p-3">
+                    <span className={`mb-2 grid size-8 place-items-center rounded-lg ${tones[index]}`}><Icon aria-hidden className="size-4" /></span>
+                    <h3 className="break-words text-sm font-medium">{name}</h3>
+                    <p className="mt-1 text-xl font-semibold tabular-nums">{integers.format(patients)}</p>
+                    <p className="text-xs text-muted-foreground">Patients reçus</p>
+                    {previous > 0 && <p className="mt-1 text-xs text-muted-foreground">
+                      {integers.format(Math.round((patients - previous) / previous * 100))} % vs période précédente
+                    </p>}
+                  </article>;
+                })}
+              </div> : <Empty>{layout ? "Aucune activité terminée sur la période." : error ? "Données indisponibles." : "Chargement…"}</Empty>}
+            </Panel>
+
+            <Panel title={selectedDay === today ? "Planning du jour" : `Planning du ${dateShort.format(dateOf(selectedDay))}`}
+              action={agendaLink && <TextLink href={agendaLink}>Voir l’agenda</TextLink>}>
+              {layout?.schedule.length ? <ul className="max-h-56 divide-y divide-border/80 overflow-y-auto pr-1">
+                {layout.schedule.map((row) => <li className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-2 py-2.5 text-xs first:pt-0" key={row.id}>
+                  <time className="pt-0.5 tabular-nums text-muted-foreground" dateTime={row.scheduledAt}>{dateFormatter.format(new Date(row.scheduledAt))}</time>
+                  <div className="border-l border-primary/45 pl-2"><p className="font-semibold">{row.practitionerName ?? "Praticien non renseigné"}</p>
+                    <p className="text-muted-foreground">{hospitalValueLabel(row.type, locale)}</p></div>
+                  <StatusIndicator value={row.status}>{hospitalValueLabel(row.status, locale)}</StatusIndicator>
+                </li>)}
+              </ul> : <Empty>{layout ? "Aucun rendez-vous pour cette date." : error ? "Données indisponibles." : "Chargement…"}</Empty>}
+            </Panel>
+          </div>
+
+          <section aria-label="Chiffres clés" className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs md:grid-cols-3 xl:grid-cols-6">
+            <KeyNumber label="Patients" value={overview?.overview.patients} icon={UserRound} />
+            <KeyNumber label="Praticiens actifs" value={layout?.practitionerCount} icon={Stethoscope} />
+            <KeyNumber label="Personnel actif" value={overview?.workforce.activeEmployees} icon={Users} />
+            <KeyNumber label="Lits" value={overview?.bedOccupancy.totalBeds} icon={BedDouble}
+              detail={overview ? `${overview.bedOccupancy.occupancyRate} % d’occupation` : undefined} />
+            <KeyNumber label="Demandes labo" value={layout?.labCount} icon={FlaskConical} detail="Sur la période" />
+            <KeyNumber label="Ventes pharmacie" value={layout ? layout.pharmacySalesThisMonth ?? "Aucune vente" : undefined} icon={Pill} detail="Ce mois-ci" />
           </section>
-
-          <div className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <Panel title="Flux patient aujourd’hui" subtitle="Réception, consultations, admissions et urgences." icon={TrendingUp}>
-              <BarChart data={flowBars} loading={loading} />
-            </Panel>
-            <Panel title="Occupation des lits" subtitle="Capacité et disponibilité de l’hospitalisation." icon={Bed}>
-              <div className="mb-5 grid grid-cols-3 gap-2 text-center">
-                <SmallStat label="Total lits" value={loading ? "…" : n(data?.bedOccupancy?.totalBeds)} />
-                <SmallStat label="Occupés" value={loading ? "…" : n(data?.bedOccupancy?.occupiedBeds)} />
-                <SmallStat label="Disponibles" value={loading ? "…" : n(data?.bedOccupancy?.availableBeds)} />
-              </div>
-              <div className="border-t border-border pt-5">
-                <Gauge value={n(data?.bedOccupancy?.occupancyRate)} label="Occupation" loading={loading} />
-              </div>
-            </Panel>
+          </> : overview ? <OverviewOperations data={overview} /> : (
+            <section id="suivi-hospitalier" className="scroll-mt-24 rounded-lg border border-border bg-card p-4">
+              <h2 className="mb-1 font-semibold">Suivi hospitalier</h2>
+              <p role={overviewError ? "alert" : "status"} className="text-sm text-muted-foreground">
+                {overviewError || "Chargement du suivi hospitalier…"}
+              </p>
+            </section>
+          )}
           </div>
-
-          <div className="mb-6 grid gap-6 xl:grid-cols-3">
-            <Panel title="Alertes opérationnelles" subtitle="Points critiques à traiter." icon={AlertTriangle}>
-              <AlertList items={alertItems} loading={loading} />
-            </Panel>
-            <Panel title="Finance" subtitle="Recettes, impayés et charges non facturées." icon={FileText}>
-              <StackedFinance data={data?.finance} loading={loading} />
-            </Panel>
-            <Panel title="Diagnostics & stock" subtitle="Labo, imagerie et pharmacie." icon={Database}>
-              <div className="space-y-3">
-                <MiniProgress label="Labo en attente" value={n(data?.diagnostics?.labPending)} max={Math.max(n(data?.diagnostics?.labPending) + n(data?.diagnostics?.labCritical), 1)} loading={loading} />
-                <MiniProgress label="Imagerie en attente" value={n(data?.diagnostics?.imagingPending)} max={Math.max(n(data?.diagnostics?.imagingPending), 1)} loading={loading} />
-                <MiniProgress label="Stock bas" value={n(data?.pharmacyStock?.lowStock)} max={Math.max(n(data?.pharmacyStock?.lowStock) + n(data?.pharmacyStock?.outOfStock), 1)} loading={loading} />
-                <MiniProgress label="Lots expirés" value={n(data?.pharmacyStock?.expiredBatches)} max={Math.max(n(data?.pharmacyStock?.expiredBatches) + n(data?.pharmacyStock?.expiringSoon), 1)} loading={loading} />
-              </div>
-            </Panel>
-          </div>
-
-          <div className="mb-6 grid gap-6 xl:grid-cols-2">
-            <Panel title="Actes facturables par module" subtitle="Montants ventilés par devise." icon={WalletCards}>
-              <HorizontalRanking rows={data?.revenueByModule ?? []} labelKey="source_type" valueKey="total" loading={loading} moneyValues />
-            </Panel>
-            <Panel title="Utilisation des prestations" subtitle="Actes les plus utilisés ce mois-ci." icon={Activity}>
-              <HorizontalRanking rows={data?.serviceUtilization ?? []} labelKey="description" valueKey="acts" loading={loading} />
-            </Panel>
-          </div>
-          </>}
-
         </main>
       </div>
     </div>
   );
 }
 
-function StatusPill({ health }: { health: string }) {
-  const online = health === "online";
-  if (online) return null;
-  return <span className="inline-flex h-11 items-center gap-2 border border-amber-300 bg-amber-50 px-4 text-sm font-black text-amber-700"><Activity className="size-4" />API indisponible</span>;
-}
-
-function KpiCard({ label, value, detail, icon: Icon, tone, loading, featured = false }: { label: string; value: string | number; detail: string; icon: LucideIcon; tone: string; loading: boolean; featured?: boolean }) {
-  const colors: Record<string, string> = {
-    blue: "bg-primary text-primary-foreground",
-    indigo: "bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]",
-    emerald: "bg-[#0e766b] text-white",
-    amber: "bg-[#9c451c] text-white",
-    rose: "bg-card text-foreground",
-    slate: "bg-card text-foreground",
-  };
-
-  if (!featured) return <article className="flex min-h-36 min-w-0 flex-col rounded-lg border border-border bg-card p-4 sm:p-5">
-    <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <p className="break-words text-2xl font-bold tracking-tight tabular-nums">{loading ? "…" : value}</p>
-        <h2 className="mt-1 text-sm text-muted-foreground">{label}</h2>
-      </div>
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]"><Icon aria-hidden="true" className="size-5" /></span>
-    </div>
-    <p className="mt-auto border-t border-border pt-3 text-xs text-muted-foreground">{loading ? "…" : detail}</p>
-  </article>;
-
-  return <article className={`flex min-h-28 min-w-0 items-center gap-3 rounded-lg border border-border p-4 sm:p-5 ${colors[tone] ?? colors.slate}`}>
-    <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[var(--navigation-active-ink)]"><Icon aria-hidden="true" className="size-5" /></span>
-    <div className="min-w-0">
-      <h2 className="text-sm font-medium">{label}</h2>
-      <p className="mt-1 break-words text-xl font-bold tracking-tight tabular-nums">{loading ? "…" : value}</p>
-      <p className="mt-1 text-xs">{loading ? "…" : detail}</p>
-    </div>
-  </article>;
-}
-
-function Panel({ title, subtitle, icon: Icon, children }: { title: string; subtitle: string; icon: LucideIcon; children: React.ReactNode }) {
-  return <section className="min-w-0 rounded-lg border border-border bg-card">
-    <div className="flex min-h-[76px] items-center gap-3 border-b border-border px-5 py-4">
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--navigation-active)] text-[var(--navigation-active-ink)]"><Icon className="size-5" /></span>
-      <div><h2 className="text-base font-bold tracking-tight text-foreground">{title}</h2><p className="mt-1 text-sm font-medium text-muted-foreground">{subtitle}</p></div>
-    </div>
-    <div className="p-5">{children}</div>
+function Panel({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return <section className="@container min-w-0 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-5">
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+      <h2 className="text-sm font-semibold sm:text-base">{title}</h2>{action}
+    </header>
+    {children}
   </section>;
 }
 
-function BarChart({ data, loading }: { data: { label: string; value: number }[]; loading: boolean }) {
-  if (loading) return <SkeletonLines />;
-  const step = Math.max(1, Math.ceil(Math.max(...data.map((item) => item.value), 0) / 4));
-  const max = step * 4;
-  return <div className="flex gap-3">
-    <div aria-hidden="true" className="flex h-56 shrink-0 flex-col justify-between text-xs tabular-nums text-muted-foreground">
-      {[4, 3, 2, 1, 0].map((tick) => <span key={tick}>{tick * step}</span>)}
+function TextLink({ href, children }: { href: string; children: ReactNode }) {
+  return <Link href={href} className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline dark:text-amber-300">{children}<ArrowRight className="size-3" aria-hidden /></Link>;
+}
+
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="rounded-lg bg-muted/35 p-3 text-sm text-muted-foreground">{children}</p>;
+}
+
+function MoneyCard({ title, icon: Icon, tone, current, previous, detail }: {
+  title: string; icon: LucideIcon; tone: number; current?: Amount[]; previous?: Amount[]; detail?: string;
+}) {
+  const totals = current && sumAmounts(current);
+  const prior = previous && sumAmounts(previous);
+  return <article className="flex min-h-29 min-w-0 items-start gap-3 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-5">
+    <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${tones[tone]}`}><Icon className="size-5" aria-hidden /></span>
+    <div className="min-w-0">
+      <h2 className="mb-1.5 text-sm font-medium text-muted-foreground">{title}</h2>
+      {totals?.size ? [...totals].map(([currency, amount]) => {
+        const old = prior?.get(currency);
+        const change = old && old > 0 ? ((amount - old) / old) * 100 : undefined;
+        const Trend = (change ?? 0) < 0 ? ArrowDownRight : ArrowUpRight;
+        return <div key={currency} className="mb-1 last:mb-0">
+          <p className="break-words text-xl font-semibold leading-tight tracking-tight tabular-nums">{formatMoney(amount, currency)}</p>
+          {change !== undefined && <p className="flex items-center gap-1 text-xs text-muted-foreground">
+            <Trend className="size-3" aria-hidden /> {integers.format(Math.round(change))} % vs période précédente
+          </p>}
+        </div>;
+      }) : <p className="text-sm text-muted-foreground">{totals ? "Aucun montant" : "—"}</p>}
+      {detail && <p className="mt-1 text-xs text-muted-foreground">{detail}</p>}
     </div>
-    <div className="relative min-w-0 flex-1">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 flex h-56 flex-col justify-between">
-        {[4, 3, 2, 1, 0].map((tick) => <span key={tick} className="border-t border-dashed border-border" />)}
-      </div>
-      <ul className="relative grid grid-cols-5 gap-1 sm:gap-3">
-        {data.map((item) => <li key={item.label} className="min-w-0 text-center">
-          <div className="flex h-56 flex-col items-center justify-end">
-            <span aria-hidden="true" className="w-3/5 max-w-16 rounded-t-lg bg-primary" style={{ height: `${(item.value / max) * 100}%` }} />
-          </div>
-          <span className="mt-2 block break-words text-xs text-muted-foreground">{item.label}</span>
-          <span className="block text-xs font-semibold tabular-nums">{item.value}</span>
-        </li>)}
-      </ul>
+  </article>;
+}
+
+function AppointmentStat({ label, value, icon: Icon, tone }: { label: string; value?: number; icon: LucideIcon; tone: number }) {
+  return <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3 py-2">
+    <div><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold tabular-nums">{value ?? "—"}</p></div>
+    <span className={`grid size-7 shrink-0 place-items-center rounded-full ${tones[tone]}`}><Icon className="size-3.5" aria-hidden /></span>
+  </div>;
+}
+
+function KeyNumber({ label, value, icon: Icon, detail }: { label: string; value?: string | number; icon: LucideIcon; detail?: string }) {
+  return <div className="flex min-w-0 items-start gap-2">
+    <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${tones[0]}`}><Icon className="size-4" aria-hidden /></span>
+    <div className="min-w-0"><h2 className="text-xs text-muted-foreground">{label}</h2>
+      <p className="break-words text-sm font-semibold tabular-nums">{typeof value === "number" ? integers.format(value) : value ?? "—"}</p>
+      {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
     </div>
   </div>;
 }
-
-function AlertList({ items, loading }: { items: { label: string; value: number; tone: string }[]; loading: boolean }) {
-  if (loading) return <SkeletonLines />;
-  return <div className="space-y-3">{items.map((item) => <div key={item.label} className="flex items-center justify-between border border-border p-3">
-    <div className="flex items-center gap-3"><span className={`size-3 ${item.value > 0 ? toneBg(item.tone) : "bg-emerald-500"}`} /><span className="text-sm font-bold text-slate-700">{item.label}</span></div>
-    <span className="text-lg font-black text-slate-950">{item.value}</span>
-  </div>)}</div>;
-}
-
-function Gauge({ value, label, loading }: { value: number; label: string; loading: boolean }) {
-  const safe = Math.max(0, Math.min(value, 100));
-  if (loading) return <div className="h-44 border border-border bg-muted/55" />;
-  return <div className="flex items-center justify-center">
-    <div className="relative size-44">
-      <div aria-hidden="true" className="absolute inset-0 rounded-full" style={{ background: `conic-gradient(var(--primary) ${safe}%, var(--border) 0)` }} />
-      <div className="absolute inset-4 flex flex-col items-center justify-center rounded-full bg-card text-center">
-        <p className="text-4xl font-black text-slate-950">{safe}%</p>
-        <p className="mt-1 text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</p>
-      </div>
-    </div>
-  </div>;
-}
-
-function SmallStat({ label, value }: { label: string; value: string | number }) {
-  return <div className="rounded-lg border border-border bg-background px-1 py-3"><p className="text-xl font-bold tabular-nums">{value}</p><p className="mt-1 text-xs text-muted-foreground">{label}</p></div>;
-}
-
-function StackedFinance({ data, loading }: { data: any; loading: boolean }) {
-  if (loading) return <SkeletonLines />;
-  return <div className="space-y-4">
-    <SmallMoney label="Recettes aujourd’hui" value={data?.revenueToday} />
-    <SmallMoney label="Recettes ce mois" value={data?.revenueThisMonth} strong />
-    <SmallMoney label="Impayés" value={data?.outstandingAmount} danger />
-    <SmallMoney label="Charges non facturées" value={n(data?.chargesNotInvoiced)} />
-  </div>;
-}
-
-function SmallMoney({ label, value, strong, danger }: { label: string; value: any; strong?: boolean; danger?: boolean }) {
-  return <div className="flex items-center justify-between border-b border-border pb-3 last:border-b-0"><span className="text-sm font-bold text-slate-600">{label}</span><span className={`font-black ${strong ? "text-2xl" : "text-lg"} ${danger ? "text-rose-700" : "text-slate-950"}`}>{typeof value === "number" ? value : money(value)}</span></div>;
-}
-
-function MiniProgress({ label, value, max, loading }: { label: string; value: number; max: number; loading: boolean }) {
-  const pct = max ? Math.min(100, Math.round((value / max) * 100)) : 0;
-  if (loading) return <div className="h-12 bg-slate-100" />;
-  return <div>
-    <div className="mb-1 flex justify-between text-sm"><span className="font-bold text-slate-700">{label}</span><span className="font-black">{value}</span></div>
-    <div className="h-3 bg-slate-100"><div className="h-full rounded-sm bg-chart-1" style={{ width: `${pct}%` }} /></div>
-  </div>;
-}
-
-function HorizontalRanking({ rows, labelKey, valueKey, loading, moneyValues }: { rows: any[]; labelKey: string; valueKey: string; loading: boolean; moneyValues?: boolean }) {
-  if (loading) return <SkeletonLines />;
-  if (moneyValues) {
-    const currencies = [...new Set(rows.map((row) => String(row.currency ?? "")))];
-    if (!currencies.length) return <p className="text-sm text-muted-foreground">Aucune donnée disponible.</p>;
-    return <div className="space-y-5">{currencies.map((currency) => (
-      <div key={currency} className="space-y-2">
-        {currency && <h3 className="text-xs font-semibold text-muted-foreground">{currency}</h3>}
-        <HorizontalRanking rows={rows.filter((row) => String(row.currency ?? "") === currency)} labelKey={labelKey} valueKey={valueKey} loading={false} />
-      </div>
-    ))}</div>;
-  }
-  const list = rows.slice(0, 8);
-  const max = Math.max(...list.map((row) => Number(row[valueKey] ?? 0)), 1);
-  if (!list.length) return <p className="border border-border bg-muted/55 p-4 text-sm font-semibold text-muted-foreground">Aucune donnée disponible.</p>;
-  return <div className="space-y-3">{list.map((row, index) => {
-    const value = Number(row[valueKey] ?? 0);
-    return <div key={`${row[labelKey]}-${index}`}>
-      <div className="mb-1 flex justify-between gap-4 text-sm"><span className="truncate font-bold text-slate-700">{formatLabel(row[labelKey])}</span><span className="font-black text-slate-950">{row.currency ? money(value) : value}</span></div>
-      <div className="h-5 bg-slate-100"><div className="h-full rounded-sm bg-chart-4" style={{ width: `${Math.max((value / max) * 100, 4)}%` }} /></div>
-    </div>;
-  })}</div>;
-}
-
-function SkeletonLines() { return <div className="space-y-3">{[1, 2, 3, 4].map((item) => <div key={item} className="h-9 animate-pulse bg-slate-100" />)}</div>; }
-function n(value: any) { const number = Number(value ?? 0); return Number.isFinite(number) ? number : 0; }
-const moneyFormatter = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
-function money(value: unknown): string {
-  if (Array.isArray(value)) {
-    return value.map((entry) => `${money(entry.amount)} ${entry.currency}`).join(" · ") || "—";
-  }
-  if (value == null || value === "") return "—";
-  const number = Number(value);
-  return Number.isFinite(number) ? moneyFormatter.format(number) : "—";
-}
-function toneBg(tone: string) { return tone === "rose" ? "bg-rose-600" : tone === "amber" ? "bg-amber-500" : tone === "blue" ? "bg-blue-600" : "bg-slate-500"; }
-function formatLabel(value: any) { return String(value ?? "-").replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()); }
