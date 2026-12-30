@@ -17,6 +17,10 @@ import { PatientRecordSummary } from "@/components/hospital/patient-record/Patie
 import { PatientRecordContacts } from "@/components/hospital/patient-record/PatientRecordContacts";
 import { findHospitalModule, HOSPITAL_SPECIALTY_KEYS } from "@/shared/config/hospital-modules";
 import { PatientSpecialtyHistory } from "@/components/hospital/patient-record/PatientSpecialtyHistory";
+import { OfflineSpecialtyHistory, type OfflineSpecialtyEncounter } from "./patient-record/OfflineSpecialtyHistory";
+import { OfflineAdmission, type LocalAdmissionOptions, type LocalAdmissionPending } from "./patient-record/OfflineAdmission";
+import { OfflineDischarge } from "./patient-record/OfflineDischarge";
+import { OfflinePatientDocument } from "./patient-record/OfflinePatientDocument";
 import { PatientRecordTable } from "@/components/hospital/patient-record/PatientRecordTable";
 import { normalizeRows, patientFullName, patientPhotoUrl } from "@/components/hospital/patient-record/helpers";
 import { patientRecordSections } from "@/components/hospital/patient-record/sections";
@@ -35,8 +39,8 @@ const patientRelatedEndpoints = {
 
 type RelatedSection = keyof typeof patientRelatedEndpoints;
 
-type LocalPatientStay = { admittedAt?: string; facilityName?: string; wardName?: string; roomNumber?: string; bedCode?: string };
-type LocalHistorySection = { rows: Record<string, unknown>[]; savedAt: number; partial: boolean };
+type LocalPatientStay = { id?: string; canDischargeOffline?: boolean; localDischarge?: { status: string; summary: string }; admittedAt?: string; facilityName?: string; wardName?: string; roomNumber?: string; bedCode?: string };
+type LocalHistorySection = { rows: Record<string, unknown>[]; savedAt: number; partial: boolean; canAttachOffline?: boolean };
 
 type LocalPatientRecord = {
   identity: { id: string; name: string; medicalRecordNumber?: string };
@@ -46,8 +50,12 @@ type LocalPatientRecord = {
   generatedAt?: string;
   stays: LocalPatientStay[] | null;
   staysGeneratedAt?: string;
+  admissionOptions?: LocalAdmissionOptions;
+  pendingAdmission?: LocalAdmissionPending;
   consultations: { savedAt: number; rows: string[][] } | null;
-  history?: Partial<Record<RelatedSection | "labResults", LocalHistorySection>>;
+  history?: Partial<Record<RelatedSection | "labResults", LocalHistorySection>> & {
+    specialties?: { rows: OfflineSpecialtyEncounter[]; savedAt: number; partial: boolean };
+  };
 };
 
 function patientDesktopBridge() {
@@ -172,7 +180,7 @@ export default function PatientRecordPage() {
   if (specialties.length > 0) sections.push({ key: "specialties", label: "Spécialités", icon: Stethoscope });
   sections.unshift({ key: "contacts", label: locale === "en" ? "Contacts" : "Proches et contacts", icon: ContactRound });
 
-  const localSections = sections.filter(({ key }) => key !== "contacts" && key !== "specialties");
+  const localSections = sections.filter(({ key }) => key !== "contacts" && (key !== "specialties" || Boolean(localRecord?.history?.specialties?.rows.length)));
 
   return (
     <div className="min-h-screen bg-muted/55">
@@ -201,7 +209,7 @@ export default function PatientRecordPage() {
                 ) : active === "specialties" ? (
                   <PatientSpecialtyHistory key={params.id} patientId={params.id} locale={locale} specialties={specialties} />
                 ) : (
-                  <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} imaging={active === "imaging"} locale={locale} />
+                  <PatientRecordTable title={sections.find((section) => section.key === active)?.label || ""} rows={data[active] ?? []} unavailable={data[active] === null} billing={active === "billing"} imaging={active === "imaging"} documentAttachments={active === "documents"} locale={locale} />
                 )}
               </section>
             </div>
@@ -233,13 +241,25 @@ function PreparedPatientContent({ record: localRecord, locale, sections: localSe
           {activeLocalSection === "lab" && localRecord.history?.labResults && (
             <div>
               <p role="status" className="mb-3 text-sm text-muted-foreground">
-                Résultats validés · Copie du {new Date(localRecord.history.labResults.savedAt).toLocaleString(locale)}
+                Résultats · Copie du {new Date(localRecord.history.labResults.savedAt).toLocaleString(locale)}
                 {localRecord.history.labResults.partial && " · Copie partielle"}
               </p>
-              <PatientRecordTable title="Résultats du laboratoire" rows={localRecord.history.labResults.rows} locale={locale} />
+              <PatientRecordTable title="Résultats du laboratoire" rows={localRecord.history.labResults.rows.filter((row) => Boolean(row.validatedAt))} locale={locale} />
+              {embedded && localRecord.history.labResults.rows.some((row) => row.canValidateOffline === true && !row.validatedAt) && (
+                <PatientRecordTable title="Résultats à valider" labValidation rows={localRecord.history.labResults.rows.filter((row) =>
+                  row.canValidateOffline === true && !row.validatedAt)} locale={locale} />
+              )}
             </div>
           )}
-          {historySection ? (
+          {embedded && activeLocalSection === "documents" && historySection?.canAttachOffline && <OfflinePatientDocument />}
+          {embedded && activeLocalSection === "admissions" && (
+            <OfflineAdmission options={localRecord.admissionOptions} pending={localRecord.pendingAdmission} hasStay={Boolean(localRecord.stays?.length)} />
+          )}
+          {embedded && activeLocalSection === "admissions" && localRecord.stays?.some((stay) => stay.canDischargeOffline || stay.localDischarge) &&
+            <div className="space-y-2">{localRecord.stays.map((stay, index) => <OfflineDischarge key={stay.id ?? index} stay={stay} />)}</div>}
+          {activeLocalSection === "specialties" ? (
+            <OfflineSpecialtyHistory rows={localRecord.history?.specialties?.rows ?? []} embedded={embedded} />
+          ) : historySection ? (
             <>
               <p role="status" className="text-sm text-muted-foreground">
                 Copie locale du {new Date(historySection.savedAt).toLocaleString(locale)} · Lecture seule
@@ -291,16 +311,24 @@ export function EmbeddedPatientRecord() {
     }
     void read();
     const timer = window.setInterval(read, 30000);
-    return () => { current = false; window.clearInterval(timer); };
+    window.addEventListener("doclyn:patient-copy-updated", read);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      window.removeEventListener("doclyn:patient-copy-updated", read);
+    };
   }, [params.id]);
 
   const localRecord = copy?.id === params.id ? copy.record : undefined;
   const patient = localRecord ? { ...localRecord.summary, ...localRecord.identity, firstName: localRecord.identity.name } : undefined;
   const sections = patientRecordSections.filter(({ key }) => key === "summary"
-    || (key !== "contacts" && key !== "specialties" && (
-      Boolean(localRecord?.history?.[key]) || key === "admissions" && localRecord?.stays != null
+    || (key !== "contacts" && (
+      (key === "specialties" ? Boolean(localRecord?.history?.specialties?.rows.length) : Boolean(localRecord?.history?.[key])) || key === "admissions" && (localRecord?.stays != null || Boolean(localRecord?.admissionOptions || localRecord?.pendingAdmission))
       || key === "consultations" && Boolean(localRecord?.consultations) || key === "lab" && Boolean(localRecord?.history?.labResults)
     )));
+  if (localRecord?.history?.specialties?.rows.length && !sections.some(({ key }) => key === "specialties")) {
+    sections.push({ key: "specialties", label: "Spécialités", icon: Stethoscope });
+  }
   return (
     <main className="mx-auto max-w-[1680px] p-4 sm:p-5 lg:p-8">
       <p role="status" className="mb-4 text-sm font-semibold text-muted-foreground">Mode hors connexion</p>

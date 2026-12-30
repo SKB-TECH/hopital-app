@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import {
-  Activity, BedDouble, CircleAlert, FlaskConical, HeartPulse, Pill, Receipt, Stethoscope, Users, Wallet,
+  Activity, BedDouble, CircleAlert, FlaskConical, HeartPulse, Receipt, Stethoscope, Users, Wallet,
   type LucideIcon,
 } from "lucide-react";
 
@@ -12,7 +12,6 @@ export type HospitalOverview = {
   workforce: { activeEmployees: number; attendanceRate: number };
   bedOccupancy: { totalBeds: number; occupiedBeds: number; availableBeds: number; occupancyRate: number };
   diagnostics: { labPending: number; labCritical: number; imagingPending: number };
-  pharmacyStock: { lowStock: number; outOfStock: number; expiredBatches: number; expiringSoon: number };
   finance: { revenueToday: Amount[]; revenueThisMonth: Amount[]; outstandingAmount: Amount[]; outstandingInvoices: number; chargesNotInvoiced: number };
   alerts: { criticalLabResults: number; lowStockItems: number; emergencyBloodRequests: number; unpaidInvoices: number; pendingLeaveApprovals: number };
   revenueByModule: { source_type: string; currency: string; total: string }[];
@@ -39,7 +38,7 @@ const sources: Record<string, string> = {
 const sourceName = (key: string) => sources[key] ?? key.replaceAll("_", " ").toLocaleLowerCase("fr").replace(/^./, (letter) => letter.toLocaleUpperCase("fr"));
 
 export function OverviewOperations({ data }: { data: HospitalOverview }) {
-  const { overview, patientFlow, workforce, bedOccupancy: beds, diagnostics, pharmacyStock, finance, alerts } = data;
+  const { overview, patientFlow, workforce, bedOccupancy: beds, diagnostics, finance, alerts } = data;
   const indicators: { label: string; value: string | number; detail: string; icon: LucideIcon; tone: Tone }[] = [
     { label: "Patients", value: overview.patients, detail: `${count(patientFlow.newPatientsToday)} nouveaux aujourd’hui`, icon: Users, tone: "blue" },
     { label: "Admissions actives", value: overview.currentAdmissions, detail: `${count(beds.occupancyRate)} % d’occupation`, icon: BedDouble, tone: "violet" },
@@ -115,14 +114,10 @@ export function OverviewOperations({ data }: { data: HospitalOverview }) {
           ]} />
         </Block>
 
-        <Block title="Diagnostics et stock" icon={Pill} tone="green">
+        <Block title="Diagnostics" icon={FlaskConical} tone="green">
           <Details rows={[
             ["Labo en attente", count(diagnostics.labPending)],
             ["Imagerie en attente", count(diagnostics.imagingPending)],
-            ["Articles sous le seuil de stock", count(pharmacyStock.lowStock)],
-            ["Articles en rupture", count(pharmacyStock.outOfStock)],
-            ["Lots expirés", count(pharmacyStock.expiredBatches)],
-            ["Lots proches de l’expiration", count(pharmacyStock.expiringSoon)],
           ]} />
         </Block>
       </div>

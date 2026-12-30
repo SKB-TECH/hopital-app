@@ -55,6 +55,15 @@ if (location.origin === 'https://doclyn.app' || location.origin === 'https://www
 if (location.protocol === 'http:' && location.hostname === '127.0.0.1'
     && /^\/(fr|en)\/desktop\/(?:lists|cashier|consultations|patients(?:\/[a-f0-9-]{36})?)$/i.test(location.pathname)) {
   contextBridge.exposeInMainWorld('doclynEmbedded', {
+    validateImagingExam: (id) => ipcRenderer.invoke('doclyn-embedded:validate-imaging-exam', id),
+    validateLabResult: (id) => ipcRenderer.invoke('doclyn-embedded:validate-lab-result', id),
+    saveSpecialtyStep: (id, step, note) => ipcRenderer.invoke('doclyn-embedded:save-specialty-step', id, step, note),
+    prepareAdmission: (input) => ipcRenderer.invoke('doclyn-embedded:prepare-admission', input),
+    prepareAdmissionDischarge: (id, input) => ipcRenderer.invoke('doclyn-embedded:prepare-admission-discharge', id, input),
+    collectLabSample: (id, type, barcode) => ipcRenderer.invoke('doclyn-embedded:collect-lab-sample', id, type, barcode),
+    saveLabResult: (id, result) => ipcRenderer.invoke('doclyn-embedded:save-lab-result', id, result),
+    attachPatientDocument: (title, type, data) => ipcRenderer.invoke('doclyn-embedded:attach-patient-document', title, type, data),
+    attachImagingImage: (id, data) => ipcRenderer.invoke('doclyn-embedded:attach-imaging-image', id, data),
     saveImagingReport: (id, report) => ipcRenderer.invoke('doclyn-embedded:save-imaging-report', id, report),
     startExam: (id, section) => ipcRenderer.invoke('doclyn-embedded:start-exam', id, section),
     registerPatient: () => ipcRenderer.invoke('doclyn-embedded:register-patient'),
@@ -64,6 +73,8 @@ if (location.protocol === 'http:' && location.hostname === '127.0.0.1'
     queueCashPayment: (id) => ipcRenderer.invoke('doclyn-embedded:queue-cash-payment', id),
     listPatients: () => ipcRenderer.invoke('doclyn-embedded:list-patients'),
     openPatient: (id) => ipcRenderer.invoke('doclyn-embedded:open-patient', id),
+    readStock: () => ipcRenderer.invoke('doclyn-embedded:read-stock'),
+    queueStockMovement: (input) => ipcRenderer.invoke('doclyn-embedded:queue-stock-movement', input),
     listTables: () => ipcRenderer.invoke('doclyn-embedded:list-tables'),
     readTable: (key) => ipcRenderer.invoke('doclyn-embedded:read-table', key),
     readPatient: () => ipcRenderer.invoke('doclyn-embedded:read-patient'),

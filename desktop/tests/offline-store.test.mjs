@@ -226,9 +226,31 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
   const documentFileId = 'e0defa76-7df3-41b9-9f2e-75ba4765fa00';
   const deliveryUrl = 'https://res.cloudinary.com/demo/raw/upload/document.pdf';
   let documentDownloads = 0;
+  let patientPdfSubmission;
+  let patientDicomSubmission;
+  const newDicomId = 'd3e8e23f-2b1a-466c-a1ee-b5340c6a3eda';
+  const newDocumentId = '119e07f8-ec65-4d95-b075-5bccc32afd89';
   let invoiceDownloads = 0;
   let imagingSubmission;
+  let reportSubmission;
+  let imageSubmission;
+  let dischargeSubmission;
+  let admissionSubmission;
+  const newAdmissionId = 'bf40a743-9c66-4a33-8904-3c26ff560793';
+  const availableBed = '5ee8b1ac-a4fe-42b8-a083-44c6c317a9c5';
+  const practitioner = '2fbc3a36-f22b-4fa7-8893-7301304b8f8f';
+  const admissionId = '4093774b-27b9-491c-8656-a8c64bcdae58';
+  const admissionUpdatedAt = '2026-12-30T12:00:00Z';
+  const reportOrderId = 'c7354e21-7fcc-4dc9-9964-b72486f617f9';
   let labSubmission;
+  let collectionSubmission;
+  const collectionOrderId = '0d836d55-5643-4817-88d4-f11e3ca3edf5';
+  let resultSubmission;
+  let validationSubmission;
+  let imagingValidationSubmission;
+  const imagingValidationId = '61bbdbb9-08e5-47d7-ad46-541aaf27c80b';
+  const validationId = 'ece892a7-2a91-47ac-8f31-c60850944a89';
+  const resultOrderId = 'ad2a9e75-ddb1-4142-89db-50ba29a165f0';
   const labOrderId = '308bc71a-f8ec-423a-889d-a330d751ba29';
   const dicomId = 'db2dbc24-0716-4c4c-ae27-c9aaf1d5797c';
   const dicomFileId = 'dd1fbfd1-f040-4770-a65d-bd0e00404dd6';
@@ -252,6 +274,24 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
         patients: searchParams.get('after') ? [{ id: 'second', name: 'Second' }] : [{ id: 'first', name: 'Premier' }],
         truncated: !searchParams.get('after'), nextCursor: searchParams.get('after') ? null : 'first',
       });
+      if (pathname.endsWith('/admissions/offline-options')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital',
+        beds: [{ id: availableBed, code: 'QA-01', facilityName: 'Site fictif' }],
+        practitioners: [{ id: practitioner, name: 'Médecin fictif' }],
+      });
+      if (pathname.endsWith('/admissions') && options.method === 'POST') {
+        admissionSubmission = JSON.parse(options.body);
+        return Response.json({ id: admissionSubmission.offlineId, admissionId: newAdmissionId });
+      }
+      if (pathname.endsWith('/patients/offline-stays')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', generatedAt: new Date(now).toISOString(),
+        stays: [{ id: admissionId, patientId: 'first', updatedAt: admissionUpdatedAt, canDischargeOffline: true }],
+      });
+      if (pathname.endsWith(`/admissions/${admissionId}/discharge`)) {
+        assert.equal(options.method, 'PATCH');
+        dischargeSubmission = JSON.parse(options.body);
+        return Response.json({ id: dischargeSubmission.offlineId, dischargedAt: '2026-12-30T12:30:00Z' });
+      }
       if (pathname.endsWith(`/files/${documentFileId}/download-url`)) return Response.json({
         file: { id: documentFileId, patientId: 'first', organizationId: 'hospital', contentType: 'application/pdf', size: pdf.length },
         url: deliveryUrl,
@@ -260,7 +300,20 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
         file: { id: dicomFileId, patientId: 'first', organizationId: 'hospital', contentType: 'application/dicom', size: dicom.length },
         url: dicomUrl,
       });
-      if (pathname.endsWith('/emr/documents')) return Response.json({ data: [{
+      if (pathname.endsWith('/emr/documents/offline-attachment/first')) {
+        assert.equal(options.method, 'POST');
+        const uploaded = options.body.get('file');
+        if (options.body.get('documentType') === 'IMAGING_REPORT') {
+          assert.equal(uploaded.type, 'application/dicom');
+          patientDicomSubmission = Buffer.from(await uploaded.arrayBuffer());
+          return Response.json({ id: options.body.get('offlineId'), documentId: newDicomId });
+        }
+        assert.equal(options.body.get('documentType'), 'OTHER');
+        assert.equal(options.body.get('title'), 'PDF fictif ajouté');
+        patientPdfSubmission = Buffer.from(await uploaded.arrayBuffer());
+        return Response.json({ id: options.body.get('offlineId'), documentId: newDocumentId });
+      }
+      if (pathname.endsWith('/emr/documents')) return Response.json({ canAttachOffline: searchParams.get('patientId') === 'first', data: [{
         id: documentId, patientId: searchParams.get('patientId'), title: 'Document fictif',
         content: { fileId: documentFileId, contentType: 'application/pdf', url: 'https://example.test/ignored' },
       }, {
@@ -279,10 +332,42 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
           { id: invoiceId, patientId: 'first', invoiceNumber: 'INV-123', status: 'PAID' },
         ], meta: { pages: 1 } });
       }
+      if (pathname.endsWith(`/laboratory/results/${validationId}/validate`)) {
+        assert.equal(options.method, 'PATCH');
+        validationSubmission = JSON.parse(options.body);
+        return Response.json({ id: validationSubmission.offlineId, validatedAt: '2026-12-30T12:15:00Z' });
+      }
+      if (pathname.endsWith(`/laboratory/results/offline/${resultOrderId}`)) {
+        assert.equal(options.method, 'POST');
+        resultSubmission = JSON.parse(options.body);
+        return Response.json({ id: resultSubmission.offlineId });
+      }
+      if (pathname.endsWith(`/laboratory/samples/offline-collection/${collectionOrderId}`)) {
+        assert.equal(options.method, 'POST');
+        collectionSubmission = JSON.parse(options.body);
+        return Response.json({ id: collectionSubmission.offlineId, status: 'COLLECTED', version: 4, canStartOffline: true });
+      }
       if (pathname.endsWith(`/laboratory/orders/${labOrderId}/offline-start`)) {
         assert.equal(options.method, 'PATCH');
         labSubmission = JSON.parse(options.body);
         return Response.json({ id: labSubmission.offlineId });
+      }
+      if (pathname.endsWith(`/imaging/orders/${imagingValidationId}/validate-offline`)) {
+        assert.equal(options.method, 'PATCH');
+        imagingValidationSubmission = JSON.parse(options.body);
+        return Response.json({ id: imagingValidationSubmission.offlineId });
+      }
+      if (pathname.endsWith(`/imaging/orders/${reportOrderId}/offline-image`)) {
+        assert.equal(options.method, 'PATCH');
+        assert.equal(options.body.get('offlineOwnerId'), 'staff');
+        assert.equal(options.body.get('version'), '4');
+        imageSubmission = Buffer.from(await options.body.get('image').arrayBuffer());
+        return Response.json({ id: options.body.get('offlineId'), attached: true });
+      }
+      if (pathname.endsWith(`/imaging/orders/${reportOrderId}/offline-report`)) {
+        assert.equal(options.method, 'PATCH');
+        reportSubmission = JSON.parse(options.body);
+        return Response.json({ id: reportSubmission.offlineId, report: reportSubmission.report });
       }
       if (pathname.endsWith(`/imaging/orders/${examId}/offline-start`)) {
         assert.equal(options.method, 'PATCH');
@@ -297,6 +382,8 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
         return Response.json({ data: [
           ...Array.from({ length: 12 }, (_, index) => ({ id: `order-${index}`, patientId, hasExamImage: false })),
           { id: examId, patientId, hasExamImage: true, canStartOffline: true, status: 'ORDERED', version: 2 },
+          { id: reportOrderId, patientId, canReportOffline: true, canAttachOfflineImage: true, status: 'IN_PROGRESS', version: 4 },
+          { id: imagingValidationId, patientId, canValidateOffline: true, report: 'Compte rendu déjà reçu', status: 'IN_PROGRESS', version: 6 },
         ], meta: { pages: 1 } });
       }
       const page = Number(searchParams.get('page'));
@@ -310,15 +397,22 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
       const sections = {
         '/appointments': { id: 'appointment', reason: 'Suivi' },
         '/prescriptions': { id: 'prescription', items: [{ medicationName: 'Produit fictif', dose: 'Dose fictive', instructions: 'Consigne fictive' }] },
-        '/admissions': { id: 'admission', wardName: 'Service fictif' },
+        '/admissions': { id: admissionId, wardName: 'Service fictif' },
         '/laboratory/orders': { id: labOrderId, tests: [{ code: 'NFS', name: 'Numération sanguine' }],
           status: patientId === 'first' ? 'COLLECTED' : 'ORDERED', canStartOffline: patientId === 'first', version: 3 },
       };
       const endpoint = Object.keys(sections).find((key) => pathname.endsWith(key));
+      if (endpoint === '/laboratory/orders' && patientId === 'first') return Response.json({ data: [
+        { ...sections[endpoint], patientId },
+        { id: collectionOrderId, patientId, status: 'ORDERED', canCollectOffline: true, version: 3 },
+        { id: resultOrderId, patientId, status: 'IN_PROGRESS', canEnterOfflineResult: true, version: 5,
+          tests: [{ code: 'HGB', name: 'Hémoglobine' }], recordedTestCodes: [] },
+      ], meta: { pages: 1 } });
       if (endpoint && patientId) return Response.json({ data: [{ ...sections[endpoint], patientId }], meta: { pages: 1 } });
       if (pathname.endsWith('/laboratory/results')) return Response.json({ data: [
         { id: 'valid', patientId, validatedAt: '2026-12-30T12:00:00Z', result: { value: '8', unit: 'g/L', attachment: 'not copied' } },
         { id: 'draft', patientId, result: { value: '9' } },
+        ...(patientId === 'first' ? [{ id: validationId, patientId, version: 3, canValidateOffline: true, result: { text: 'Résultat fictif' } }] : []),
       ], meta: { pages: 1 } });
       return Response.json({ data: [], meta: { pages: 0 } });
     },
@@ -355,12 +449,78 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
       assert.equal(pendingImaging.localExamStart, 'pending');
       assert.throws(() => connected.queueExamOperation('second', labOrderId, 'lab'));
       assert.equal(connected.queueExamOperation('first', labOrderId, 'lab'), true);
+      assert.throws(() => connected.queueLabCollection('second', collectionOrderId, 'BLOOD', 'QA-1'));
+      assert.throws(() => connected.queueLabCollection('first', collectionOrderId, 'OTHER', 'invalid code'));
+      assert.equal(connected.queueLabCollection('first', collectionOrderId, 'BLOOD', 'QA-1'), true);
+      assert.throws(() => connected.queueLabCollection('first', collectionOrderId, 'BLOOD', 'QA-1'));
       assert.equal(connected.readLocalPatient('first').history.lab.rows[0].localExamStart, 'pending');
+      assert.throws(() => connected.queueExamOperation('first', examId, 'imaging', 'Compte rendu'));
+      assert.throws(() => connected.queueExamOperation('first', reportOrderId, 'imaging', ' '));
+      connected.queueExamOperation('first', reportOrderId, 'imaging', 'Compte rendu fictif');
+      const pendingReport = connected.readLocalPatient('first').history.imaging.rows.find(({ id }) => id === reportOrderId);
+      assert.deepEqual(pendingReport.localExamReport, { status: 'pending', text: 'Compte rendu fictif' });
+      assert.throws(() => connected.queueImagingValidation('first', reportOrderId));
+      assert.throws(() => connected.queueImagingValidation('second', imagingValidationId));
+      assert.equal(connected.queueImagingValidation('first', imagingValidationId), true);
+      assert.throws(() => connected.queueImagingValidation('first', imagingValidationId));
+      assert.equal(connected.readLocalPatient('first').history.imaging.rows.find(({ id }) => id === imagingValidationId).localValidation, 'pending');
+      assert.throws(() => connected.queueImagingImage('first', reportOrderId, 'aW52YWxpZA=='));
+      assert.throws(() => connected.queueImagingImage('second', reportOrderId, image.toString('base64')));
+      assert.equal(connected.queueImagingImage('first', reportOrderId, image.toString('base64')), true);
+      assert.throws(() => connected.queueImagingImage('first', reportOrderId, image.toString('base64')));
+      assert.deepEqual(connected.readExamImage('first', reportOrderId, 'staff'), { type: 'image/png', data: image.toString('base64') });
+      const labResult = { testCode: 'HGB', value: '8', unit: 'g/L', text: '', referenceRange: 'Intervalle fictif' };
+      assert.throws(() => connected.queueLabResult('second', resultOrderId, labResult));
+      assert.throws(() => connected.queueLabResult('first', resultOrderId, { ...labResult, testCode: 'OTHER' }));
+      connected.queueLabResult('first', resultOrderId, labResult);
+      assert.throws(() => connected.queueLabResult('first', resultOrderId, labResult));
+      const pendingResultOrder = connected.readLocalPatient('first').history.lab.rows.find(({ id }) => id === resultOrderId);
+      assert.equal(pendingResultOrder.localLabResults[0].result.value, '8');
+      assert.throws(() => connected.queueLabValidation('second', validationId));
+      assert.equal(connected.queueLabValidation('first', validationId), true);
+      assert.throws(() => connected.queuePatientDocument('second', 'PDF fictif', 'OTHER', pdf.toString('base64')));
+      assert.throws(() => connected.queuePatientDocument('first', 'PDF fictif', 'OTHER', 'aW52YWxpZA=='));
+      const pendingPdf = connected.queuePatientDocument('first', 'PDF fictif ajouté', 'OTHER', pdf.toString('base64'));
+      assert.equal(connected.readLocalPatient('first').history.documents.rows[0].localDocumentStatus, 'pending');
+      assert.deepEqual(connected.readDocumentAttachment('first', pendingPdf, 'staff'), { type: 'application/pdf', data: pdf.toString('base64') });
+      assert.throws(() => connected.queuePatientDocument('first', 'DICOM fictif', 'INVALID', dicom.toString('base64')));
+      const pendingDicom = connected.queuePatientDocument('first', 'DICOM fictif', 'IMAGING_REPORT', dicom.toString('base64'));
+      assert.deepEqual(connected.readDocumentAttachment('first', pendingDicom, 'staff'),
+        { type: 'application/dicom', data: dicom.toString('base64') });
+      assert.throws(() => connected.queueLabValidation('first', validationId));
       await connected.synchronize(false);
+      assert.deepEqual(imageSubmission, image);
+      assert.equal(reportSubmission.version, 4);
+      assert.equal(reportSubmission.report, 'Compte rendu fictif');
       assert.equal(imagingSubmission.version, 2);
       assert.equal(imagingSubmission.offlineOwnerId, 'staff');
       assert.equal(labSubmission.version, 3);
+      const preparedDischarge = { summary: 'Résumé fictif', diagnosis: 'Diagnostic fictif', conditionAtDischarge: 'STABLE' };
+      assert.throws(() => connected.queueAdmissionDischarge('second', admissionId, preparedDischarge));
+      assert.equal(connected.queueAdmissionDischarge('first', admissionId, preparedDischarge), true);
+      const preparedAdmission = { bedId: availableBed, practitionerId: practitioner, reason: 'Motif fictif' };
+      assert.throws(() => connected.queuePatientAdmission('first', preparedAdmission));
+      assert.equal(connected.queuePatientAdmission('second', preparedAdmission), true);
+      assert.equal(connected.readLocalPatient('second').pendingAdmission.status, 'pending');
+      assert.throws(() => connected.queuePatientAdmission('second', preparedAdmission));
+      assert.equal(connected.readLocalPatient('first').stays[0].localDischarge.status, 'pending');
+      assert.throws(() => connected.queueAdmissionDischarge('first', admissionId, preparedDischarge));
+      await connected.synchronize(false);
+      assert.equal(dischargeSubmission.expectedUpdatedAt, admissionUpdatedAt);
+      assert.equal(dischargeSubmission.summary, preparedDischarge.summary);
+      assert.equal(admissionSubmission.patientId, 'second');
+      assert.equal(admissionSubmission.bedId, availableBed);
+      assert.equal(admissionSubmission.attendingPractitionerId, practitioner);
+      assert.equal(collectionSubmission.sampleType, 'BLOOD');
+      assert.equal(collectionSubmission.barcode, 'QA-1');
       assert.equal(labSubmission.offlineOwnerId, 'staff');
+      assert.deepEqual(patientPdfSubmission, pdf);
+      assert.deepEqual(patientDicomSubmission, dicom);
+      assert.equal(validationSubmission.version, 3);
+      assert.equal(imagingValidationSubmission.version, 6);
+      assert.equal(resultSubmission.version, 5);
+      assert.equal(resultSubmission.testCode, 'HGB');
+      assert.deepEqual(resultSubmission.result, { value: '8', text: '', unit: 'g/L' });
     } finally {
       prepared.close();
     }
@@ -382,18 +542,41 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
     assert.equal(history.admissions.rows[0].wardName, 'Service fictif');
     assert.deepEqual(history.lab.rows[0].tests, [{ name: 'Numération sanguine', code: 'NFS' }]);
     assert.equal(history.lab.rows[0].status, patientId === 'first' ? 'IN_PROGRESS' : 'ORDERED');
-    assert.equal(history.documents.rows[0].title, 'Document fictif');
+    assert.equal(history.documents.rows.find(({ id }) => id === documentId).title, 'Document fictif');
     assert.deepEqual(history.labResults.rows, [
       { id: 'valid', validatedAt: '2026-12-30T12:00:00Z', result: { value: '8', unit: 'g/L' } },
+      ...(patientId === 'first' ? [{ id: validationId, version: 3, canValidateOffline: false, validatedAt: '2026-12-30T12:15:00Z', result: { text: 'Résultat fictif' } }] : []),
     ]);
     assert.equal(history.billing?.rows.find(({ status }) => status === 'PAID')?.id, patientId === 'first' ? invoiceId : undefined);
   }
   const firstRecord = offline.readLocalPatient('first');
+  assert.deepEqual(firstRecord.stays, []);
+  assert.equal(offline.readLocalPatient('second').stays[0].id, newAdmissionId);
+  assert.deepEqual(firstRecord.admissionOptions.beds, []);
+  assert.equal(firstRecord.history.admissions.rows[0].status, 'DISCHARGED');
+  const collectedOrder = firstRecord.history.lab.rows.find(({ id }) => id === collectionOrderId);
+  assert.equal(collectedOrder.status, 'COLLECTED');
+  assert.equal(collectedOrder.version, 4);
+  assert.equal(collectedOrder.canStartOffline, true);
+  assert.deepEqual(firstRecord.history.lab.rows.find(({ id }) => id === resultOrderId).recordedTestCodes, ['HGB']);
   const localExam = firstRecord.history.imaging.rows.find(({ id }) => id === examId);
   assert.equal(localExam.localFileStatus, 'available');
   assert.equal(localExam.status, 'IN_PROGRESS');
+  assert.equal(firstRecord.history.imaging.rows.find(({ id }) => id === imagingValidationId).status, 'VALIDATED');
+  const reportOrder = firstRecord.history.imaging.rows.find(({ id }) => id === reportOrderId);
+  assert.equal(reportOrder.report, 'Compte rendu fictif');
+  assert.equal(reportOrder.canReportOffline, false);
+  assert.equal(reportOrder.status, 'IN_PROGRESS');
+  assert.equal(reportOrder.localFileStatus, 'available');
+  assert.equal(reportOrder.localExamImage, undefined);
+  assert.deepEqual(offline.readExamImage('first', reportOrderId, 'staff'), { type: 'image/png', data: image.toString('base64') });
   assert.equal(firstRecord.history.billing.rows.find(({ id }) => id === invoiceId).localFileStatus, 'available');
   assert.equal(firstRecord.history.documents.rows[0].localFileStatus, 'available');
+  assert.equal(firstRecord.history.documents.rows[0].id, newDicomId);
+  assert.equal(firstRecord.history.documents.rows[0].type, 'IMAGING_REPORT');
+  assert.deepEqual(offline.readDocumentAttachment('first', newDicomId, 'staff'),
+    { type: 'application/dicom', data: dicom.toString('base64') });
+  assert.deepEqual(offline.readDocumentAttachment('first', newDocumentId, 'staff'), { type: 'application/pdf', data: pdf.toString('base64') });
   assert.equal(offline.readPortalPatient('staff', 'second').history.documents.rows[0].localFileStatus, 'missing');
   assert.equal(offline.readPortalPatient('other', 'first'), null);
   assert.deepEqual(offline.readExamImage('first', examId, 'staff'), { type: 'image/png', data: image.toString('base64') });
@@ -618,4 +801,124 @@ test('une demande d’examens refusée conserve la saisie et affiche le motif du
   assert.equal(item.reviewReason, 'Un examen sélectionné a été retiré du catalogue.');
   assert.deepEqual(item.clinicalNotes, notes);
   assert.equal(item.examCount, 1);
+});
+
+test('stock local : enfile un mouvement, bloque un doublon et applique la quantité confirmée', async (t) => {
+  const options = fixture(t);
+  const item = '02abce55-6152-458a-b351-722886bffb4c';
+  let payload;
+  let attempts = 0;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/inventory/items/offline-stock')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital',
+        rows: [{ id: item, name: 'Article fictif', quantity: '2.5', version: 4 }],
+      });
+      if (pathname.endsWith('/inventory/items/movements')) {
+        const current = JSON.parse(request.body);
+        if (attempts++ === 0) {
+          payload = current;
+          return new Response(null, { status: 503 });
+        }
+        assert.deepEqual(current, payload);
+        return Response.json({ id: current.offlineId, quantity: '1.25', version: 5 });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  const entry = { stockItemId: item, type: 'ISSUE', quantity: '1.25', reference: 'Bon fictif' };
+  assert.throws(() => offline.queueStockMovement({ ...entry, quantity: '3' }));
+  assert.throws(() => offline.queueStockMovement({ ...entry, quantity: '0.0001' }));
+  assert.equal(offline.queueStockMovement(entry).pending[0].status, 'pending');
+  assert.throws(() => offline.queueStockMovement(entry));
+  assert.equal(offline.readLocalStock().copy.rows[0].quantity, '2.5');
+  await offline.synchronize(false);
+  assert.equal(offline.readLocalStock().pending.length, 1);
+  await offline.synchronize(false);
+  assert.deepEqual(offline.readLocalStock().pending, []);
+  assert.equal(payload.version, 4);
+  assert.equal(offline.readLocalStock().copy.rows[0].quantity, '1.25');
+});
+
+test('masque les listes locales de pharmacie et transmet une remise déjà enregistrée', async (t) => {
+  const options = fixture(t);
+  const store = createOfflineStore(options);
+  const saleId = 'e5caae9d-93d2-43a5-ac53-891e67f3c5de';
+  const pharmacyKey = 'pharmacy:sales:fixture:1';
+  const stockKey = 'inventory:items:fixture:1';
+  store.write({
+    ...oldState, automaticSetup: true, verifiedUntil: 2000, tablesEnabled: true,
+    tables: [pharmacyKey, stockKey].map((key) => ({ key, listKey: key, savedAt: 1000, columns: ["Nom"], rows: [["Copie fictive"]] })),
+    pending: [{ id: 'old-handover', saleId, kind: 'pharmacy-handover', status: 'pending', version: 3 }],
+  });
+  store.close();
+  let transmitted = false;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      assert.ok(!pathname.endsWith('/pharmacy/sales/offline-handover'));
+      if (pathname.endsWith(`/pharmacy/sales/${saleId}/handover`)) {
+        assert.equal(request.method, 'PATCH');
+        transmitted = true;
+        return Response.json({ id: 'old-handover' });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  assert.deepEqual(offline.readEmbeddedTables().map(({ key }) => key), [stockKey]);
+  assert.equal(offline.readEmbeddedTable(pharmacyKey), null);
+  assert.equal(offline.readTable(pharmacyKey), null);
+  await offline.synchronize(false);
+  assert.equal(transmitted, true);
+});
+
+test('prépare un suivi spécialisé et transmet une étape sans perdre la note locale', async (t) => {
+  const options = fixture(t);
+  const patientId = '2b327195-2a5e-47d2-8479-ee41c0268935';
+  const encounterId = '85bc925a-e631-4e26-afc1-bb4463955c77';
+  let payload;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/patients/offline-index')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', patients: [{ id: patientId, name: 'Patient fictif' }],
+      });
+      if (pathname.endsWith(`/specialties/offline-history/${patientId}`)) return Response.json({
+        data: [{ id: encounterId, patientId, specialty: 'nutrition', canRecordStep: true, status: 'IN_PROGRESS',
+          title: 'Suivi fictif', steps: [{ key: 'assessment', label: 'Évaluation', entry: null, repeatable: false }] }], meta: { pages: 1 },
+      });
+      if (pathname.endsWith(`/specialties/nutrition/encounters/${encounterId}/steps/assessment`)) {
+        assert.equal(request.method, 'PATCH');
+        payload = JSON.parse(request.body);
+        return Response.json({ id: payload.offlineId, entry: { note: payload.note, authorName: 'Professionnel fictif', recordedAt: '2026-12-30T12:00:00Z' } });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  const deadline = Date.now() + 3000;
+  const encounter = () => offline.readLocalPatient(patientId)?.history.specialties?.rows[0];
+  while (!encounter()) {
+    assert.ok(Date.now() < deadline, 'La copie du suivi spécialisé doit être prête');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.throws(() => offline.queueSpecialtyStep(patientId, encounterId, 'unknown', 'Observation fictive'));
+  assert.equal(offline.queueSpecialtyStep(patientId, encounterId, 'assessment', 'Observation fictive'), true);
+  assert.throws(() => offline.queueSpecialtyStep(patientId, encounterId, 'assessment', 'Autre observation'));
+  assert.equal(encounter().pendingSteps[0].note, 'Observation fictive');
+  await offline.synchronize(false);
+  assert.equal(payload.offlineOwnerId, 'staff');
+  assert.equal(encounter().steps[0].entry.note, 'Observation fictive');
+  assert.deepEqual(encounter().pendingSteps, []);
 });

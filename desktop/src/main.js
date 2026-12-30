@@ -147,10 +147,21 @@ function createWindow() {
   const embeddedHandlers = {
     'read-patient': ['patient', (view) => offline.readLocalPatient(view.patientId)],
     'start-exam': ['patient', (view, id, section) => offline.queueExamOperation(view.patientId, id, section)],
-    'save-imaging-report': ['patient', (view, id, report) => offline.queueExamOperation(view.patientId, id, 'imaging', report)],
+    'validate-imaging-exam': ['patient', (view, id) => offline.queueImagingValidation(view.patientId, id)],
+    'validate-lab-result': ['patient', (view, id) => offline.queueLabValidation(view.patientId, id)],
+    'save-specialty-step': ['patient', (view, id, step, note) => offline.queueSpecialtyStep(view.patientId, id, step, note)],
+    'prepare-admission': ['patient', (view, input) => offline.queuePatientAdmission(view.patientId, input)],
+    'prepare-admission-discharge': ['patient', (view, id, input) => offline.queueAdmissionDischarge(view.patientId, id, input)],
+    'collect-lab-sample': ['patient', (view, id, type, barcode) => offline.queueLabCollection(view.patientId, id, type, barcode)],
+    'save-lab-result': ['patient', (view, id, result) => offline.queueLabResult(view.patientId, id, result)],
+    'save-imaging-report': ['patient', (view, id, report) => typeof report === 'string' && offline.queueExamOperation(view.patientId, id, 'imaging', report)],
+    'attach-imaging-image': ['patient', (view, id, data) => offline.queueImagingImage(view.patientId, id, data)],
     'exam-image': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readExamImage(view.patientId, id) : null],
     'invoice-pdf': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readInvoicePdf(view.patientId, id) : null],
+    'attach-patient-document': ['patient', (view, title, type, data) => offline.queuePatientDocument(view.patientId, title, type, data)],
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
+    'read-stock': ['lists', () => offline.readLocalStock()],
+    'queue-stock-movement': ['lists', (_view, input) => offline.queueStockMovement(input)],
     'list-tables': ['lists', () => offline.readEmbeddedTables()],
     'read-table': ['lists', (_view, key) => offline.readEmbeddedTable(key)],
     'consultation-queue': ['consultations', () => offline.readLocalConsultationQueue()],
@@ -438,11 +449,11 @@ function createWindow() {
     if (portalLoaded || loadingEmbedded) return;
     const view = embeddedView(contents.getURL());
     if (view) {
-      if (portalAvailable && view.kind === 'consultations') {
+      if (portalAvailable && ['consultations', 'patient', 'lists'].includes(view.kind)) {
         const editing = await contents.executeJavaScript(
           'Boolean(document.querySelector("[data-doclyn-unsaved-input]"))',
         ).catch(() => true);
-        if (editing || opening || loadingEmbedded || embeddedView(contents.getURL())?.kind !== 'consultations') return;
+        if (editing || opening || loadingEmbedded || embeddedView(contents.getURL())?.kind !== view.kind) return;
       }
       if (portalAvailable) {
         if (['directory', 'cashier', 'consultations'].includes(view.kind)) {

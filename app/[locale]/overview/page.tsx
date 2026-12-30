@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BedDouble, CalendarDays,
-  CircleCheck, Clock3, FlaskConical, HeartPulse, Pill, Receipt, RefreshCcw, Search, Stethoscope, UserRound, Users, Wallet,
+  CircleCheck, Clock3, FlaskConical, HeartPulse, Receipt, RefreshCcw, Search, Stethoscope, UserRound, Users, Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { CategoryScale, Chart as ChartJS, Filler, LinearScale, LineElement, PointElement, Tooltip } from "chart.js";
@@ -40,7 +40,6 @@ type Layout = {
   departments: { name: string; patients: number; previous: number }[];
   practitionerCount: number;
   labCount: number;
-  pharmacySalesThisMonth: string | null;
 };
 
 const shortcuts = [
@@ -49,7 +48,6 @@ const shortcuts = [
   { label: "Praticiens", module: "appointments", resource: "practitioner-schedules" },
   { label: "Rapports", module: "reports", resource: "clinical" },
   { label: "Finance", module: "billing", resource: "invoices" },
-  { label: "Pharmacie", module: "pharmacy", resource: "sales-report" },
   { label: "Laboratoire", module: "laboratory", resource: "orders" },
   { label: "Personnel", module: "hr", resource: "employees" },
   { label: "Hospitalisation", module: "admissions", resource: "beds" },
@@ -283,14 +281,13 @@ export default function OverviewPage() {
             </Panel>
           </div>
 
-          <section aria-label="Chiffres clés" className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs md:grid-cols-3 xl:grid-cols-6">
+          <section aria-label="Chiffres clés" className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs md:grid-cols-3 xl:grid-cols-5">
             <KeyNumber label="Patients" value={overview?.overview.patients} icon={UserRound} />
             <KeyNumber label="Praticiens actifs" value={layout?.practitionerCount} icon={Stethoscope} />
             <KeyNumber label="Personnel actif" value={overview?.workforce.activeEmployees} icon={Users} />
             <KeyNumber label="Lits" value={overview?.bedOccupancy.totalBeds} icon={BedDouble}
               detail={overview ? `${overview.bedOccupancy.occupancyRate} % d’occupation` : undefined} />
             <KeyNumber label="Demandes labo" value={layout?.labCount} icon={FlaskConical} detail="Sur la période" />
-            <KeyNumber label="Ventes pharmacie" value={layout ? layout.pharmacySalesThisMonth ?? "Aucune vente" : undefined} icon={Pill} detail="Ce mois-ci" />
           </section>
           </> : overview ? <OverviewOperations data={overview} /> : (
             <section id="suivi-hospitalier" className="scroll-mt-24 rounded-lg border border-border bg-card p-4">

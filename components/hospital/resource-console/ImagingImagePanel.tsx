@@ -6,13 +6,14 @@ import { api } from "@/shared/lib/http/api";
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 import { Button } from "@/components/ui/button";
 
-export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUserId, embedded }: { orderId: string; canUpload: boolean; expectedImage?: boolean; offlineUserId?: string; embedded?: boolean }) {
+export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUserId, embedded, queuedStatus }: { orderId: string; canUpload: boolean; expectedImage?: boolean; offlineUserId?: string; embedded?: boolean; queuedStatus?: string }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [revision, setRevision] = useState(0);
   const [dragOver, setDragOver] = useState(false);
+  const [savedLocally, setSavedLocally] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const endpoint = `/imaging/orders/${orderId}/exam-image`;
@@ -33,12 +34,14 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
       } }).doclynEmbedded;
       const copy = embedded ? await local?.examImage(orderId)
         : offlineUserId ? await desktop?.readExamImage?.({ userId: offlineUserId, orderId }) : null;
+      if (!copy && canUpload && !expectedImage && !savedLocally) return null;
       if (!copy) throw new Error("Copie locale indisponible.");
       const bytes = Uint8Array.from(atob(copy.data), (character) => character.charCodeAt(0));
       return new Blob([bytes], { type: copy.type });
     };
     readImage().then((data) => {
       if (request.signal.aborted) return;
+      if (!data) return;
       if (!data.size || !["image/png", "image/jpeg"].includes(data.type)) {
         setLoadFailed(true);
         return;
@@ -54,10 +57,10 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
       request.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [endpoint, revision, expectedImage, offlineUserId, embedded]);
+  }, [endpoint, revision, expectedImage, offlineUserId, embedded, canUpload, savedLocally]);
 
   async function upload(image: File) {
-    if (!canUpload || uploading) return;
+    if (!canUpload || uploading || savedLocally) return;
     setError("");
     if (!["image/png", "image/jpeg"].includes(image.type) || image.size > 3_000_000) {
       setError("Choisissez une image JPEG ou PNG de 3 Mo maximum.");
@@ -67,7 +70,21 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
     form.append("image", image);
     setUploading(true);
     try {
-      await api.patch(endpoint, form);
+      if (embedded) {
+        const desktop = (window as Window & { doclynEmbedded?: {
+          attachImagingImage(id: string, data: string): Promise<boolean>;
+        } }).doclynEmbedded;
+        const encoded = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(image);
+        });
+        if (!await desktop?.attachImagingImage(orderId, encoded)) throw new Error("Image indisponible pour cet examen.");
+        setSavedLocally(true);
+      } else {
+        await api.patch(endpoint, form);
+      }
       setRevision((value) => value + 1);
     } catch (failure) {
       setError(userErrorMessage(failure, { fallback: "Impossible de joindre l’image de l’examen." }));
@@ -88,7 +105,10 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
       </div>}
     </header>
     <div className="space-y-3 p-4 sm:p-5">
-      {canUpload && <input ref={input} type="file" accept="image/png,image/jpeg" disabled={uploading} className="hidden" onChange={(event) => {
+      {(queuedStatus || savedLocally) && <p role="status" className="text-sm text-muted-foreground">
+        {queuedStatus === "failed" ? "Synchronisation de l’image à vérifier." : "Image enregistrée sur ce poste, en attente de transmission."}
+      </p>}
+      {canUpload && !savedLocally && <input ref={input} type="file" accept="image/png,image/jpeg" disabled={uploading} className="hidden" onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
         if (file) void upload(file);
@@ -96,7 +116,7 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
       {loading ? <p role="status" className="flex items-center gap-2 rounded-lg bg-muted/40 px-4 py-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />Chargement de l’image…</p>
         : loadFailed ? <div className="flex flex-wrap items-center gap-3"><p role="alert" className="text-sm text-destructive">{offlineUserId || embedded ? "Aucune copie locale de cette image n’est disponible." : "Impossible de charger l’image de l’examen."}</p><Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Réessayer</Button></div>
         : url ? <img src={url} onError={() => setLoadFailed(true)} alt="Image jointe à l’examen d’imagerie" className="max-h-96 w-full rounded-lg border bg-muted/40 object-contain" />
-        : canUpload ? <div
+        : canUpload && !savedLocally ? <div
           className={`flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-7 text-center transition-colors ${dragOver ? "border-primary bg-primary/10" : "border-border bg-muted/30"}`}
           onDragOver={(event) => { event.preventDefault(); if (!uploading) setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}

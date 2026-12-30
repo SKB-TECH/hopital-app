@@ -1,5 +1,6 @@
 "use client";
 
+import { EmbeddedStockMovements } from "./EmbeddedStockMovements";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -70,9 +71,10 @@ export function EmbeddedResourceLists() {
           onClick={() => void bridge()?.back().catch(() => {})}><ArrowLeft aria-hidden /></Button>
         <div>
           <h1 className="text-xl font-semibold">Listes téléchargées</h1>
-          <p role="status" className="text-sm text-muted-foreground">Mode hors connexion · Lecture seule</p>
+          <p role="status" className="text-sm text-muted-foreground">Mode hors connexion</p>
         </div>
       </header>
+      <EmbeddedStockMovements />
       <section className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-wrap items-end gap-3 border-b border-border p-4">
           <label className="flex min-w-0 flex-col gap-1 text-sm font-medium">

@@ -55,7 +55,6 @@ const icons: Record<string, LucideIcon> = {
   icu: HeartPulse,
   laboratory: FlaskConical,
   imaging: Microscope,
-  pharmacy: Pill,
   "blood-bank": HeartPulse,
   maternity: Hospital,
   pediatrics: Syringe,

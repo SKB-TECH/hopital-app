@@ -1,5 +1,6 @@
 "use client";
 
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ArrowDown, ArrowUp, ArrowUpDown, Image, Search } from "lucide-react";
@@ -7,10 +8,12 @@ import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
 import { ImagingImagePanel } from "@/components/hospital/resource-console/ImagingImagePanel";
 import { ResizableTable } from "@/components/ui/resizable-table";
+import { OfflineLabCollection } from "./OfflineLabCollection";
+import { OfflineLabResult } from "./OfflineLabResult";
 import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
-export function PatientRecordTable({ title, rows, billing, imaging, laboratory, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; laboratory?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
-  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType" && !["localFileStatus", "localExamStart", "canStartOffline"].includes(column));
+export function PatientRecordTable({ title, rows, billing, imaging, laboratory, labValidation, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; laboratory?: boolean; labValidation?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
+  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType" && !["localFileStatus", "localExamStart", "canStartOffline", "canReportOffline", "localExamReport", "canEnterOfflineResult", "canCollectOffline", "localLabCollection", "recordedTestCodes", "localLabResults", "canValidateOffline", "localValidation", "canAttachOfflineImage", "localExamImage", "storage", "localDocumentStatus"].includes(column));
   const [examsQueued, setExamsQueued] = useState<string[]>([]);
   const [examSaving, setExamSaving] = useState<string>();
   async function startExam(id: string) {
@@ -26,6 +29,45 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
       setExamSaving(undefined);
     }
   }
+  const [validationId, setValidationId] = useState<string>();
+  const [validationSaving, setValidationSaving] = useState(false);
+  const [validationsQueued, setValidationsQueued] = useState<string[]>([]);
+  async function queueValidation() {
+    const local = (window as Window & { doclynEmbedded?: { validateLabResult(id: string): Promise<boolean>; validateImagingExam(id: string): Promise<boolean> } }).doclynEmbedded;
+    if (!local || !validationId || validationSaving) return;
+    setValidationSaving(true);
+    try {
+      if (!await (imaging ? local.validateImagingExam(validationId) : local.validateLabResult(validationId))) throw new Error();
+      setValidationsQueued((queued) => [...queued, validationId]);
+      setValidationId(undefined);
+    } catch {
+      toast.error("Impossible d’enregistrer la validation sur ce poste.");
+    } finally {
+      setValidationSaving(false);
+    }
+  }
+
+  const [reportOrderId, setReportOrderId] = useState<string>();
+  const [reportText, setReportText] = useState("");
+  const [reportSaving, setReportSaving] = useState(false);
+  const [queuedReports, setQueuedReports] = useState<Record<string, string>>({});
+
+  async function saveReport() {
+    const local = (window as Window & { doclynEmbedded?: { saveImagingReport(id: string, text: string): Promise<boolean> } }).doclynEmbedded;
+    if (!reportOrderId || !local || !reportText.trim() || reportSaving) return;
+    setReportSaving(true);
+    try {
+      if (!await local.saveImagingReport(reportOrderId, reportText)) throw new Error();
+      setQueuedReports((reports) => ({ ...reports, [reportOrderId]: reportText.trim() }));
+      setReportOrderId(undefined);
+      setReportText("");
+    } catch {
+      toast.error("Impossible d’enregistrer le compte rendu sur ce poste.");
+    } finally {
+      setReportSaving(false);
+    }
+  }
+
   const [imageSelection, setImageSelection] = useState<string>();
   const [query, setQuery] = useState("");
   const [invoiceSelection, setInvoiceSelection] = useState<{ row: any; title: string } | null>(null);
@@ -45,7 +87,8 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
 
   async function downloadFile(row: { id: string; invoiceNumber?: string; title?: string }, isDocument = false) {
     if (!offlineUserId && !embedded) {
-      window.open(`/api/proxy/api/v1/billing/invoices/${row.id}/pdf`, "_blank", "noopener,noreferrer");
+      const path = isDocument ? `emr/documents/${row.id}/attachment` : `billing/invoices/${row.id}/pdf`;
+      window.open(`/api/proxy/api/v1/${path}`, "_blank", "noopener,noreferrer");
       return;
     }
     try {
@@ -112,6 +155,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
                 {billing && <th scope="col" className="w-12"><span className="sr-only">{locale === "en" ? "Selection" : "Sélection"}</span></th>}
                 {imaging && <th scope="col">Image de l’examen</th>}
                 {(imaging || laboratory) && embedded && <th scope="col">Prise en charge</th>}
+                {labValidation && <th scope="col">Validation biologique</th>}
                 {documentAttachments && <th scope="col">Pièce jointe</th>}
                 {columns.map((column) => {
                   const active = sortColumn === column;
@@ -129,7 +173,12 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
                 <tr key={row.id} className={invoice === row || exam === row ? "bg-primary/10" : undefined}>
                   {billing && <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={locale === "en" ? `Select invoice ${index + 1}` : `Sélectionner la facture ${index + 1}`} checked={invoice === row} onChange={(event) => setInvoiceSelection(event.target.checked ? { row, title } : null)} /></td>}
                   {imaging && <td>
-                    {row.hasExamImage === false ? <span className="text-muted-foreground">Aucune image jointe</span>
+                    {(row.localExamImage || (embedded && row.canAttachOfflineImage === true)) ? (
+                      <button type="button" aria-expanded={exam?.id === row.id} onClick={() => setImageSelection(exam?.id === row.id ? undefined : row.id)}
+                        className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">
+                        {row.localExamImage ? "Voir l’image locale" : "Joindre une image"}
+                      </button>
+                    ) : row.hasExamImage === false ? <span className="text-muted-foreground">Aucune image jointe</span>
                       : row.localFileStatus === "missing" || row.localFileStatus === "none" ? <span className="text-muted-foreground">Image indisponible hors connexion</span> : (
                       <button type="button" aria-expanded={exam?.id === row.id}
                         onClick={() => setImageSelection(exam?.id === row.id ? undefined : row.id)}
@@ -144,8 +193,36 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
                       : row.localExamStart || examsQueued.includes(row.id) ? <span className="text-muted-foreground">En attente de transmission</span>
                       : row.canStartOffline === true && <button type="button" disabled={Boolean(examSaving)}
                         onClick={() => void startExam(row.id)} className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">{laboratory ? "Démarrer l’analyse" : "Démarrer l’examen"}</button>}
+                    {imaging && row.status !== "VALIDATED" && (row.localValidation || validationsQueued.includes(row.id) ? (
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        {row.localValidation === "failed" ? "Validation à vérifier" : "Validation en attente de transmission"}
+                      </p>
+                    ) : row.canValidateOffline === true && (
+                      <button type="button" onClick={() => setValidationId(row.id)}
+                        className="mt-2 block rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">Valider la demande</button>
+                    ))}
+                    {imaging && (row.localExamReport || (queuedReports[row.id] && row.canReportOffline === true)) ? (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer font-medium">{row.localExamReport?.status === "failed"
+                          ? "Compte rendu à vérifier" : "Compte rendu en attente de transmission"}</summary>
+                        <p className="whitespace-pre-wrap break-words">{row.localExamReport?.text ?? queuedReports[row.id]}</p>
+                      </details>
+                    ) : imaging && row.canReportOffline === true && (
+                      <button type="button" onClick={() => { setReportOrderId(row.id); setReportText(""); }}
+                        className="mt-2 block rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">Rédiger le compte rendu</button>
+                    )}
+                    {laboratory && <><OfflineLabCollection order={row} /><OfflineLabResult order={row} /></>}
                   </td>}
-                  {documentAttachments && <td>{!row.fileId ? <span className="text-muted-foreground">Aucun fichier joint</span>
+                  {labValidation && <td>
+                    {row.localValidation === "failed" ? <span className="text-destructive">À vérifier</span>
+                      : row.localValidation || validationsQueued.includes(row.id) ? <span>En attente de transmission</span>
+                      : <button type="button" className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted"
+                        onClick={() => setValidationId(row.id)}>Valider le résultat</button>}
+                  </td>}
+                  {documentAttachments && <td>{row.localDocumentStatus && <p className="mb-1 text-sm text-muted-foreground">
+                    {row.localDocumentStatus === "failed" ? "Transmission à vérifier" : "En attente de transmission"}
+                  </p>}
+                    {!row.fileId && row.content?.storage !== "doclyn" ? <span className="text-muted-foreground">{row.content?.fileId ? "Disponible dans Documents médicaux" : "Aucun fichier joint"}</span>
                     : row.localFileStatus === "missing" ? <span className="text-muted-foreground">Fichier indisponible hors connexion</span>
                     : <button type="button" onClick={() => void downloadFile(row, true)}
                       className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">Télécharger</button>}</td>}
@@ -158,15 +235,52 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
                   ))}
                 </tr>
               ))}
-              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0) + ((imaging || laboratory) && embedded ? 1 : 0) + (documentAttachments ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
+              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0) + ((imaging || laboratory) && embedded ? 1 : 0) + (documentAttachments ? 1 : 0) + (labValidation ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
             </tbody>
           </ResizableTable>
         </div>
       ) : (
         <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{unavailable ? (locale === "en" ? "This section is unavailable." : "Cette section est indisponible.") : (locale === "en" ? "No data." : "Aucune donnée.")}</p>
       )}
+      <AlertDialog open={Boolean(validationId)}>
+        <AlertDialogContent data-doclyn-unsaved-input={validationId ? "" : undefined}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{imaging ? "Confirmer la validation d’imagerie" : "Confirmer la validation biologique"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              La validation sera transmise à la reconnexion et prendra effet après les contrôles du serveur.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <button type="button" disabled={validationSaving} onClick={() => setValidationId(undefined)}
+              className="rounded-md border border-input px-3 py-2 text-sm">Annuler</button>
+            <button type="button" disabled={validationSaving} onClick={() => void queueValidation()}
+              className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">Confirmer la validation</button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={Boolean(reportOrderId)}>
+        <AlertDialogContent data-doclyn-unsaved-input={reportOrderId && (reportText.trim() || reportSaving) ? "" : undefined}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Compte rendu d’imagerie</AlertDialogTitle>
+            <AlertDialogDescription>Le compte rendu sera transmis automatiquement à la reconnexion.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <label className="grid gap-2 text-sm font-medium">
+            Compte rendu
+            <textarea autoFocus rows={8} maxLength={8000} disabled={reportSaving} value={reportText}
+              onChange={(event) => setReportText(event.target.value)} className="rounded-md border border-input bg-background p-3" />
+          </label>
+          <AlertDialogFooter>
+            <button type="button" disabled={reportSaving} onClick={() => { setReportOrderId(undefined); setReportText(""); }}
+              className="rounded-md border border-input px-3 py-2 text-sm">Annuler</button>
+            <button type="button" disabled={reportSaving || !reportText.trim()} onClick={() => void saveReport()}
+              className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">Enregistrer sur ce poste</button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {exam && <div className="mt-4">
-        <ImagingImagePanel key={exam.id} orderId={exam.id} canUpload={false} offlineUserId={offlineUserId} embedded={embedded} expectedImage={exam.hasExamImage === true} />
+        <ImagingImagePanel key={exam.id} orderId={exam.id} canUpload={embedded === true && exam.canAttachOfflineImage === true && !exam.localExamImage}
+          offlineUserId={offlineUserId} embedded={embedded} expectedImage={exam.hasExamImage === true || Boolean(exam.localExamImage)}
+          queuedStatus={exam.localExamImage} />
       </div>}
     </div>
   );

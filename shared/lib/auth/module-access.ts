@@ -55,12 +55,12 @@ const READ_ONLY_MODULES: Partial<Record<HospitalRole, readonly string[]>> = {
   RECEPTIONIST: ["insurance"],
   CASHIER: ["patients", "insurance"],
   PHARMACIST: ["patients", "inventory"],
-  NURSE: ["patients", "appointments", "admissions", "pharmacy"],
-  MIDWIFE: ["patients", "admissions", "pharmacy"],
+  NURSE: ["patients", "appointments", "admissions"],
+  MIDWIFE: ["patients", "admissions"],
   LAB_TECHNICIAN: ["patients"],
   BIOLOGIST: ["patients"],
   RADIOLOGIST: ["patients"],
-  STOREKEEPER: ["procurement", "pharmacy"],
+  STOREKEEPER: ["procurement"],
 };
 
 const ROLE_ALIASES: Record<string, HospitalRole> = {
@@ -80,24 +80,24 @@ export const ROLE_MODULE_ACCESS: Record<HospitalRole, string[]> = {
   SUPER_ADMIN: ALL_MODULES,
   HOSPITAL_ADMIN: ALL_MODULES,
   DIRECTOR: ["reports", "patients", "admissions", "billing", "accounting", "hr", "inventory", "logistics", "procurement"],
-  MEDICAL_DIRECTOR: ["reports", "patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "pharmacy", "maternity", "pediatrics", "icu", "blood-bank"],
-  DOCTOR: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "pharmacy", "maternity", "pediatrics", "icu", "blood-bank"],
-  GENERAL_PRACTITIONER: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "pharmacy", "icu"],
-  GYNECOLOGIST: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "pharmacy", "maternity", "icu", "blood-bank"],
-  OBSTETRICIAN: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "pharmacy", "maternity", "pediatrics", "icu", "blood-bank"],
-  PEDIATRICIAN: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "pharmacy", "pediatrics", "icu"],
-  SURGEON: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "pharmacy", "icu", "blood-bank"],
-  NURSE: ["patients", "appointments", "emergencies", "admissions", "nursing", "maternity", "pediatrics", "pharmacy", "icu"],
-  MIDWIFE: ["patients", "appointments", "emergencies", "admissions", "nursing", "maternity", "pediatrics", "pharmacy"],
+  MEDICAL_DIRECTOR: ["reports", "patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "maternity", "pediatrics", "icu", "blood-bank"],
+  DOCTOR: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "maternity", "pediatrics", "icu", "blood-bank"],
+  GENERAL_PRACTITIONER: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "icu"],
+  GYNECOLOGIST: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "maternity", "icu", "blood-bank"],
+  OBSTETRICIAN: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "maternity", "pediatrics", "icu", "blood-bank"],
+  PEDIATRICIAN: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "technical-platform", "laboratory", "imaging", "pediatrics", "icu"],
+  SURGEON: ["patients", "emr", "consultations", "appointments", "emergencies", "admissions", "nursing", "surgery", "technical-platform", "laboratory", "imaging", "icu", "blood-bank"],
+  NURSE: ["patients", "appointments", "emergencies", "admissions", "nursing", "maternity", "pediatrics", "icu"],
+  MIDWIFE: ["patients", "appointments", "emergencies", "admissions", "nursing", "maternity", "pediatrics"],
   RECEPTIONIST: ["patients", "reception", "appointments", "admissions", "insurance"],
   LAB_TECHNICIAN: ["patients", "technical-platform", "laboratory"],
   BIOLOGIST: ["patients", "technical-platform", "laboratory"],
   RADIOLOGIST: ["patients", "technical-platform", "imaging"],
-  PHARMACIST: ["patients", "pharmacy", "inventory"],
+  PHARMACIST: ["patients", "inventory"],
   CASHIER: ["patients", "billing", "insurance"],
   ACCOUNTANT: ["billing", "insurance", "accounting", "reports"],
   HR: ["hr", "reports"],
-  STOREKEEPER: ["inventory", "logistics", "procurement", "pharmacy"],
+  STOREKEEPER: ["inventory", "logistics", "procurement"],
   AUDITOR: ["reports", "billing", "accounting", "inventory", "logistics", "administration"],
   MEDICAL_RECORDS_OFFICER: ["patients", "emr", "reports"],
   PATIENT: [],
@@ -151,7 +151,7 @@ export function getModuleAssignments(user: any): ModulePermissionAssignment[] {
 }
 
 export function hasHospitalModulePermission(user: any, moduleKey?: string, resourceKey?: string | null, action: ModulePermissionAction = "VIEW") {
-  if (!moduleKey) return false;
+  if (!moduleKey || moduleKey === "pharmacy") return false;
   const roles = getUserRoles(user);
   if (moduleKey === "administration" && resourceKey === "specialty-settings") return roles.includes("HOSPITAL_ADMIN");
   if (HOSPITAL_SPECIALTY_KEYS.has(moduleKey) &&
