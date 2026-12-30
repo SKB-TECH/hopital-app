@@ -55,6 +55,8 @@ if (location.origin === 'https://doclyn.app' || location.origin === 'https://www
 if (location.protocol === 'http:' && location.hostname === '127.0.0.1'
     && /^\/(fr|en)\/desktop\/(?:lists|cashier|consultations|patients(?:\/[a-f0-9-]{36})?)$/i.test(location.pathname)) {
   contextBridge.exposeInMainWorld('doclynEmbedded', {
+    saveImagingReport: (id, report) => ipcRenderer.invoke('doclyn-embedded:save-imaging-report', id, report),
+    startExam: (id, section) => ipcRenderer.invoke('doclyn-embedded:start-exam', id, section),
     registerPatient: () => ipcRenderer.invoke('doclyn-embedded:register-patient'),
     consultationQueue: () => ipcRenderer.invoke('doclyn-embedded:consultation-queue'),
     startConsultation: (id, notes, exams) => ipcRenderer.invoke('doclyn-embedded:start-consultation', id, notes, exams),

@@ -26,8 +26,24 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Installer les dépendances Desktop
         run: npm ci
+      - name: Vérifier SQLite et la synchronisation hors connexion
+        run: node --test tests/offline-store.test.mjs
       - name: Générer l’installateur Windows
         run: npm run make:windows
+      - name: Vérifier le contenu du paquet Windows
+        shell: pwsh
+        run: |
+          $app = Join-Path 'out' 'Doclyn-win32-x64'
+          $expected = @(
+            (Join-Path $app 'Doclyn.exe'),
+            (Join-Path $app 'resources/app.asar'),
+            (Join-Path $app 'resources/.desktop-frontend/server.js')
+          )
+          foreach ($path in $expected) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Fichier requis manquant dans le paquet Windows : $path"
+            }
+          }
       - name: Mettre à disposition l’installateur
         uses: actions/upload-artifact@v4
         with:

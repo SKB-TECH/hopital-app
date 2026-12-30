@@ -146,6 +146,8 @@ function createWindow() {
 
   const embeddedHandlers = {
     'read-patient': ['patient', (view) => offline.readLocalPatient(view.patientId)],
+    'start-exam': ['patient', (view, id, section) => offline.queueExamOperation(view.patientId, id, section)],
+    'save-imaging-report': ['patient', (view, id, report) => offline.queueExamOperation(view.patientId, id, 'imaging', report)],
     'exam-image': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readExamImage(view.patientId, id) : null],
     'invoice-pdf': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readInvoicePdf(view.patientId, id) : null],
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],

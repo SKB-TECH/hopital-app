@@ -231,6 +231,13 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
     return row ? decrypt(row.payload) : null;
   }
 
+  function listPatientFileKeys(owner, patientId, time) {
+    if (!available()) return [];
+    return open().prepare(`SELECT order_id FROM local_patient_files
+      WHERE owner_id=? AND organization_id=? AND patient_id=? AND expires_at>?`)
+      .all(owner.ownerId, owner.organizationId, patientId, time).map(({ order_id }) => order_id);
+  }
+
   function writePatientFile(owner, patientId, fileKey, image, time, expiresAt) {
     const db = open();
     transaction(db, () => {
@@ -270,5 +277,5 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
     database = undefined;
   }
 
-  return { available, read, readDownloadedTable, readPatientHistory, writePatientHistory, clearPatientHistory, readPatientFile, writePatientFile, removePatientFile, write, close };
+  return { available, read, readDownloadedTable, readPatientHistory, writePatientHistory, clearPatientHistory, readPatientFile, listPatientFileKeys, writePatientFile, removePatientFile, write, close };
 }

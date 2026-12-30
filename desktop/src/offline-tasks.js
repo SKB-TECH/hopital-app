@@ -11,12 +11,15 @@ const patientHistoryEndpoints = {
   consultations: ['/consultations', ['createdAt', 'practitionerName', 'chiefComplaint', 'assessment', 'plan', 'status']],
   prescriptions: ['/prescriptions', ['createdAt', 'prescriberName', 'status', 'items']],
   admissions: ['/admissions', ['admittedAt', 'dischargedAt', 'wardName', 'roomNumber', 'bedCode', 'status']],
-  lab: ['/laboratory/orders', ['createdAt', 'tests', 'orderedByName', 'status']],
+  lab: ['/laboratory/orders', ['createdAt', 'tests', 'orderedByName', 'status', 'version', 'canStartOffline']],
   labResults: ['/laboratory/results', ['testCode', 'result', 'referenceRange', 'validatedAt']],
-  imaging: ['/imaging/orders', ['createdAt', 'modality', 'bodyPart', 'orderedByName', 'report', 'status', 'hasExamImage']],
+  imaging: ['/imaging/orders', ['createdAt', 'modality', 'bodyPart', 'orderedByName', 'report', 'status', 'hasExamImage', 'version', 'canStartOffline', 'canReportOffline']],
   documents: ['/emr/documents', ['issuedAt', 'title', 'type', 'status']],
   billing: ['/billing/invoices', ['issuedAt', 'invoiceNumber', 'total', 'balanceDue', 'currency', 'status']],
 };
+
+const unavailableInvoiceStatuses = ['DRAFT', 'CANCELLED', 'VOID'];
+const patientFileLimit = 12;
 
 const documentAttachmentTypes = new Set([
   'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain', 'application/dicom',
@@ -48,17 +51,18 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   let nextDirectoryRefresh = 0;
   let nextHistoryRefresh = 0;
   let historyOffset = 0;
+  let historyNeedsRetry = false;
 
   const store = createOfflineStore({ legacyFile: file, databaseFile, safeStorage });
   const { available: secureStorageAvailable, read, write } = store;
 
-  async function request(path, body) {
+  async function request(path, body, method = 'POST') {
     return fetch(`${origin}${api}${path}`, {
       credentials: 'include',
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
-      ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) }),
+      ...(body && { method, headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) }),
     });
   }
 
@@ -319,17 +323,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
 
   async function prepareExamImage(owner, patientId, order, revision) {
     if (!/^[a-f0-9-]{36}$/i.test(order.id)) return;
-    if (order.hasExamImage === false) {
-      store.removePatientFile(owner, order.id);
-      return;
-    }
-    if (order.hasExamImage !== true) return;
     await preparePatientFile(owner, patientId, order.id, `/imaging/orders/${order.id}/exam-image`,
       ['image/jpeg', 'image/png'], 3000000, revision);
   }
 
   async function prepareInvoicePdf(owner, patientId, invoice, revision) {
-    if (!/^[a-f0-9-]{36}$/i.test(invoice.id) || ['DRAFT', 'CANCELLED', 'VOID'].includes(invoice.status)) return;
+    if (!/^[a-f0-9-]{36}$/i.test(invoice.id) || unavailableInvoiceStatuses.includes(invoice.status)) return;
     await preparePatientFile(owner, patientId, `invoice:${invoice.id}`, `/billing/invoices/${invoice.id}/pdf`,
       ['application/pdf'], 8000000, revision);
   }
@@ -343,6 +342,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       store.removePatientFile(owner, key);
       return;
     }
+    if (metadata.status === 429 || metadata.status >= 500) throw new Error('Métadonnées du fichier temporairement indisponibles.');
     if (!metadata.ok) return;
     const { file, url } = await metadata.json();
     if (file?.id !== document.fileId || file.patientId !== patientId || file.organizationId !== owner.organizationId
@@ -370,6 +370,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       store.removePatientFile(owner, fileKey);
       return;
     }
+    if (response.status === 429 || response.status >= 500) throw new Error('Fichier patient temporairement indisponible.');
     const reportedType = response.headers.get('content-type')?.split(';')[0];
     const type = binaryType && reportedType === 'application/octet-stream' ? binaryType : reportedType;
     if (!response.ok || !types.includes(type) || Number(response.headers.get('content-length')) > maxBytes) return;
@@ -414,7 +415,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const state = read();
     if (userId !== undefined && state?.ownerId !== userId) return null;
     const record = readPreparedPatient(state, patientId);
-    if (!record?.history.billing?.rows.some((row) => row.id === invoiceId && !['DRAFT', 'CANCELLED', 'VOID'].includes(row.status))) return null;
+    if (!record?.history.billing?.rows.some((row) => row.id === invoiceId && !unavailableInvoiceStatuses.includes(row.status))) return null;
     return store.readPatientFile(state, patientId, `invoice:${invoiceId}`, now());
   }
 
@@ -466,15 +467,21 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           }
           if (revision !== sessionRevision) return;
           store.writePatientHistory(state, item.id, history);
-          for (const order of history.imaging?.rows.slice(0, 12) ?? []) {
+          const imaging = history.imaging?.rows ?? [];
+          for (const order of imaging) {
+            if (order.hasExamImage === false) store.removePatientFile(state, order.id);
+          }
+          const imagingWithFiles = imaging.filter(({ hasExamImage }) => hasExamImage === true);
+          for (const order of imagingWithFiles.slice(0, patientFileLimit)) {
             if (revision !== sessionRevision) return;
             try { await prepareExamImage(state, item.id, order, revision); } catch { incomplete++; }
           }
-          for (const invoice of history.billing?.rows.slice(0, 12) ?? []) {
+          const issuedInvoices = history.billing?.rows.filter(({ status }) => !unavailableInvoiceStatuses.includes(status)) ?? [];
+          for (const invoice of issuedInvoices.slice(0, patientFileLimit)) {
             if (revision !== sessionRevision) return;
             try { await prepareInvoicePdf(state, item.id, invoice, revision); } catch { incomplete++; }
           }
-          for (const document of history.documents?.rows.filter(({ fileId }) => fileId).slice(0, 12) ?? []) {
+          for (const document of history.documents?.rows.filter(({ fileId }) => fileId).slice(0, patientFileLimit) ?? []) {
             if (revision !== sessionRevision) return;
             try { await prepareDocumentAttachment(state, item.id, document, revision); } catch { incomplete++; }
           }
@@ -493,7 +500,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   function readPortalPatient(userId, patientId) {
     const state = read();
     if (state?.ownerId !== userId) return null;
-    return readPreparedPatient(state, patientId);
+    return readPreparedPatient(state, patientId, true);
   }
 
   function readLocalPatientDirectory() {
@@ -506,7 +513,30 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   }
 
   function readLocalPatient(patientId) {
-    return readPreparedPatient(read(), patientId);
+    return readPreparedPatient(read(), patientId, true);
+  }
+
+  function queueExamOperation(patientId, orderId, section, report) {
+    if (section !== 'imaging' && section !== 'lab') throw new Error('Type d’examen invalide.');
+    const writingReport = report !== undefined;
+    if (writingReport && (section !== 'imaging' || typeof report !== 'string' || !report.trim() || report.length > 8000)) {
+      throw new Error('Le compte rendu est requis et limité à 8 000 caractères.');
+    }
+    const kind = writingReport ? 'imaging-report' : section === 'lab' ? 'lab-start' : 'imaging-start';
+    const expectedStatus = writingReport ? 'IN_PROGRESS' : section === 'lab' ? 'COLLECTED' : 'ORDERED';
+    const state = read();
+    const record = readPreparedPatient(state, patientId);
+    const order = record?.history[section]?.rows.find(({ id }) => id === orderId);
+    if (!(writingReport ? order?.canReportOffline : order?.canStartOffline) || order.status !== expectedStatus || !Number.isSafeInteger(order.version)
+      || !/^[a-f0-9-]{36}$/i.test(orderId) || state.pending.length >= 200
+      || state.pending.some((item) => item.kind === kind && item.orderId === orderId)) {
+      throw new Error('Cette demande d’examen ne peut pas être prise en charge depuis la copie locale.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind, status: 'pending', patientId, orderId, version: order.version,
+      ...(writingReport && { report: report.trim() }),
+    }] });
+    return true;
   }
 
   function readLocalPatientConsultations(patientId) {
@@ -517,7 +547,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return readPreparedPatient(read(), patientId)?.history ?? {};
   }
 
-  function readPreparedPatient(state, patientId) {
+  function readPreparedPatient(state, patientId, includeFileAvailability = false) {
     const time = now();
     if (!state || !(time < state.verifiedUntil)
         || !state.patientIndexEnabled || !(time < state.patientIndex?.verifiedUntil)) return null;
@@ -533,6 +563,27 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       listKey === tableScope(`patient-consultations:${patientId}`, 100, [])) ?? null;
     const history = Object.fromEntries(Object.entries(store.readPatientHistory(state, patientId) ?? {})
       .filter(([, section]) => section.savedAt <= time && time - section.savedAt < lease));
+    if (includeFileAvailability) {
+      const files = new Set(store.listPatientFileKeys(state, patientId, time));
+      const keys = {
+        lab: () => null,
+        imaging: (row) => row.hasExamImage === true ? row.id : null,
+        billing: (row) => unavailableInvoiceStatuses.includes(row.status) ? null : `invoice:${row.id}`,
+        documents: (row) => !row.fileId ? null : row.contentType ? `document:${row.id}:${row.fileId}` : `document:${row.id}`,
+      };
+      for (const [section, key] of Object.entries(keys)) {
+        if (!history[section]) continue;
+        history[section] = { ...history[section], rows: history[section].rows.map((row) => {
+          const fileKey = key(row);
+          const kind = section === 'lab' ? 'lab-start' : 'imaging-start';
+          const pending = ['imaging', 'lab'].includes(section) && state.pending.find((item) =>
+            item.kind === kind && item.patientId === patientId && item.orderId === row.id);
+          const report = section === 'imaging' && state.pending.find((item) =>
+            item.kind === 'imaging-report' && item.patientId === patientId && item.orderId === row.id);
+          return { ...row, ...(report && { localExamReport: { status: report.status, text: report.report } }), ...(pending && { localExamStart: pending.status }), localFileStatus: !fileKey ? 'none' : files.has(fileKey) ? 'available' : 'missing' };
+        }) };
+      }
+    }
     const patientSummary = summary?.rows.find(({ id }) => id === patientId);
     if (!patientSummary) return { identity, summary: null, generatedAt: undefined, stays, staysGeneratedAt, consultations, history };
     const { latestVitals, ...clinical } = patientSummary;
@@ -1105,6 +1156,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     nextDirectoryRefresh = 0;
     nextHistoryRefresh = 0;
     historyOffset = 0;
+    historyNeedsRetry = false;
     store.clearPatientHistory();
     const state = read();
     if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
@@ -1264,6 +1316,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       nextDirectoryRefresh = 0;
       nextHistoryRefresh = 0;
       historyOffset = 0;
+      historyNeedsRetry = false;
     }
 
     let supportsVitals = initial.nursingIndex?.supportsVitals === true;
@@ -1455,12 +1508,15 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const isServiceRequest = item.kind === 'service-request';
       const isCashPayment = item.kind === 'cash-payment';
       const isConsultationStart = item.kind === 'consultation-start';
+      const isImagingReport = item.kind === 'imaging-report';
+      const examSection = item.kind === 'lab-start' ? 'lab' : isImagingReport || item.kind === 'imaging-start' ? 'imaging' : null;
       const withVitals = isNote && Object.keys(item.vitals ?? {}).length > 0;
       if (withVitals && !supportsVitals) {
         issue = 'Des constantes restent en attente. Doclyn réessaiera automatiquement.';
         continue;
       }
       const path = isConsultationStart ? `/consultations/from-service-request/${encodeURIComponent(item.chargeId)}`
+        : examSection ? `/${examSection === 'lab' ? 'laboratory' : 'imaging'}/orders/${encodeURIComponent(item.orderId)}/offline-${isImagingReport ? 'report' : 'start'}`
         : isCashPayment ? `/billing/invoices/${encodeURIComponent(item.payment.invoiceId)}/close-payment`
         : isServiceRequest ? '/pricing/service-requests/offline' : isBooking ? '/appointments/book/offline' : isRegistration ? '/patients/offline-registration'
         : isAlertRead ? `/workspace/notifications/${encodeURIComponent(item.alertId)}/offline-read`
@@ -1469,8 +1525,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           : isMessage ? '/workspace/messages/offline' : isNote ? '/nursing/notes/offline' : isEvent ? '/workspace/calendar' : '/workspace/tasks';
       const result = await request(path, {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
-      });
+        ...(examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
+      }, examSection ? 'PATCH' : 'POST');
       const acknowledgement = result.ok ? await result.json() : null;
       const saved = acknowledgement?.id === (isAlertRead ? item.alertId : isCompletion ? item.taskId : item.id);
       if (revision !== sessionRevision) return;
@@ -1487,6 +1543,18 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       if (saved) {
         const state = read();
+        if (examSection) {
+          const history = store.readPatientHistory(state, item.patientId);
+          if (history?.[examSection]) {
+            const update = isImagingReport ? { report: acknowledgement.report, canReportOffline: false }
+              : { status: 'IN_PROGRESS', canStartOffline: false };
+            history[examSection].rows = history[examSection].rows.map((row) => row.id === item.orderId
+              ? { ...row, ...update } : row);
+            store.writePatientHistory(state, item.patientId, history);
+          }
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id) });
+          continue;
+        }
         if (isConsultationStart) {
           const queue = state.consultationQueue;
           write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id),
@@ -1560,7 +1628,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             tasks: state.tasks.some(({ id }) => id === item.id) ? state.tasks : [serverRow, ...state.tasks].slice(0, 100),
           }),
         });
-      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart) && result.status === 404)) {
+      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart || examSection) && result.status === 404)) {
         let consultationReason;
         if (isConsultationStart) {
           const failure = await result.json().catch(() => null);
@@ -1604,11 +1672,20 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const state = read();
       if (issue || !state?.automaticSetup || !(now() < state.verifiedUntil) || !state.patientIndex?.rows.length) return;
       nextHistoryRefresh = now() + 4 * 60 * 60 * 1000;
+      const revision = sessionRevision;
       void preparePatientHistories({ offset: historyOffset, limit: 40 }).then(({ incomplete, nextOffset }) => {
+        if (revision !== sessionRevision) return;
         historyOffset = nextOffset;
-        if (nextOffset) nextHistoryRefresh = now() + 15000;
-        else if (incomplete) nextHistoryRefresh = now() + 15 * 60 * 1000;
-      }).catch(() => { nextHistoryRefresh = now() + 15 * 60 * 1000; });
+        historyNeedsRetry ||= incomplete > 0;
+        if (nextOffset) {
+          nextHistoryRefresh = now() + 15000;
+        } else if (historyNeedsRetry) {
+          nextHistoryRefresh = now() + 15 * 60 * 1000;
+          historyNeedsRetry = false;
+        }
+      }).catch(() => {
+        if (revision === sessionRevision) nextHistoryRefresh = now() + 15 * 60 * 1000;
+      });
     }).catch((failure) => {
       if (failure.status === 403) {
         lock();
@@ -1621,5 +1698,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

@@ -9,8 +9,23 @@ import { ImagingImagePanel } from "@/components/hospital/resource-console/Imagin
 import { ResizableTable } from "@/components/ui/resizable-table";
 import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
-export function PatientRecordTable({ title, rows, billing, imaging, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
-  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType");
+export function PatientRecordTable({ title, rows, billing, imaging, laboratory, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; laboratory?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
+  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType" && !["localFileStatus", "localExamStart", "canStartOffline"].includes(column));
+  const [examsQueued, setExamsQueued] = useState<string[]>([]);
+  const [examSaving, setExamSaving] = useState<string>();
+  async function startExam(id: string) {
+    const local = (window as Window & { doclynEmbedded?: { startExam(id: string, section: "lab" | "imaging"): Promise<boolean> } }).doclynEmbedded;
+    if (!local || examSaving) return;
+    setExamSaving(id);
+    try {
+      if (!await local.startExam(id, laboratory ? "lab" : "imaging")) throw new Error();
+      setExamsQueued((queued) => [...queued, id]);
+    } catch {
+      toast.error("Impossible d’enregistrer la prise en charge sur ce poste.");
+    } finally {
+      setExamSaving(undefined);
+    }
+  }
   const [imageSelection, setImageSelection] = useState<string>();
   const [query, setQuery] = useState("");
   const [invoiceSelection, setInvoiceSelection] = useState<{ row: any; title: string } | null>(null);
@@ -84,7 +99,11 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           {invoice && <div role="region" aria-label="Actions de la facture" className="flex flex-wrap items-center gap-3 border-b bg-muted/40 px-4 py-2 text-sm">
             <span className="font-semibold">{locale === "en" ? "1 invoice selected" : "1 facture sélectionnée"}</span>
-            <button type="button" onClick={() => void downloadFile(invoice)} className="rounded-md border bg-card px-3 py-1.5 font-medium hover:bg-muted">PDF</button>
+            {invoice.localFileStatus === "missing" ? <span className="text-muted-foreground">PDF indisponible hors connexion</span>
+              : invoice.localFileStatus === "none" ? <span className="text-muted-foreground">Aucun PDF disponible</span>
+              : <button type="button" onClick={() => void downloadFile(invoice)} className="rounded-md border bg-card px-3 py-1.5 font-medium hover:bg-muted">
+                {invoice.localFileStatus === "available" ? "Télécharger le PDF local" : "PDF"}
+              </button>}
             <button type="button" onClick={() => setInvoiceSelection(null)} className="ml-auto rounded-md px-2 py-1 hover:bg-muted">{locale === "en" ? "Clear selection" : "Désélectionner"}</button>
           </div>}
           <ResizableTable storageKey={`patient-record:${billing ? "selection:" : ""}${title}`} className="w-full min-w-[900px]">
@@ -92,6 +111,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
               <tr>
                 {billing && <th scope="col" className="w-12"><span className="sr-only">{locale === "en" ? "Selection" : "Sélection"}</span></th>}
                 {imaging && <th scope="col">Image de l’examen</th>}
+                {(imaging || laboratory) && embedded && <th scope="col">Prise en charge</th>}
                 {documentAttachments && <th scope="col">Pièce jointe</th>}
                 {columns.map((column) => {
                   const active = sortColumn === column;
@@ -109,7 +129,8 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
                 <tr key={row.id} className={invoice === row || exam === row ? "bg-primary/10" : undefined}>
                   {billing && <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={locale === "en" ? `Select invoice ${index + 1}` : `Sélectionner la facture ${index + 1}`} checked={invoice === row} onChange={(event) => setInvoiceSelection(event.target.checked ? { row, title } : null)} /></td>}
                   {imaging && <td>
-                    {row.hasExamImage === false ? <span className="text-muted-foreground">Aucune image jointe</span> : (
+                    {row.hasExamImage === false ? <span className="text-muted-foreground">Aucune image jointe</span>
+                      : row.localFileStatus === "missing" || row.localFileStatus === "none" ? <span className="text-muted-foreground">Image indisponible hors connexion</span> : (
                       <button type="button" aria-expanded={exam?.id === row.id}
                         onClick={() => setImageSelection(exam?.id === row.id ? undefined : row.id)}
                         className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 font-medium text-foreground hover:bg-muted">
@@ -117,8 +138,17 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
                       </button>
                     )}
                   </td>}
-                  {documentAttachments && <td>{row.fileId && <button type="button" onClick={() => void downloadFile(row, true)}
-                    className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">Télécharger</button>}</td>}
+                  {(imaging || laboratory) && embedded && <td>
+                    {row.localExamStart === "failed" ? <span className="text-destructive">Synchronisation à vérifier</span>
+                      : row.status === "IN_PROGRESS" ? <span className="text-muted-foreground">En cours</span>
+                      : row.localExamStart || examsQueued.includes(row.id) ? <span className="text-muted-foreground">En attente de transmission</span>
+                      : row.canStartOffline === true && <button type="button" disabled={Boolean(examSaving)}
+                        onClick={() => void startExam(row.id)} className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">{laboratory ? "Démarrer l’analyse" : "Démarrer l’examen"}</button>}
+                  </td>}
+                  {documentAttachments && <td>{!row.fileId ? <span className="text-muted-foreground">Aucun fichier joint</span>
+                    : row.localFileStatus === "missing" ? <span className="text-muted-foreground">Fichier indisponible hors connexion</span>
+                    : <button type="button" onClick={() => void downloadFile(row, true)}
+                      className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">Télécharger</button>}</td>}
                   {columns.map((column) => (
                     <td key={column} className="whitespace-normal break-words font-medium">
                       {typeof row[column] === "string" && isStatusField(column)
@@ -128,7 +158,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
                   ))}
                 </tr>
               ))}
-              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0) + (documentAttachments ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
+              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0) + ((imaging || laboratory) && embedded ? 1 : 0) + (documentAttachments ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
             </tbody>
           </ResizableTable>
         </div>

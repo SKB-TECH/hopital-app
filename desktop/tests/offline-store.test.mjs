@@ -215,11 +215,8 @@ test('charge uniquement le dossier local du patient affecté pendant la période
   assert.equal(offline.readPortalPatient('staff', 'p1'), null);
 });
 
-test('prépare les historiques de tous les patients du répertoire et isole les données par compte', async (t) => {
+test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQLite après redémarrage hors connexion', async (t) => {
   const options = fixture(t);
-  const store = createOfflineStore(options);
-  store.write({ ...oldState, patientIndexEnabled: true, verifiedUntil: 2000 });
-  store.close();
   const seenPatients = new Set();
   const examId = 'e004e142-e4bc-4512-b174-fe89be636c46';
   const image = Buffer.from('89504e470d0a1a0a00000000', 'hex');
@@ -229,13 +226,17 @@ test('prépare les historiques de tous les patients du répertoire et isole les 
   const documentFileId = 'e0defa76-7df3-41b9-9f2e-75ba4765fa00';
   const deliveryUrl = 'https://res.cloudinary.com/demo/raw/upload/document.pdf';
   let documentDownloads = 0;
+  let invoiceDownloads = 0;
+  let imagingSubmission;
+  let labSubmission;
+  const labOrderId = '308bc71a-f8ec-423a-889d-a330d751ba29';
   const dicomId = 'db2dbc24-0716-4c4c-ae27-c9aaf1d5797c';
   const dicomFileId = 'dd1fbfd1-f040-4770-a65d-bd0e00404dd6';
   const dicomUrl = 'https://res.cloudinary.com/demo/raw/upload/study.dcm';
   const dicom = Buffer.alloc(132);
   dicom.write('DICM', 128);
   let now = 1500;
-  const offline = createOfflineTasks({
+  const connected = createOfflineTasks({
     ...options, file: options.legacyFile, origin: 'https://example.test', now: () => now,
     fetch: async (url, options) => {
       if (url === deliveryUrl) {
@@ -266,16 +267,37 @@ test('prépare les historiques de tous les patients du répertoire et isole les 
         id: dicomId, patientId: searchParams.get('patientId'), title: 'DICOM fictif',
         content: { fileId: dicomFileId, contentType: 'application/dicom' },
       }], meta: { pages: 1 } });
-      if (pathname.endsWith(`/billing/invoices/${invoiceId}/pdf`)) return new Response(pdf, { headers: { 'Content-Type': 'application/pdf' } });
+      if (pathname.endsWith(`/billing/invoices/${invoiceId}/pdf`)) {
+        invoiceDownloads++;
+        if (invoiceDownloads === 1) return new Response(null, { status: 503 });
+        return new Response(pdf, { headers: { 'Content-Type': 'application/pdf' } });
+      }
       if (pathname.endsWith('/billing/invoices')) {
         if (searchParams.get('patientId') !== 'first') return new Response(null, { status: 403 });
-        return Response.json({ data: [{ id: invoiceId, patientId: 'first', invoiceNumber: 'INV-123', status: 'PAID' }], meta: { pages: 1 } });
+        return Response.json({ data: [
+          ...Array.from({ length: 12 }, (_, index) => ({ id: `draft-${index}`, patientId: 'first', status: 'DRAFT' })),
+          { id: invoiceId, patientId: 'first', invoiceNumber: 'INV-123', status: 'PAID' },
+        ], meta: { pages: 1 } });
+      }
+      if (pathname.endsWith(`/laboratory/orders/${labOrderId}/offline-start`)) {
+        assert.equal(options.method, 'PATCH');
+        labSubmission = JSON.parse(options.body);
+        return Response.json({ id: labSubmission.offlineId });
+      }
+      if (pathname.endsWith(`/imaging/orders/${examId}/offline-start`)) {
+        assert.equal(options.method, 'PATCH');
+        imagingSubmission = JSON.parse(options.body);
+        return Response.json({ id: imagingSubmission.offlineId });
       }
       if (pathname.endsWith(`/${examId}/exam-image`)) return new Response(image, { headers: { 'Content-Type': 'image/png' } });
       const patientId = searchParams.get('patientId');
+      if (!patientId) return new Response(null, { status: 403 });
       seenPatients.add(patientId);
       if (pathname.endsWith('/imaging/orders') && patientId === 'first') {
-        return Response.json({ data: [{ id: examId, patientId, hasExamImage: true }], meta: { pages: 1 } });
+        return Response.json({ data: [
+          ...Array.from({ length: 12 }, (_, index) => ({ id: `order-${index}`, patientId, hasExamImage: false })),
+          { id: examId, patientId, hasExamImage: true, canStartOffline: true, status: 'ORDERED', version: 2 },
+        ], meta: { pages: 1 } });
       }
       const page = Number(searchParams.get('page'));
       if (pathname.endsWith('/consultations')) return Response.json({
@@ -285,6 +307,15 @@ test('prépare les historiques de tous les patients du répertoire et isole les 
         ],
         meta: { pages: 2 },
       });
+      const sections = {
+        '/appointments': { id: 'appointment', reason: 'Suivi' },
+        '/prescriptions': { id: 'prescription', items: [{ medicationName: 'Produit fictif', dose: 'Dose fictive', instructions: 'Consigne fictive' }] },
+        '/admissions': { id: 'admission', wardName: 'Service fictif' },
+        '/laboratory/orders': { id: labOrderId, tests: [{ code: 'NFS', name: 'Numération sanguine' }],
+          status: patientId === 'first' ? 'COLLECTED' : 'ORDERED', canStartOffline: patientId === 'first', version: 3 },
+      };
+      const endpoint = Object.keys(sections).find((key) => pathname.endsWith(key));
+      if (endpoint && patientId) return Response.json({ data: [{ ...sections[endpoint], patientId }], meta: { pages: 1 } });
       if (pathname.endsWith('/laboratory/results')) return Response.json({ data: [
         { id: 'valid', patientId, validatedAt: '2026-12-30T12:00:00Z', result: { value: '8', unit: 'g/L', attachment: 'not copied' } },
         { id: 'draft', patientId, result: { value: '9' } },
@@ -292,19 +323,78 @@ test('prépare les historiques de tous les patients du répertoire et isole les 
       return Response.json({ data: [], meta: { pages: 0 } });
     },
   });
+  try {
+    await connected.synchronize(false);
+    const prepared = createOfflineStore(options);
+    try {
+      async function waitForCopy(isReady, message) {
+        const deadline = Date.now() + 3000;
+        while (!isReady()) {
+          assert.ok(Date.now() < deadline, message);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
+      await waitForCopy(() => prepared.readPatientHistory(oldState, 'second')?.labResults
+        && prepared.readPatientFile(oldState, 'first', `document:${dicomId}:${dicomFileId}`, now),
+      'La préparation automatique des deux dossiers doit aboutir');
+      const readInvoice = () => prepared.readPatientFile(oldState, 'first', `invoice:${invoiceId}`, now);
+      assert.equal(invoiceDownloads, 1);
+      assert.equal(readInvoice(), null);
+      now += 15 * 60 * 1000;
+      await connected.synchronize(false);
+      await waitForCopy(() => readInvoice()
+        && prepared.readPatientFile(oldState, 'first', `document:${dicomId}:${dicomFileId}`, now + 1)?.data
+        && prepared.readPatientHistory(oldState, 'second')?.labResults?.savedAt === now
+        && documentDownloads === 2,
+      'La facture doit être préparée automatiquement après une erreur temporaire');
+      assert.equal(invoiceDownloads, 2);
+      assert.throws(() => connected.queueExamOperation('second', examId, 'imaging'));
+      assert.equal(connected.queueExamOperation('first', examId, 'imaging'), true);
+      assert.throws(() => connected.queueExamOperation('first', examId, 'imaging'));
+      const pendingImaging = connected.readLocalPatient('first').history.imaging.rows.find(({ id }) => id === examId);
+      assert.equal(pendingImaging.localExamStart, 'pending');
+      assert.throws(() => connected.queueExamOperation('second', labOrderId, 'lab'));
+      assert.equal(connected.queueExamOperation('first', labOrderId, 'lab'), true);
+      assert.equal(connected.readLocalPatient('first').history.lab.rows[0].localExamStart, 'pending');
+      await connected.synchronize(false);
+      assert.equal(imagingSubmission.version, 2);
+      assert.equal(imagingSubmission.offlineOwnerId, 'staff');
+      assert.equal(labSubmission.version, 3);
+      assert.equal(labSubmission.offlineOwnerId, 'staff');
+    } finally {
+      prepared.close();
+    }
+  } finally {
+    connected.close();
+  }
+  let networkAttempts = 0;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => now,
+    fetch: async () => { networkAttempts++; throw new Error('Poste hors connexion'); },
+  });
   t.after(() => offline.close());
-  const outcome = await offline.preparePatientHistories();
-  assert.deepEqual(outcome, { patients: 2, sections: 17, incomplete: 0, truncated: false });
   assert.deepEqual([...seenPatients].sort(), ['first', 'second']);
   for (const patientId of seenPatients) {
     const history = offline.readLocalPatientHistory(patientId);
     assert.deepEqual(history.consultations.rows, [{ id: 'c1', status: 'OPEN' }, { id: 'c2', status: 'OPEN' }]);
-    assert.deepEqual(history.appointments.rows, []);
+    assert.equal(history.appointments.rows[0].reason, 'Suivi');
+    assert.deepEqual(history.prescriptions.rows[0].items, [{ medicationName: 'Produit fictif', dose: 'Dose fictive', instructions: 'Consigne fictive' }]);
+    assert.equal(history.admissions.rows[0].wardName, 'Service fictif');
+    assert.deepEqual(history.lab.rows[0].tests, [{ name: 'Numération sanguine', code: 'NFS' }]);
+    assert.equal(history.lab.rows[0].status, patientId === 'first' ? 'IN_PROGRESS' : 'ORDERED');
+    assert.equal(history.documents.rows[0].title, 'Document fictif');
     assert.deepEqual(history.labResults.rows, [
       { id: 'valid', validatedAt: '2026-12-30T12:00:00Z', result: { value: '8', unit: 'g/L' } },
     ]);
-    assert.equal(history.billing?.rows[0].id, patientId === 'first' ? invoiceId : undefined);
+    assert.equal(history.billing?.rows.find(({ status }) => status === 'PAID')?.id, patientId === 'first' ? invoiceId : undefined);
   }
+  const firstRecord = offline.readLocalPatient('first');
+  const localExam = firstRecord.history.imaging.rows.find(({ id }) => id === examId);
+  assert.equal(localExam.localFileStatus, 'available');
+  assert.equal(localExam.status, 'IN_PROGRESS');
+  assert.equal(firstRecord.history.billing.rows.find(({ id }) => id === invoiceId).localFileStatus, 'available');
+  assert.equal(firstRecord.history.documents.rows[0].localFileStatus, 'available');
+  assert.equal(offline.readPortalPatient('staff', 'second').history.documents.rows[0].localFileStatus, 'missing');
   assert.equal(offline.readPortalPatient('other', 'first'), null);
   assert.deepEqual(offline.readExamImage('first', examId, 'staff'), { type: 'image/png', data: image.toString('base64') });
   assert.equal(offline.readExamImage('second', examId, 'staff'), null);
@@ -312,12 +402,14 @@ test('prépare les historiques de tous les patients du répertoire et isole les 
   assert.deepEqual(offline.readInvoicePdf('first', invoiceId, 'staff'), { type: 'application/pdf', data: pdf.toString('base64') });
   assert.equal(offline.readInvoicePdf('second', invoiceId, 'staff'), null);
   assert.equal(offline.readInvoicePdf('first', invoiceId, 'other'), null);
-  assert.equal(documentDownloads, 1);
+  assert.equal(documentDownloads, 2);
   assert.deepEqual(offline.readDocumentAttachment('first', documentId, 'staff'), { type: 'application/pdf', data: pdf.toString('base64') });
   assert.equal(offline.readDocumentAttachment('second', documentId, 'staff'), null);
   assert.equal(offline.readDocumentAttachment('first', documentId, 'other'), null);
   assert.deepEqual(offline.readDocumentAttachment('first', dicomId, 'staff'), { type: 'application/dicom', data: dicom.toString('base64') });
   assert.equal(offline.readDocumentAttachment('second', dicomId, 'staff'), null);
+  assert.equal(networkAttempts, 0);
+  assert.equal(offline.readLocalPatient('absent'), null);
   now += 8 * 60 * 60 * 1000;
   assert.deepEqual(offline.readLocalPatientHistory('first'), {});
   assert.equal(offline.readInvoicePdf('first', invoiceId, 'staff'), null);

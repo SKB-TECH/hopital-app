@@ -246,7 +246,7 @@ function PreparedPatientContent({ record: localRecord, locale, sections: localSe
                 {historySection.partial && " · Copie partielle"}
               </p>
               <PatientRecordTable title={localSections.find(({ key }) => key === activeLocalSection)?.label ?? ""}
-                rows={historySection.rows} locale={locale} imaging={activeLocalSection === "imaging"} billing={activeLocalSection === "billing"} documentAttachments={activeLocalSection === "documents"} offlineUserId={offlineUserId} embedded={embedded} />
+                rows={historySection.rows} locale={locale} imaging={activeLocalSection === "imaging"} laboratory={activeLocalSection === "lab"} billing={activeLocalSection === "billing"} documentAttachments={activeLocalSection === "documents"} offlineUserId={offlineUserId} embedded={embedded} />
             </>
           ) : activeLocalSection === "admissions" ? (
             <LocalPatientAdmissions stays={localRecord.stays} generatedAt={localRecord.staysGeneratedAt} locale={locale} />
