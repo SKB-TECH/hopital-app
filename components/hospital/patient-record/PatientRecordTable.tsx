@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { ArrowDown, ArrowUp, ArrowUpDown, Image, Search } from "lucide-react";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
@@ -8,8 +9,8 @@ import { ImagingImagePanel } from "@/components/hospital/resource-console/Imagin
 import { ResizableTable } from "@/components/ui/resizable-table";
 import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
-export function PatientRecordTable({ title, rows, billing, imaging, unavailable, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; unavailable?: boolean; locale?: string }) {
-  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage");
+export function PatientRecordTable({ title, rows, billing, imaging, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
+  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType");
   const [imageSelection, setImageSelection] = useState<string>();
   const [query, setQuery] = useState("");
   const [invoiceSelection, setInvoiceSelection] = useState<{ row: any; title: string } | null>(null);
@@ -27,6 +28,49 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
 
   const exam = imaging ? displayedRows.find((row) => row.id === imageSelection) : undefined;
 
+  async function downloadFile(row: { id: string; invoiceNumber?: string; title?: string }, isDocument = false) {
+    if (!offlineUserId && !embedded) {
+      window.open(`/api/proxy/api/v1/billing/invoices/${row.id}/pdf`, "_blank", "noopener,noreferrer");
+      return;
+    }
+    try {
+      const desktop = (window as Window & { doclynDesktop?: {
+        readDocumentAttachment?: (input: { userId: string; documentId: string }) => Promise<{ type: string; data: string } | null>;
+        readInvoicePdf?: (input: { userId: string; invoiceId: string }) => Promise<{ type: string; data: string } | null>;
+      } }).doclynDesktop;
+      const local = (window as Window & { doclynEmbedded?: {
+        documentAttachment(id: string): Promise<{ type: string; data: string } | null>;
+        invoicePdf(id: string): Promise<{ type: string; data: string } | null>;
+      } }).doclynEmbedded;
+      const copy = embedded
+        ? await (isDocument ? local?.documentAttachment(row.id) : local?.invoicePdf(row.id))
+        : offlineUserId
+          ? await (isDocument ? desktop?.readDocumentAttachment?.({ userId: offlineUserId, documentId: row.id })
+            : desktop?.readInvoicePdf?.({ userId: offlineUserId, invoiceId: row.id }))
+          : null;
+      if (!copy) {
+        toast.info("Aucune copie locale de ce fichier.");
+        return;
+      }
+      const bytes = Uint8Array.from(atob(copy.data), (character) => character.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: copy.type }));
+      const link = document.createElement("a");
+      link.href = url;
+      const reference = String(isDocument ? row.title ?? "" : row.invoiceNumber ?? "").replace(/[^a-z0-9_-]/gi, "-").slice(0, 80);
+      const prefix = isDocument ? "Document" : "Facture";
+      const extension = new Map([
+        ["application/pdf", "pdf"], ["image/png", "png"], ["image/jpeg", "jpg"],
+        ["image/webp", "webp"], ["text/plain", "txt"], ["application/dicom", "dcm"],
+      ]).get(copy.type);
+      if (!extension) { URL.revokeObjectURL(url); return; }
+      link.download = reference ? `${prefix}-${reference}.${extension}` : `${prefix}.${extension}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      toast.error("Impossible de lire ce fichier local.");
+    }
+  }
+
   return (
     <div>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -40,7 +84,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           {invoice && <div role="region" aria-label="Actions de la facture" className="flex flex-wrap items-center gap-3 border-b bg-muted/40 px-4 py-2 text-sm">
             <span className="font-semibold">{locale === "en" ? "1 invoice selected" : "1 facture sélectionnée"}</span>
-            <button type="button" onClick={() => window.open(`/api/proxy/api/v1/billing/invoices/${invoice.id}/pdf`, "_blank", "noopener,noreferrer")} className="rounded-md border bg-card px-3 py-1.5 font-medium hover:bg-muted">PDF</button>
+            <button type="button" onClick={() => void downloadFile(invoice)} className="rounded-md border bg-card px-3 py-1.5 font-medium hover:bg-muted">PDF</button>
             <button type="button" onClick={() => setInvoiceSelection(null)} className="ml-auto rounded-md px-2 py-1 hover:bg-muted">{locale === "en" ? "Clear selection" : "Désélectionner"}</button>
           </div>}
           <ResizableTable storageKey={`patient-record:${billing ? "selection:" : ""}${title}`} className="w-full min-w-[900px]">
@@ -48,6 +92,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
               <tr>
                 {billing && <th scope="col" className="w-12"><span className="sr-only">{locale === "en" ? "Selection" : "Sélection"}</span></th>}
                 {imaging && <th scope="col">Image de l’examen</th>}
+                {documentAttachments && <th scope="col">Pièce jointe</th>}
                 {columns.map((column) => {
                   const active = sortColumn === column;
                   const SortIcon = active ? (sortDirection === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
@@ -72,6 +117,8 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
                       </button>
                     )}
                   </td>}
+                  {documentAttachments && <td>{row.fileId && <button type="button" onClick={() => void downloadFile(row, true)}
+                    className="rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted">Télécharger</button>}</td>}
                   {columns.map((column) => (
                     <td key={column} className="whitespace-normal break-words font-medium">
                       {typeof row[column] === "string" && isStatusField(column)
@@ -81,7 +128,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
                   ))}
                 </tr>
               ))}
-              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
+              {!displayedRows.length && <tr><td colSpan={columns.length + (billing ? 1 : 0) + (imaging ? 1 : 0) + (documentAttachments ? 1 : 0)} className="py-10 text-center text-slate-500">{locale === "en" ? "No matching data." : "Aucun résultat correspondant."}</td></tr>}
             </tbody>
           </ResizableTable>
         </div>
@@ -89,7 +136,7 @@ export function PatientRecordTable({ title, rows, billing, imaging, unavailable,
         <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{unavailable ? (locale === "en" ? "This section is unavailable." : "Cette section est indisponible.") : (locale === "en" ? "No data." : "Aucune donnée.")}</p>
       )}
       {exam && <div className="mt-4">
-        <ImagingImagePanel key={exam.id} orderId={exam.id} canUpload={false} expectedImage={exam.hasExamImage === true} />
+        <ImagingImagePanel key={exam.id} orderId={exam.id} canUpload={false} offlineUserId={offlineUserId} embedded={embedded} expectedImage={exam.hasExamImage === true} />
       </div>}
     </div>
   );

@@ -1,4 +1,5 @@
 const pendingForms = new Set();
+window.hasPendingWorkspaceForms = () => pendingForms.size > 0;
 const connectionNotice = document.querySelector('#workspace-connection');
 
 document.addEventListener('input', ({ target }) => {
@@ -41,7 +42,7 @@ function workspaceEntries(state) {
   if (state.serviceRequestsEnabled || state.serviceRequests?.length || state.serviceRequestReceipts?.length) {
     entries.push({ id: 'services', title: 'Demandes à la caisse' });
   }
-  if (state.available) entries.push({ id: 'tasks', title: 'Tâches' });
+  if (state.tasksEnabled) entries.push({ id: 'tasks', title: 'Tâches' });
   if (state.calendarEnabled) entries.push({ id: 'calendar', title: 'Calendrier' });
   if (state.messagesEnabled || state.channelsEnabled) entries.push({ id: 'messages', title: 'Messagerie' });
   if (state.alertsEnabled) entries.push({ id: 'alerts', title: 'Notifications' });
@@ -69,7 +70,7 @@ function renderWorkspaceNavigation(state) {
     + (state.tasks?.filter(({ completion }) => completion).length ?? 0) + (state.missingTaskCompletions?.length ?? 0)
     + (state.alerts?.rows.filter(({ localRead }) => localRead).length ?? 0)
     + (state.calendar?.rows.filter(({ kind, status }) => kind === 'calendar' && ['pending', 'failed'].includes(status)).length ?? 0);
-  workspaceSummary.textContent = !state.available ? 'Les fonctions activées apparaîtront ici après vérification de votre compte.'
+  workspaceSummary.textContent = !state.available ? 'Les données autorisées seront préparées automatiquement après la connexion à votre compte.'
     : pending === 1 ? 'Un élément reste à transmettre ou à vérifier sur ce poste.'
       : pending ? `${pending} éléments restent à transmettre ou à vérifier sur ce poste.`
         : 'Aucun élément en attente sur ce poste.';
@@ -83,7 +84,11 @@ function renderWorkspaceNavigation(state) {
     button.type = 'button';
     button.dataset.view = entry.id;
     button.textContent = entry.title;
-    button.addEventListener('click', () => showWorkspaceView(entry, true));
+    button.addEventListener('click', () => {
+      showWorkspaceView(entry, true);
+      if (entry.id === 'tables') void window.doclynOffline.openLists?.().catch(() => {});
+      if (entry.id === 'patients') void window.doclynOffline.openPatients?.().catch(() => {});
+    });
     workspaceNav.append(button);
   }
   showWorkspaceView(entries.find(({ id }) => id === workspaceView) ?? entries[0]);
@@ -1073,7 +1078,34 @@ const localPatientStatus = document.querySelector('#local-patient-status');
 const localPatientFields = document.querySelector('#local-patient-fields');
 const localPatientSections = [...document.querySelectorAll('#local-patient-navigation button')];
 let localPatientSection = 'summary';
+let consultationRequest = 0;
+let patientHistoryExpiry;
+const historyFieldLabels = {
+  scheduledAt: 'Programmé le', practitionerName: 'Praticien', reason: 'Motif', status: 'Statut',
+  createdAt: 'Créé le', chiefComplaint: 'Motif', assessment: 'Évaluation', plan: 'Plan',
+  prescriberName: 'Prescripteur', items: 'Éléments prescrits', admittedAt: 'Admission', dischargedAt: 'Sortie',
+  wardName: 'Service', roomNumber: 'Chambre', bedCode: 'Lit', tests: 'Examens', orderedByName: 'Demandé par',
+  modality: 'Modalité', bodyPart: 'Zone examinée', report: 'Compte rendu', title: 'Titre', type: 'Type',
+  testCode: 'Code examen', result: 'Résultat', referenceRange: 'Intervalle de référence', validatedAt: 'Validé le',
+  issuedAt: 'Émise le', invoiceNumber: 'N° facture', total: 'Total', balanceDue: 'Solde', currency: 'Devise',
+};
+
+function localHistoryValue(key, value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => typeof item === 'string' ? item : Object.values(item).join(' · ')).join(' / ');
+  }
+  if (value && typeof value === 'object') return Object.values(value).map((item) => localHistoryValue('', item)).join(' · ');
+  if (typeof value !== 'string') return String(value ?? '');
+  if (key.endsWith('At') && Number.isFinite(Date.parse(value))) return calendarDate.format(new Date(value));
+  return value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
 let selectedPatientId;
+let patientPage = 1;
+const patientPageSize = 50;
+const patientPagination = document.querySelector('#patient-pagination');
+const patientPrevious = document.querySelector('#patient-previous');
+const patientNext = document.querySelector('#patient-next');
+const patientPageLabel = document.querySelector('#patient-page');
 let patientToRestore;
 
 window.restoreLocalPatient = (patientId) => {
@@ -1092,6 +1124,7 @@ function restorePreparedPatient() {
 }
 
 function closeLocalPatient() {
+  clearTimeout(patientHistoryExpiry);
   selectedPatientId = undefined;
   localPatientSection = 'summary';
   localPatientRecord.hidden = true;
@@ -1128,9 +1161,157 @@ function addLocalPatientSection(title, values) {
   }
   section.append(heading, fields);
   localPatientFields.append(section);
+  return section;
+}
+
+function renderPatientHistory(patient, section, stays) {
+  const request = ++consultationRequest;
+  localPatientStatus.textContent = 'Chargement de la copie locale…';
+  void window.doclynOffline.patientHistory(patient.id).then((history) => {
+    if (request !== consultationRequest || selectedPatientId !== patient.id || localPatientSection !== section) return;
+    const copy = history[section];
+    const labResults = section === 'lab' ? history.labResults : undefined;
+    const expiries = [copy, labResults].filter(Boolean).map(({ savedAt }) => savedAt + 8 * 60 * 60 * 1000);
+    if (expiries.length) {
+      patientHistoryExpiry = setTimeout(renderLocalPatient, Math.max(0, Math.min(...expiries) - Date.now() + 100));
+    }
+    if (!copy && section === 'consultations') return renderLocalConsultations(patient);
+    if (!copy && section === 'admissions') {
+      localPatientStatus.textContent = patientStays
+        ? 'Copie des séjours en cours du ' + calendarDate.format(new Date(patientStays.generatedAt)) + ' · Lecture seule'
+        : 'Aucune copie locale des hospitalisations disponible.';
+      if (!stays.length && patientStays) localPatientFields.textContent = 'Aucun séjour en cours dans cette copie.';
+      for (const stay of stays) {
+        addLocalPatientSection('Séjour en cours au téléchargement', [
+          ['Admission', localHistoryValue('admittedAt', stay.admittedAt)],
+          ['Site', stay.facilityName], ['Service', stay.wardName],
+          ['Chambre', stay.roomNumber], ['Lit', stay.bedCode],
+        ]);
+      }
+      return;
+    }
+    localPatientStatus.textContent = copy
+      ? 'Copie du ' + calendarDate.format(new Date(copy.savedAt)) + ' · Lecture seule' + (copy.partial ? ' · Copie partielle' : '')
+      : 'Aucune copie locale disponible pour cette section.';
+    if (section === 'lab' && history.labResults) {
+      for (const { id, ...row } of history.labResults.rows) {
+        addLocalPatientSection('Résultat validé', Object.entries(row).map(([key, value]) =>
+          [historyFieldLabels[key] ?? key, localHistoryValue(key, value)]));
+      }
+    }
+    if (!copy) return;
+    if (!copy.rows.length && !localPatientFields.childElementCount) {
+      localPatientFields.textContent = 'Aucun élément dans cette copie.';
+      return;
+    }
+    const title = localPatientSections.find((button) => button.dataset.section === section)?.textContent ?? '';
+    for (const { id, hasExamImage, fileId, contentType, ...row } of copy.rows) {
+      const card = addLocalPatientSection(title, Object.entries(row).map(([key, value]) =>
+        [historyFieldLabels[key] ?? key, localHistoryValue(key, value)]));
+      const documentAttachment = section === 'documents' && Boolean(fileId);
+      if (documentAttachment || (section === 'billing' && !['DRAFT', 'CANCELLED', 'VOID'].includes(row.status))) {
+        const pdf = document.createElement('button');
+        pdf.type = 'button';
+        pdf.textContent = documentAttachment ? 'Télécharger la pièce jointe' : 'Télécharger le PDF';
+        card.append(pdf);
+        pdf.addEventListener('click', async () => {
+          pdf.disabled = true;
+          try {
+            const copy = documentAttachment ? await window.doclynOffline.documentAttachment(patient.id, id)
+              : await window.doclynOffline.invoicePdf(patient.id, id);
+            if (!card.isConnected || selectedPatientId !== patient.id || localPatientSection !== section) return;
+            if (!copy) {
+              pdf.textContent = 'Copie locale indisponible';
+              return;
+            }
+            const bytes = Uint8Array.from(atob(copy.data), (character) => character.charCodeAt(0));
+            const url = URL.createObjectURL(new Blob([bytes], { type: copy.type }));
+            const link = document.createElement('a');
+            link.href = url;
+            const reference = String((documentAttachment ? row.title : row.invoiceNumber) ?? '').replace(/[^a-z0-9_-]/gi, '-').slice(0, 80);
+            const prefix = documentAttachment ? 'Document' : 'Facture';
+            const extension = new Map([
+              ['application/pdf', 'pdf'], ['image/png', 'png'], ['image/jpeg', 'jpg'],
+              ['image/webp', 'webp'], ['text/plain', 'txt'], ['application/dicom', 'dcm'],
+            ]).get(copy.type);
+            if (!extension) { URL.revokeObjectURL(url); return; }
+            link.download = reference ? `${prefix}-${reference}.${extension}` : `${prefix}.${extension}`;
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+          } catch {
+            pdf.textContent = 'Impossible de lire le fichier local';
+          } finally {
+            pdf.disabled = false;
+          }
+        });
+      }
+      if (section !== 'imaging' || hasExamImage !== true) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Voir l’image';
+      card.append(button);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const image = await window.doclynOffline.examImage(patient.id, id);
+          if (!card.isConnected || selectedPatientId !== patient.id || localPatientSection !== section) return;
+          if (!image) {
+            button.textContent = 'Copie de l’image indisponible';
+            return;
+          }
+          const bytes = Uint8Array.from(atob(image.data), (character) => character.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bytes], { type: image.type }));
+          const element = document.createElement('img');
+          element.alt = 'Image de l’examen';
+          const release = () => URL.revokeObjectURL(url);
+          element.addEventListener('load', release, { once: true });
+          element.addEventListener('error', release, { once: true });
+          element.src = url;
+          button.replaceWith(element);
+        } catch {
+          button.textContent = 'Impossible de lire l’image locale';
+        }
+      });
+    }
+  }).catch(() => {
+    if (request === consultationRequest && selectedPatientId === patient.id && localPatientSection === section) {
+      localPatientStatus.textContent = 'Impossible de lire la copie locale.';
+    }
+  });
+}
+
+function renderLocalConsultations(patient) {
+  const request = ++consultationRequest;
+  localPatientStatus.textContent = 'Chargement des consultations locales…';
+  void window.doclynOffline.patientConsultations(patient.id).then((copy) => {
+    if (request !== consultationRequest || selectedPatientId !== patient.id || localPatientSection !== 'consultations') return;
+    localPatientStatus.textContent = copy
+      ? 'Copie du ' + calendarDate.format(new Date(copy.savedAt)) + ' · Jusqu’à 100 consultations · Lecture seule'
+      : 'Aucune copie locale des consultations disponible.';
+    if (!copy) return;
+    if (!copy.rows.length) {
+      const empty = document.createElement('p');
+      empty.textContent = 'Aucune consultation dans cette copie.';
+      localPatientFields.append(empty);
+      return;
+    }
+    for (const [createdAt, practitioner, status] of copy.rows) {
+      const date = new Date(createdAt);
+      addLocalPatientSection('Consultation', [
+        ['Créée le', Number.isFinite(date.getTime()) ? calendarDate.format(date) : ''],
+        ['Praticien', practitioner],
+        ['Statut', { OPEN: 'Ouverte', COMPLETED: 'Terminée', CLOSED: 'Clôturée', CANCELLED: 'Annulée' }[status] ?? status],
+      ]);
+    }
+  }).catch(() => {
+    if (request === consultationRequest && selectedPatientId === patient.id && localPatientSection === 'consultations') {
+      localPatientStatus.textContent = 'Impossible de lire la copie locale des consultations.';
+    }
+  });
 }
 
 function renderLocalPatient() {
+  clearTimeout(patientHistoryExpiry);
   if (!selectedPatientId) return;
   const patient = patientIndex?.rows.find(({ id }) => id === selectedPatientId);
   if (!patient) {
@@ -1148,23 +1329,8 @@ function renderLocalPatient() {
   patientDirectory.hidden = true;
   localPatientRecord.hidden = false;
 
-  if (localPatientSection === 'admissions') {
-    localPatientStatus.textContent = patientStays
-      ? 'Copie des séjours en cours du ' + calendarDate.format(new Date(patientStays.generatedAt)) + ' · Lecture seule'
-      : 'Aucune copie locale des hospitalisations disponible.';
-    if (patientStays && !stays.length) {
-      const empty = document.createElement('p');
-      empty.textContent = 'Aucun séjour en cours dans cette copie.';
-      localPatientFields.append(empty);
-    }
-    for (const stay of stays) {
-      const admitted = new Date(stay.admittedAt ?? '');
-      addLocalPatientSection('Séjour en cours au téléchargement', [
-        ['Admission', Number.isFinite(admitted.getTime()) ? calendarDate.format(admitted) : ''],
-        ['Site', stay.facilityName], ['Service', stay.wardName],
-        ['Chambre', stay.roomNumber], ['Lit', stay.bedCode],
-      ]);
-    }
+  if (localPatientSection !== 'summary') {
+    renderPatientHistory(patient, localPatientSection, stays);
     return;
   }
 
@@ -1196,13 +1362,14 @@ function renderLocalPatient() {
 }
 
 function renderPatients() {
-  const signature = JSON.stringify([patientIndex, patientSummary, patientStays, patientSearch.value]);
+  const signature = JSON.stringify([patientIndex, patientSummary, patientStays, patientSearch.value, patientPage]);
   if (signature === lastPatientList) return;
   lastPatientList = signature;
   restorePreparedPatient();
   renderLocalPatient();
   patientList.replaceChildren();
   if (!patientIndex) {
+    patientPagination.hidden = true;
     patientSearch.disabled = true;
     patientStatus.textContent = 'Répertoire indisponible. Reconnectez-vous pour le mettre à jour.';
     return;
@@ -1210,11 +1377,19 @@ function renderPatients() {
   patientSearch.disabled = false;
   const query = patientSearch.value.trim().toLocaleLowerCase('fr');
   const rows = patientIndex.rows.filter(({ name, medicalRecordNumber }) =>
-    `${name} ${medicalRecordNumber ?? ''}`.toLocaleLowerCase('fr').includes(query));
+    `${name} ${medicalRecordNumber ?? ''}`.toLocaleLowerCase('fr').includes(query))
+    .sort((left, right) => left.name.localeCompare(right.name, 'fr'));
   patientStatus.textContent = rows.length
-    ? `${rows.length} patient(s)${patientIndex.truncated ? ' · Répertoire limité aux 200 premiers dossiers' : ''}`
+    ? `${rows.length} patient(s)${patientIndex.truncated ? ' · Répertoire partiel' : ''}`
     : query ? 'Aucun résultat.' : 'Aucun patient affecté à ce compte.';
-  for (const row of rows) {
+  const totalPages = Math.max(1, Math.ceil(rows.length / patientPageSize));
+  patientPage = Math.min(patientPage, totalPages);
+  patientPagination.hidden = totalPages <= 1;
+  patientPrevious.disabled = patientPage === 1;
+  patientNext.disabled = patientPage === totalPages;
+  patientPageLabel.textContent = `Page ${patientPage} sur ${totalPages}`;
+  const start = (patientPage - 1) * patientPageSize;
+  for (const row of rows.slice(start, start + patientPageSize)) {
     const item = document.createElement('li');
     const reference = document.createElement('small');
     reference.textContent = row.medicalRecordNumber ?? '';
@@ -1224,6 +1399,7 @@ function renderPatients() {
     open.setAttribute('aria-label', `Ouvrir le dossier de ${row.name}`);
     open.addEventListener('click', () => {
       selectedPatientId = row.id;
+      void window.doclynOffline.openPatient?.(row.id).catch(() => {});
       localPatientSection = 'summary';
       renderLocalPatient();
       localPatientName.focus();
@@ -1235,7 +1411,9 @@ function renderPatients() {
   }
 }
 
-patientSearch.addEventListener('input', renderPatients);
+patientSearch.addEventListener('input', () => { patientPage = 1; renderPatients(); });
+patientPrevious.addEventListener('click', () => { patientPage--; renderPatients(); });
+patientNext.addEventListener('click', () => { patientPage++; renderPatients(); });
 let message = '';
 
 function render(state) {
@@ -1270,7 +1448,7 @@ function render(state) {
   status.textContent = message || (state.available
     ? state.issue || (state.online ? 'Connexion retrouvée. Les éléments en attente sont synchronisés automatiquement.' : 'Travail hors ligne. Les éléments en attente seront transmis dès la reconnexion.')
     : state.hasSetup ? 'Reconnectez votre compte Doclyn pour renouveler l’accès hors ligne.'
-      : 'Connectez-vous au portail, puis activez les fonctions souhaitées depuis le menu Hors ligne.');
+      : 'Connectez-vous à Doclyn une première fois pour préparer automatiquement les données du poste.');
   taskList.replaceChildren();
   const missing = (state.missingTaskCompletions ?? []).map(({ taskId, status }) => ({
     id: taskId, title: 'Tâche indisponible', completion: status,

@@ -2,7 +2,7 @@ import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const schemaVersion = 2;
+const schemaVersion = 5;
 const collections = {
   pending: { table: 'local_outbox', key: 'id' },
   drafts: { table: 'local_drafts', key: 'id' },
@@ -121,6 +121,22 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
       const { user_version: version } = db.prepare('PRAGMA user_version').get();
       if (version > schemaVersion) throw new Error('La base locale nécessite une version plus récente de Doclyn.');
       if (version === schemaVersion) return;
+      db.exec(`CREATE TABLE IF NOT EXISTS local_patient_history (
+        owner_id TEXT NOT NULL, organization_id TEXT NOT NULL, patient_id TEXT NOT NULL,
+        payload BLOB NOT NULL, PRIMARY KEY (owner_id, organization_id, patient_id)
+      ) STRICT`);
+      if (version === 4) {
+        db.exec('ALTER TABLE local_exam_images RENAME TO local_patient_files');
+      }
+      db.exec(`CREATE TABLE IF NOT EXISTS local_patient_files (
+        owner_id TEXT NOT NULL, organization_id TEXT NOT NULL, patient_id TEXT NOT NULL, order_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, payload BLOB NOT NULL,
+        PRIMARY KEY (owner_id, organization_id, order_id)
+      ) STRICT`);
+      if (version >= 2) {
+        db.exec(`PRAGMA user_version = ${schemaVersion}`);
+        return;
+      }
       const previous = version === 1 ? readVersionOne(db) : readLegacyFile();
       if (version === 1) {
         for (const { table } of Object.values(collections)) db.exec(`DROP TABLE ${table}`);
@@ -194,6 +210,54 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
     return table && table.savedAt <= now && now - table.savedAt < lease ? table : null;
   }
 
+  function readPatientHistory(owner, patientId) {
+    if (!available()) return null;
+    const row = open().prepare(`SELECT payload FROM local_patient_history
+      WHERE owner_id=? AND organization_id=? AND patient_id=?`).get(owner.ownerId, owner.organizationId, patientId);
+    return row ? decrypt(row.payload) : null;
+  }
+
+  function writePatientHistory(owner, patientId, history) {
+    if (!available()) throw new Error('Le stockage protégé du système est inaccessible.');
+    open().prepare(`INSERT INTO local_patient_history (owner_id, organization_id, patient_id, payload)
+      VALUES (?,?,?,?) ON CONFLICT(owner_id, organization_id, patient_id) DO UPDATE SET payload=excluded.payload`)
+      .run(owner.ownerId, owner.organizationId, patientId, encrypt(history));
+  }
+
+  function readPatientFile(owner, patientId, fileKey, time) {
+    if (!available()) return null;
+    const row = open().prepare(`SELECT payload FROM local_patient_files WHERE owner_id=? AND organization_id=?
+      AND patient_id=? AND order_id=? AND expires_at>?`).get(owner.ownerId, owner.organizationId, patientId, fileKey, time);
+    return row ? decrypt(row.payload) : null;
+  }
+
+  function writePatientFile(owner, patientId, fileKey, image, time, expiresAt) {
+    const db = open();
+    transaction(db, () => {
+      db.prepare('DELETE FROM local_patient_files WHERE expires_at<=?').run(time);
+      db.prepare(`INSERT INTO local_patient_files VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(owner_id, organization_id, order_id) DO UPDATE SET
+        patient_id=excluded.patient_id, expires_at=excluded.expires_at,
+        updated_at=excluded.updated_at, payload=excluded.payload`)
+        .run(owner.ownerId, owner.organizationId, patientId, fileKey, expiresAt, time, encrypt(image));
+      db.exec(`DELETE FROM local_patient_files WHERE rowid IN (
+        SELECT rowid FROM (
+          SELECT rowid, SUM(length(payload)) OVER (ORDER BY updated_at DESC, rowid DESC) AS bytes
+          FROM local_patient_files
+        ) WHERE bytes > 64000000
+      )`);
+    });
+  }
+
+  function removePatientFile(owner, fileKey) {
+    open().prepare('DELETE FROM local_patient_files WHERE owner_id=? AND organization_id=? AND order_id=?')
+      .run(owner.ownerId, owner.organizationId, fileKey);
+  }
+
+  function clearPatientHistory() {
+    if (available()) open().exec('DELETE FROM local_patient_history; DELETE FROM local_patient_files');
+  }
+
   function write(state) {
     if (!available()) throw new Error('Le stockage protégé du système est inaccessible.');
     const db = open();
@@ -206,5 +270,5 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
     database = undefined;
   }
 
-  return { available, read, readDownloadedTable, write, close };
+  return { available, read, readDownloadedTable, readPatientHistory, writePatientHistory, clearPatientHistory, readPatientFile, writePatientFile, removePatientFile, write, close };
 }

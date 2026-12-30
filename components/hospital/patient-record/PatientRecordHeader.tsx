@@ -6,8 +6,8 @@ import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue } from "./helpers";
 import type { PatientRecordData } from "./types";
 
-export function PatientRecordHeader({ locale, patient, data, fullName, photoUrl }: {
-  locale: string; patient?: PatientRecordData; data: PatientRecordData; fullName: string; photoUrl?: string;
+export function PatientRecordHeader({ locale, patient, data, fullName, photoUrl, onBack }: {
+  locale: string; patient?: PatientRecordData; data: PatientRecordData; fullName: string; photoUrl?: string; onBack?: () => void;
 }) {
   const en = locale === "en";
   const missing = en ? "Not provided" : "Non renseigné";
@@ -26,9 +26,12 @@ export function PatientRecordHeader({ locale, patient, data, fullName, photoUrl 
     { label: en ? "Outstanding balance" : "Solde à payer", value: balance, Icon: Wallet, color: "bg-primary/10 text-foreground" },
   ];
   return <>
-    <HospitalPrintIdentity />
+    {!onBack && <HospitalPrintIdentity />}
     <div className="mb-4 flex items-center gap-3">
+      {onBack ? <button type="button" onClick={onBack} aria-label="Retour aux patients"
+        className="grid size-9 shrink-0 place-items-center rounded-md border bg-card hover:bg-muted"><ArrowLeft className="size-4" /></button> : (
       <a href={`/${locale}/hospital/patients`} className="print:hidden grid size-9 shrink-0 place-items-center rounded-md border bg-card hover:bg-muted" aria-label={en ? "Back to patients" : "Retour aux patients"}><ArrowLeft className="size-4" /></a>
+      )}
       <h1 className="text-xl font-semibold">{en ? "Patient record" : "Dossier patient"}</h1>
     </div>
     {patient && <section className="mb-5 grid overflow-hidden rounded-xl border bg-card xl:grid-cols-[1.1fr_1fr]">

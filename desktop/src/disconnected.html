@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src blob:">
   <title>Connexion indisponible | Doclyn</title>
   <link rel="stylesheet" href="disconnected.css">
 </head>
@@ -217,6 +217,11 @@
         <p id="patient-summary-status"></p>
         <p id="patient-stays-status"></p>
         <ul id="patient-list" aria-label="Patients affectés"></ul>
+        <div id="patient-pagination" hidden>
+          <button type="button" id="patient-previous">Précédent</button>
+          <span id="patient-page" role="status"></span>
+          <button type="button" id="patient-next">Suivant</button>
+        </div>
       </div>
       <section id="local-patient-record" aria-labelledby="local-patient-name" hidden>
         <button type="button" id="patient-back">Retour aux patients</button>
@@ -224,7 +229,14 @@
         <p id="local-patient-reference"></p>
         <nav id="local-patient-navigation" aria-label="Sections du dossier patient">
           <button type="button" data-section="summary" aria-pressed="true" aria-controls="local-patient-fields">Synthèse</button>
+          <button type="button" data-section="consultations" aria-pressed="false" aria-controls="local-patient-fields">Consultations</button>
           <button type="button" data-section="admissions" aria-pressed="false" aria-controls="local-patient-fields">Hospitalisations</button>
+          <button type="button" data-section="appointments" aria-pressed="false" aria-controls="local-patient-fields">Rendez-vous</button>
+          <button type="button" data-section="prescriptions" aria-pressed="false" aria-controls="local-patient-fields">Prescriptions</button>
+          <button type="button" data-section="lab" aria-pressed="false" aria-controls="local-patient-fields">Laboratoire</button>
+          <button type="button" data-section="imaging" aria-pressed="false" aria-controls="local-patient-fields">Imagerie</button>
+          <button type="button" data-section="documents" aria-pressed="false" aria-controls="local-patient-fields">Documents</button>
+          <button type="button" data-section="billing" aria-pressed="false" aria-controls="local-patient-fields">Facturation</button>
         </nav>
         <p id="local-patient-status" role="status"></p>
         <div id="local-patient-fields"></div>

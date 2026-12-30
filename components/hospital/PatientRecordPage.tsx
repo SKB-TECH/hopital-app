@@ -36,6 +36,8 @@ const patientRelatedEndpoints = {
 type RelatedSection = keyof typeof patientRelatedEndpoints;
 
 type LocalPatientStay = { admittedAt?: string; facilityName?: string; wardName?: string; roomNumber?: string; bedCode?: string };
+type LocalHistorySection = { rows: Record<string, unknown>[]; savedAt: number; partial: boolean };
+
 type LocalPatientRecord = {
   identity: { id: string; name: string; medicalRecordNumber?: string };
   summary: (Record<string, unknown> & {
@@ -44,11 +46,17 @@ type LocalPatientRecord = {
   generatedAt?: string;
   stays: LocalPatientStay[] | null;
   staysGeneratedAt?: string;
+  consultations: { savedAt: number; rows: string[][] } | null;
+  history?: Partial<Record<RelatedSection | "labResults", LocalHistorySection>>;
 };
 
 function patientDesktopBridge() {
   return (window as Window & { doclynDesktop?: {
     connectionStatus?: () => Promise<{ online: boolean }>;
+    saveTable?: (input: {
+      automatic: true; userId: string; key: string; title: string;
+      page: number; pageSize: number; columns: string[]; rows: string[][];
+    }) => Promise<void>;
     readPatient?: (input: { userId: string }) => Promise<LocalPatientRecord | null>;
   } }).doclynDesktop;
 }
@@ -105,7 +113,7 @@ export default function PatientRecordPage() {
     setError("");
     setLocalResult(undefined);
     if (offline) {
-      setActive((current) => current === "admissions" && availableSections.includes("admissions") ? current : "summary");
+      setActive((current) => availableSections.some((section) => section === current) ? current : "summary");
       const desktop = patientDesktopBridge();
       if (!canReadLocal || !user?.id || !desktop?.readPatient) {
         setLoading(false);
@@ -133,9 +141,23 @@ export default function PatientRecordPage() {
         window.clearInterval(timer);
       };
     }
-    setActive((current) => current === "admissions" && availableSections.includes("admissions") ? current : "contacts");
+    setActive((current) => availableSections.some((section) => section === current) ? current : "contacts");
     void loadPatientRecord(params.id, availableSections, controller.signal)
-      .then((record) => { if (!controller.signal.aborted) setData(record); })
+      .then((record) => {
+        if (controller.signal.aborted) return;
+        setData(record);
+        const desktop = patientDesktopBridge();
+        if (desktop?.saveTable && user?.id && Array.isArray(record.consultations)) {
+          const columns = ["Créé le", "Praticien", "Statut"];
+          const rows = record.consultations.slice(0, 100).map((row: Record<string, unknown>) =>
+            [row.createdAt, row.practitionerName ?? row.doctorName, row.status]
+              .map((value) => typeof value === "string" ? value.slice(0, 500) : ""));
+          void desktop.saveTable({
+            automatic: true, userId: user.id, key: `patient-consultations:${params.id}`,
+            title: "Consultations du patient", page: 1, pageSize: 100, columns, rows,
+          }).catch(() => {});
+        }
+      })
       .catch((err) => { if (!controller.signal.aborted) setError(readPatientRecordError(err, locale)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -150,8 +172,7 @@ export default function PatientRecordPage() {
   if (specialties.length > 0) sections.push({ key: "specialties", label: "Spécialités", icon: Stethoscope });
   sections.unshift({ key: "contacts", label: locale === "en" ? "Contacts" : "Proches et contacts", icon: ContactRound });
 
-  const localSections = sections.filter(({ key }) => key === "summary" || key === "admissions");
-  const activeLocalSection = localSections.some(({ key }) => key === active) ? active : "summary";
+  const localSections = sections.filter(({ key }) => key !== "contacts" && key !== "specialties");
 
   return (
     <div className="min-h-screen bg-muted/55">
@@ -168,22 +189,8 @@ export default function PatientRecordPage() {
             </div>
           ) : offline ? (
             localRecord && patient ? (
-              <div className="min-w-0 rounded-xl border border-border bg-card">
-                <PatientRecordNavigation active={activeLocalSection} sections={localSections} onChange={setActive} />
-                <section className="min-w-0 space-y-5 p-5 sm:p-6">
-                  {activeLocalSection === "admissions" ? (
-                    <LocalPatientAdmissions stays={localRecord.stays} generatedAt={localRecord.staysGeneratedAt} locale={locale} />
-                  ) : <>
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {localRecord.generatedAt
-                        ? `Synthèse locale du ${new Date(localRecord.generatedAt).toLocaleString(locale)} · Lecture seule`
-                        : "Identité locale · Lecture seule"}
-                    </p>
-                    {localRecord.summary && <PatientRecordSummary patient={patient} data={displayedData} locale={locale} onNavigate={setActive} />}
-                    <LocalPatientVitals reading={localRecord.summary?.latestVitals} locale={locale} />
-                  </>}
-                </section>
-              </div>
+              <PreparedPatientContent record={localRecord} locale={locale} sections={localSections}
+                active={active} onChange={setActive} offlineUserId={user?.id} />
             ) : <p role="status" className="rounded-lg border bg-card p-5 text-sm">Ce dossier ne dispose pas d’une copie locale accessible.</p>
           ) : patient ? (
             <div className="min-w-0 rounded-xl border border-border bg-card">
@@ -202,6 +209,110 @@ export default function PatientRecordPage() {
         </main>
       </div>
     </div>
+  );
+}
+
+function PreparedPatientContent({ record: localRecord, locale, sections: localSections, active, onChange, offlineUserId, embedded }: {
+  record: LocalPatientRecord;
+  locale: string;
+  sections: typeof patientRecordSections;
+  active: PatientRecordSectionKey;
+  onChange: (section: PatientRecordSectionKey) => void;
+  offlineUserId?: string;
+  embedded?: boolean;
+}) {
+  const patient = { ...localRecord.summary, ...localRecord.identity, firstName: localRecord.identity.name };
+  const activeLocalSection = localSections.some(({ key }) => key === active) ? active : "summary";
+  const historySection = activeLocalSection !== "summary" && activeLocalSection !== "contacts" && activeLocalSection !== "specialties"
+    ? localRecord.history?.[activeLocalSection] : undefined;
+
+  return (
+      <div className="min-w-0 rounded-xl border border-border bg-card">
+        <PatientRecordNavigation active={activeLocalSection} sections={localSections} onChange={onChange} />
+        <section className="min-w-0 space-y-5 p-5 sm:p-6">
+          {activeLocalSection === "lab" && localRecord.history?.labResults && (
+            <div>
+              <p role="status" className="mb-3 text-sm text-muted-foreground">
+                Résultats validés · Copie du {new Date(localRecord.history.labResults.savedAt).toLocaleString(locale)}
+                {localRecord.history.labResults.partial && " · Copie partielle"}
+              </p>
+              <PatientRecordTable title="Résultats du laboratoire" rows={localRecord.history.labResults.rows} locale={locale} />
+            </div>
+          )}
+          {historySection ? (
+            <>
+              <p role="status" className="text-sm text-muted-foreground">
+                Copie locale du {new Date(historySection.savedAt).toLocaleString(locale)} · Lecture seule
+                {historySection.partial && " · Copie partielle"}
+              </p>
+              <PatientRecordTable title={localSections.find(({ key }) => key === activeLocalSection)?.label ?? ""}
+                rows={historySection.rows} locale={locale} imaging={activeLocalSection === "imaging"} billing={activeLocalSection === "billing"} documentAttachments={activeLocalSection === "documents"} offlineUserId={offlineUserId} embedded={embedded} />
+            </>
+          ) : activeLocalSection === "admissions" ? (
+            <LocalPatientAdmissions stays={localRecord.stays} generatedAt={localRecord.staysGeneratedAt} locale={locale} />
+          ) : activeLocalSection === "consultations" ? (
+            <>
+              <p role="status" className="text-sm text-muted-foreground">
+                {localRecord.consultations
+                  ? `Copie locale du ${new Date(localRecord.consultations.savedAt).toLocaleString(locale)} · Jusqu’à 100 consultations · Lecture seule`
+                  : "Aucune copie locale des consultations disponible."}
+              </p>
+              <PatientRecordTable title="Consultations" locale={locale} unavailable={!localRecord.consultations}
+                rows={(localRecord.consultations?.rows ?? []).map(([createdAt, practitionerName, status], index) =>
+                  ({ id: index, createdAt, practitionerName, status }))} />
+            </>
+          ) : activeLocalSection !== "summary" ? (
+            <p role="status" className="text-sm text-muted-foreground">Aucune copie locale disponible pour cette section.</p>
+          ) : <>
+            <p role="status" className="text-sm text-muted-foreground">
+              {localRecord.generatedAt
+                ? `Synthèse locale du ${new Date(localRecord.generatedAt).toLocaleString(locale)} · Lecture seule`
+                : "Identité locale · Lecture seule"}
+            </p>
+            {localRecord.summary && <PatientRecordSummary patient={patient} data={{}} locale={locale} onNavigate={onChange} />}
+            <LocalPatientVitals reading={localRecord.summary?.latestVitals} locale={locale} />
+          </>}
+        </section>
+      </div>
+  );
+}
+
+export function EmbeddedPatientRecord() {
+  const params = useParams<{ locale: string; id: string }>();
+  const locale = params.locale || "fr";
+  const [copy, setCopy] = useState<{ id: string; record: LocalPatientRecord | null }>();
+  const [active, setActive] = useState<PatientRecordSectionKey>("summary");
+  useEffect(() => {
+    const bridge = (window as Window & { doclynEmbedded?: { readPatient(): Promise<LocalPatientRecord | null> } }).doclynEmbedded;
+    let current = true;
+    async function read() {
+      const record = await bridge?.readPatient().catch(() => null);
+      if (current) setCopy({ id: params.id, record: record ?? null });
+    }
+    void read();
+    const timer = window.setInterval(read, 30000);
+    return () => { current = false; window.clearInterval(timer); };
+  }, [params.id]);
+
+  const localRecord = copy?.id === params.id ? copy.record : undefined;
+  const patient = localRecord ? { ...localRecord.summary, ...localRecord.identity, firstName: localRecord.identity.name } : undefined;
+  const sections = patientRecordSections.filter(({ key }) => key === "summary"
+    || (key !== "contacts" && key !== "specialties" && (
+      Boolean(localRecord?.history?.[key]) || key === "admissions" && localRecord?.stays != null
+      || key === "consultations" && Boolean(localRecord?.consultations) || key === "lab" && Boolean(localRecord?.history?.labResults)
+    )));
+  return (
+    <main className="mx-auto max-w-[1680px] p-4 sm:p-5 lg:p-8">
+      <p role="status" className="mb-4 text-sm font-semibold text-muted-foreground">Mode hors connexion</p>
+      <PatientRecordHeader locale={locale} fullName={patientFullName(patient)} patient={patient} data={{}} onBack={() => {
+        void (window as Window & { doclynEmbedded?: { back(): Promise<void> } }).doclynEmbedded?.back().catch(() => {});
+      }} />
+      {localRecord
+        ? <PreparedPatientContent record={localRecord} locale={locale} sections={sections} active={active} onChange={setActive} embedded />
+        : <p role="status" className="rounded-lg border bg-card p-5 text-sm">
+            {localRecord === undefined ? "Chargement du dossier local…" : "Ce dossier ne dispose pas d’une copie locale accessible."}
+          </p>}
+    </main>
   );
 }
 

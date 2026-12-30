@@ -3,7 +3,7 @@
   "productName": "Doclyn",
   "version": "0.1.1",
   "private": true,
-  "description": "Application Windows en ligne pour le portail hospitalier Doclyn.",
+  "description": "Application Windows pour le portail hospitalier Doclyn.",
   "author": "Doclyn",
   "type": "module",
   "main": "src/main.js",
@@ -12,7 +12,8 @@
   },
   "scripts": {
     "start": "electron-forge start",
-    "make:windows": "electron-forge make --platform win32 --arch x64"
+    "prepare:frontend": "node scripts/prepare-frontend.mjs",
+    "make:windows": "npm run prepare:frontend && electron-forge make --platform win32 --arch x64"
   },
   "dependencies": {
     "electron-squirrel-startup": "1.0.1"
@@ -26,6 +27,8 @@
     "forge": {
       "packagerConfig": {
         "asar": true,
+        "extraResource": ["./.desktop-frontend"],
+        "ignore": ["^/\\.desktop-frontend($|/)"],
         "icon": "./assets/doclyn"
       },
       "makers": [

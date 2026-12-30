@@ -6,12 +6,48 @@ const lease = 8 * 60 * 60 * 1000;
 const api = '/api/proxy/api/v1';
 const openTaskStatuses = ['PENDING', 'IN_PROGRESS', 'IN_REVIEW'];
 
+const patientHistoryEndpoints = {
+  appointments: ['/appointments', ['scheduledAt', 'practitionerName', 'reason', 'status']],
+  consultations: ['/consultations', ['createdAt', 'practitionerName', 'chiefComplaint', 'assessment', 'plan', 'status']],
+  prescriptions: ['/prescriptions', ['createdAt', 'prescriberName', 'status', 'items']],
+  admissions: ['/admissions', ['admittedAt', 'dischargedAt', 'wardName', 'roomNumber', 'bedCode', 'status']],
+  lab: ['/laboratory/orders', ['createdAt', 'tests', 'orderedByName', 'status']],
+  labResults: ['/laboratory/results', ['testCode', 'result', 'referenceRange', 'validatedAt']],
+  imaging: ['/imaging/orders', ['createdAt', 'modality', 'bodyPart', 'orderedByName', 'report', 'status', 'hasExamImage']],
+  documents: ['/emr/documents', ['issuedAt', 'title', 'type', 'status']],
+  billing: ['/billing/invoices', ['issuedAt', 'invoiceNumber', 'total', 'balanceDue', 'currency', 'status']],
+};
+
+const documentAttachmentTypes = new Set([
+  'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain', 'application/dicom',
+]);
+
+function historyValue(value) {
+  if (typeof value === 'string') return value.slice(0, 12000);
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const fields = ['value', 'unit', 'method', 'qualitative', 'interpretation', 'comment'];
+    return Object.fromEntries(fields.filter((field) => ['string', 'number', 'boolean'].includes(typeof value[field]))
+      .map((field) => [field, historyValue(value[field])]));
+  }
+  if (Array.isArray(value)) return value.slice(0, 100).map((item) => {
+    if (typeof item === 'string') return item.slice(0, 500);
+    return Object.fromEntries(['medicationName', 'medicine', 'drugName', 'name', 'code', 'dosage', 'dose', 'quantity', 'frequency', 'duration', 'route', 'instructions']
+      .filter((key) => ['string', 'number'].includes(typeof item?.[key]))
+      .map((key) => [key, historyValue(item[key])]));
+  });
+  return null;
+}
+
 export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, origin, now = Date.now }) {
   let busy;
-  let activating = false;
+  let preparingPatientHistory = false;
   let sessionRevision = 0;
   let online = false;
   let issue = '';
+  let nextDirectoryRefresh = 0;
+  let nextHistoryRefresh = 0;
+  let historyOffset = 0;
 
   const store = createOfflineStore({ legacyFile: file, databaseFile, safeStorage });
   const { available: secureStorageAvailable, read, write } = store;
@@ -102,49 +138,70 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   }
 
   async function patientIndex(owner) {
-    const response = await request('/patients/offline-index');
-    if (response.status === 403) return null;
-    if (!response.ok) throw new Error('Répertoire des patients indisponible.');
-    const data = await response.json();
-    if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
-    if (!Array.isArray(data.patients)) throw new Error('Répertoire des patients invalide.');
-    const rows = data.patients.slice(0, 200).map(({ id, name, medicalRecordNumber }) => ({ id, name, medicalRecordNumber }));
-    return { rows, truncated: data.truncated === true, verifiedUntil: now() + lease };
+    const rows = new Map();
+    let after;
+    let truncated = false;
+    const seenCursors = new Set();
+    for (let page = 0; page < 25; page++) {
+      const response = await request('/patients/offline-index' + (after ? `?after=${encodeURIComponent(after)}` : ''));
+      if (response.status === 403) return null;
+      if (!response.ok) throw new Error('Répertoire des patients indisponible.');
+      const data = await response.json();
+      if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
+      if (!Array.isArray(data.patients)) throw new Error('Répertoire des patients invalide.');
+      for (const { id, name, medicalRecordNumber } of data.patients.slice(0, 200)) {
+        rows.set(id, { id, name, medicalRecordNumber });
+      }
+      truncated = data.truncated === true;
+      after = data.nextCursor;
+      if (!after) break;
+      if (typeof after !== 'string' || seenCursors.has(after)) throw new Error('Pagination du répertoire invalide.');
+      seenCursors.add(after);
+      truncated = true;
+    }
+    return { rows: [...rows.values()], truncated, verifiedUntil: now() + lease };
   }
 
-  async function patientSummary(owner, includeVitals = false) {
-    const response = await request('/patients/offline-summary' + (includeVitals ? '?vitals=true' : ''));
-    if ([403, 404].includes(response.status)) return null;
-    if (!response.ok) throw new Error('La synthèse des patients est momentanément indisponible.');
-    const data = await response.json();
-    if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
-    if (!Array.isArray(data.patients) || !Number.isFinite(Date.parse(data.generatedAt))) {
-      throw new Error('Réponse inattendue pour la synthèse des patients.');
+  async function patientSnapshot(owner, index, kind, includeVitals = false) {
+    if (!index?.rows.length) return null;
+    const rows = [];
+    let generatedAt;
+    let vitalsIncluded = includeVitals;
+    const summary = kind === 'summary';
+    const revision = sessionRevision;
+    for (let start = 0; start < index.rows.length; start += 100) {
+      const ids = index.rows.slice(start, start + 100).map(({ id }) => id);
+      const requested = new Set(ids);
+      const query = new URLSearchParams({ patientIds: ids.join(',') });
+      if (includeVitals) query.set('vitals', 'true');
+      const response = await request(`/patients/offline-${kind}?${query}`);
+      if (revision !== sessionRevision) return null;
+      if ([403, 404].includes(response.status)) return null;
+      if (!response.ok) throw new Error('La copie des données patients est momentanément indisponible.');
+      const data = await response.json();
+      if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
+      const page = summary ? data.patients : data.stays;
+      if (!Array.isArray(page) || !Number.isFinite(Date.parse(data.generatedAt))) {
+        throw new Error('Réponse inattendue pour les données patients.');
+      }
+      generatedAt ??= data.generatedAt;
+      vitalsIncluded &&= data.vitalsIncluded === true;
+      if (summary) {
+        for (const { id, dateOfBirth, bloodGroup, allergies, chronicConditions, latestVitals } of page) {
+          if (!requested.has(id)) continue;
+          rows.push({ id, dateOfBirth, bloodGroup, allergies, chronicConditions,
+            ...(includeVitals && data.vitalsIncluded === true && { latestVitals }) });
+        }
+      } else {
+        for (const { patientId, admittedAt, facilityName, wardName, roomNumber, bedCode } of page) {
+          if (requested.has(patientId)) rows.push({ patientId, admittedAt, facilityName, wardName, roomNumber, bedCode });
+        }
+      }
     }
-    return {
-      rows: data.patients.slice(0, 200).map(({ id, dateOfBirth, bloodGroup, allergies, chronicConditions, latestVitals }) => ({
-        id, dateOfBirth, bloodGroup, allergies, chronicConditions,
-        ...(includeVitals && data.vitalsIncluded === true && { latestVitals }),
-      })),
-      generatedAt: data.generatedAt, vitalsIncluded: includeVitals && data.vitalsIncluded === true, verifiedUntil: now() + lease,
-    };
-  }
-
-  async function patientStays(owner) {
-    const response = await request('/patients/offline-stays');
-    if ([403, 404].includes(response.status)) return null;
-    if (!response.ok) throw new Error('Les séjours sont momentanément indisponibles.');
-    const data = await response.json();
-    if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
-    if (!Array.isArray(data.stays) || !Number.isFinite(Date.parse(data.generatedAt))) {
-      throw new Error('Réponse inattendue pour les séjours.');
+    if (!vitalsIncluded && summary) {
+      for (const row of rows) delete row.latestVitals;
     }
-    return {
-      rows: data.stays.slice(0, 200).map(({ patientId, admittedAt, facilityName, wardName, roomNumber, bedCode }) => ({
-        patientId, admittedAt, facilityName, wardName, roomNumber, bedCode,
-      })),
-      generatedAt: data.generatedAt, verifiedUntil: now() + lease,
-    };
+    return { rows, generatedAt, ...(summary && { vitalsIncluded }), verifiedUntil: now() + lease };
   }
 
   async function nursingIndex(owner) {
@@ -188,7 +245,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   async function saveTable(input) {
     const state = read();
     if (input?.automatic === true && !state?.automaticTablesEnabled) return;
-    if (!state?.tablesEnabled) throw new Error('Activez les listes hors ligne dans le menu Hors ligne.');
+    if (!state?.tablesEnabled) throw new Error('Les listes locales sont préparées automatiquement après connexion au compte Doclyn.');
     const revision = sessionRevision;
     const { user } = await account();
     const current = read();
@@ -198,6 +255,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     }
 
     const { key, title, columns, rows, page, pageSize = 50, filters = [] } = input;
+    if (typeof key === 'string' && key.startsWith('patient-consultations:')) {
+      const patientId = key.slice('patient-consultations:'.length);
+      if (!current.automaticTablesEnabled || !current.patientIndexEnabled
+        || !(now() < current.patientIndex?.verifiedUntil)
+        || !current.patientIndex.rows.some(({ id }) => id === patientId)) return;
+    }
     if (typeof key !== 'string' || !/^[a-z0-9_-]+:[a-z0-9_-]+$/i.test(key) || key.length > 120
       || typeof title !== 'string' || title.length > 180
       || !Number.isInteger(page) || page < 1
@@ -224,10 +287,238 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     write({ ...current, tables });
   }
 
+  async function downloadPatientSection(patientId, endpoint, fields) {
+    const rows = [];
+    const seen = new Set();
+    let partial = false;
+    for (let page = 1; page <= 30; page++) {
+      const query = new URLSearchParams({ patientId, page: String(page), limit: '100' });
+      const response = await request(`${endpoint}?${query}`);
+      if ([403, 404].includes(response.status)) return null;
+      if (!response.ok) throw new Error('Lecture de l’historique interrompue.');
+      const payload = await response.json();
+      const items = Array.isArray(payload) ? payload : payload?.data ?? payload?.items;
+      if (!Array.isArray(items)) throw new Error('Historique reçu dans un format inattendu.');
+      let added = 0;
+      for (const item of items) {
+        if ((item?.patientId ?? item?.patient_id) !== patientId || typeof item.id !== 'string' || seen.has(item.id)) continue;
+        seen.add(item.id);
+        added++;
+        if (endpoint === '/laboratory/results' && !item.validatedAt) continue;
+        const row = Object.fromEntries(fields.map((key) => [key, historyValue(item[key])]).filter(([, value]) => value !== null));
+        const fileId = endpoint === '/emr/documents' && documentAttachmentTypes.has(item.content?.contentType)
+          && typeof item.content.fileId === 'string' && /^[a-f0-9-]{36}$/i.test(item.content.fileId) ? item.content.fileId : undefined;
+        rows.push({ id: item.id, ...row, ...(fileId && { fileId, contentType: item.content.contentType }) });
+      }
+      const pages = Number(payload?.meta?.pages);
+      if (!items.length || (Number.isFinite(pages) ? page >= pages : items.length < 100)) break;
+      if (!added || page === 30) { partial = true; break; }
+    }
+    return { rows, partial, savedAt: now() };
+  }
+
+  async function prepareExamImage(owner, patientId, order, revision) {
+    if (!/^[a-f0-9-]{36}$/i.test(order.id)) return;
+    if (order.hasExamImage === false) {
+      store.removePatientFile(owner, order.id);
+      return;
+    }
+    if (order.hasExamImage !== true) return;
+    await preparePatientFile(owner, patientId, order.id, `/imaging/orders/${order.id}/exam-image`,
+      ['image/jpeg', 'image/png'], 3000000, revision);
+  }
+
+  async function prepareInvoicePdf(owner, patientId, invoice, revision) {
+    if (!/^[a-f0-9-]{36}$/i.test(invoice.id) || ['DRAFT', 'CANCELLED', 'VOID'].includes(invoice.status)) return;
+    await preparePatientFile(owner, patientId, `invoice:${invoice.id}`, `/billing/invoices/${invoice.id}/pdf`,
+      ['application/pdf'], 8000000, revision);
+  }
+
+  async function prepareDocumentAttachment(owner, patientId, document, revision) {
+    if (!document.fileId) return;
+    const key = `document:${document.id}:${document.fileId}`;
+    const metadata = await request(`/files/${document.fileId}/download-url`);
+    if (revision !== sessionRevision) return;
+    if ([403, 404].includes(metadata.status)) {
+      store.removePatientFile(owner, key);
+      return;
+    }
+    if (!metadata.ok) return;
+    const { file, url } = await metadata.json();
+    if (file?.id !== document.fileId || file.patientId !== patientId || file.organizationId !== owner.organizationId
+      || file.contentType !== document.contentType || !documentAttachmentTypes.has(file.contentType) || Number(file.size) > 8000000 || typeof url !== 'string') {
+      store.removePatientFile(owner, key);
+      return;
+    }
+    const delivery = new URL(url);
+    if (delivery.origin !== 'https://res.cloudinary.com' || delivery.username || delivery.password
+      || !/^\/[^/]+\/raw\/upload\//.test(delivery.pathname) || revision !== sessionRevision) return;
+    const response = await fetch(delivery.href, {
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    await savePatientFileResponse(owner, patientId, key, response, [file.contentType], 8000000, revision, file.contentType);
+  }
+
+  async function preparePatientFile(owner, patientId, fileKey, endpoint, types, maxBytes, revision) {
+    const response = await request(endpoint);
+    await savePatientFileResponse(owner, patientId, fileKey, response, types, maxBytes, revision);
+  }
+
+  async function savePatientFileResponse(owner, patientId, fileKey, response, types, maxBytes, revision, binaryType) {
+    if (revision !== sessionRevision) return;
+    if ([403, 404].includes(response.status)) {
+      store.removePatientFile(owner, fileKey);
+      return;
+    }
+    const reportedType = response.headers.get('content-type')?.split(';')[0];
+    const type = binaryType && reportedType === 'application/octet-stream' ? binaryType : reportedType;
+    if (!response.ok || !types.includes(type) || Number(response.headers.get('content-length')) > maxBytes) return;
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes || revision !== sessionRevision) {
+        await reader.cancel();
+        return;
+      }
+      chunks.push(value);
+    }
+    const bytes = Buffer.concat(chunks);
+    const valid = {
+      'image/png': () => bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
+      'image/jpeg': () => bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')),
+      'image/webp': () => bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP',
+      'application/pdf': () => bytes.subarray(0, 5).toString() === '%PDF-',
+      'application/dicom': () => bytes.subarray(128, 132).toString() === 'DICM',
+      'text/plain': () => bytes.length > 0 && !bytes.includes(0),
+    }[type]?.();
+    if (valid && revision === sessionRevision) {
+      const time = now();
+      store.writePatientFile(owner, patientId, fileKey, { type, data: bytes.toString('base64') }, time, time + lease);
+    }
+  }
+
+  function readExamImage(patientId, orderId, userId) {
+    const state = read();
+    if (userId !== undefined && state?.ownerId !== userId) return null;
+    const record = readPreparedPatient(state, patientId);
+    if (!record?.history.imaging?.rows.some((row) => row.id === orderId && row.hasExamImage === true)) return null;
+    return store.readPatientFile(state, patientId, orderId, now());
+  }
+
+  function readInvoicePdf(patientId, invoiceId, userId) {
+    const state = read();
+    if (userId !== undefined && state?.ownerId !== userId) return null;
+    const record = readPreparedPatient(state, patientId);
+    if (!record?.history.billing?.rows.some((row) => row.id === invoiceId && !['DRAFT', 'CANCELLED', 'VOID'].includes(row.status))) return null;
+    return store.readPatientFile(state, patientId, `invoice:${invoiceId}`, now());
+  }
+
+  function readDocumentAttachment(patientId, documentId, userId) {
+    const state = read();
+    if (userId !== undefined && state?.ownerId !== userId) return null;
+    const record = readPreparedPatient(state, patientId);
+    const document = record?.history.documents?.rows.find((row) => row.id === documentId && row.fileId);
+    if (!document) return null;
+    const key = document.contentType ? `document:${documentId}:${document.fileId}` : `document:${documentId}`;
+    return store.readPatientFile(state, patientId, key, now());
+  }
+
+  async function preparePatientHistories({ offset = 0, limit } = {}) {
+    if (preparingPatientHistory) throw new Error('La préparation des dossiers est déjà en cours.');
+    preparingPatientHistory = true;
+    const revision = sessionRevision;
+    try {
+      const { user } = await account(true);
+      const state = read();
+      if (!user || !state || !matches(state, user) || !state.patientIndexEnabled) {
+        throw new Error('Reconnectez le compte qui a préparé le répertoire des patients.');
+      }
+      const index = limit !== undefined && now() < state.patientIndex?.verifiedUntil
+        ? state.patientIndex : await patientIndex(state);
+      if (!index || revision !== sessionRevision) throw new Error('Le répertoire patients n’est pas accessible.');
+      const current = read();
+      if (!current || !matches(current, user)) throw new Error('La session Doclyn a changé.');
+      write({ ...current, verifiedUntil: now() + lease, patientIndex: index });
+      let patients = 0;
+      let sections = 0;
+      let incomplete = 0;
+      const queue = index.rows.slice(offset, limit === undefined ? undefined : offset + limit);
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        for (let item = queue.shift(); item && revision === sessionRevision; item = queue.shift()) {
+          const history = {};
+          for (const [section, [endpoint, fields]] of Object.entries(patientHistoryEndpoints)) {
+            if (revision !== sessionRevision) return;
+            try {
+              const copy = await downloadPatientSection(item.id, endpoint, fields);
+              if (copy) {
+                history[section] = copy;
+                sections++;
+                if (copy.partial) incomplete++;
+              }
+            } catch {
+              incomplete++;
+            }
+          }
+          if (revision !== sessionRevision) return;
+          store.writePatientHistory(state, item.id, history);
+          for (const order of history.imaging?.rows.slice(0, 12) ?? []) {
+            if (revision !== sessionRevision) return;
+            try { await prepareExamImage(state, item.id, order, revision); } catch { incomplete++; }
+          }
+          for (const invoice of history.billing?.rows.slice(0, 12) ?? []) {
+            if (revision !== sessionRevision) return;
+            try { await prepareInvoicePdf(state, item.id, invoice, revision); } catch { incomplete++; }
+          }
+          for (const document of history.documents?.rows.filter(({ fileId }) => fileId).slice(0, 12) ?? []) {
+            if (revision !== sessionRevision) return;
+            try { await prepareDocumentAttachment(state, item.id, document, revision); } catch { incomplete++; }
+          }
+          patients++;
+        }
+      });
+      await Promise.all(workers);
+      if (revision !== sessionRevision) throw new Error('La session Doclyn a changé.');
+      return { patients, sections, incomplete, truncated: index.truncated,
+        ...(limit !== undefined && { nextOffset: offset + limit < index.rows.length ? offset + limit : 0 }) };
+    } finally {
+      preparingPatientHistory = false;
+    }
+  }
+
   function readPortalPatient(userId, patientId) {
     const state = read();
+    if (state?.ownerId !== userId) return null;
+    return readPreparedPatient(state, patientId);
+  }
+
+  function readLocalPatientDirectory() {
+    const state = read();
     const time = now();
-    if (!state || state.ownerId !== userId || !(time < state.verifiedUntil)
+    if (!state?.patientIndexEnabled || !(time < state.verifiedUntil)
+      || !(time < state.patientIndex?.verifiedUntil)) return null;
+    return { rows: state.patientIndex.rows, truncated: state.patientIndex.truncated === true };
+  }
+
+  function readLocalPatient(patientId) {
+    return readPreparedPatient(read(), patientId);
+  }
+
+  function readLocalPatientConsultations(patientId) {
+    return readPreparedPatient(read(), patientId)?.consultations ?? null;
+  }
+
+  function readLocalPatientHistory(patientId) {
+    return readPreparedPatient(read(), patientId)?.history ?? {};
+  }
+
+  function readPreparedPatient(state, patientId) {
+    const time = now();
+    if (!state || !(time < state.verifiedUntil)
         || !state.patientIndexEnabled || !(time < state.patientIndex?.verifiedUntil)) return null;
     const identity = state.patientIndex.rows.find(({ id }) => id === patientId);
     if (!identity) return null;
@@ -237,11 +528,26 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       ? state.patientStays : null;
     const stays = staySnapshot?.rows.filter((stay) => stay.patientId === patientId) ?? null;
     const staysGeneratedAt = staySnapshot?.generatedAt;
+    const consultations = recentTables(state).find(({ listKey }) =>
+      listKey === tableScope(`patient-consultations:${patientId}`, 100, [])) ?? null;
+    const history = Object.fromEntries(Object.entries(store.readPatientHistory(state, patientId) ?? {})
+      .filter(([, section]) => section.savedAt <= time && time - section.savedAt < lease));
     const patientSummary = summary?.rows.find(({ id }) => id === patientId);
-    if (!patientSummary) return { identity, summary: null, generatedAt: undefined, stays, staysGeneratedAt };
+    if (!patientSummary) return { identity, summary: null, generatedAt: undefined, stays, staysGeneratedAt, consultations, history };
     const { latestVitals, ...clinical } = patientSummary;
     return { identity, summary: { ...clinical, ...(summary.vitalsIncluded === true && latestVitals && { latestVitals }) },
-      generatedAt: summary.generatedAt, stays, staysGeneratedAt };
+      generatedAt: summary.generatedAt, stays, staysGeneratedAt, consultations, history };
+  }
+
+  function readEmbeddedTables() {
+    return recentTables(read()).filter(({ key }) => !key.startsWith('patient-consultations:'))
+      .map(({ key, listKey, title, page, pageSize, filtered, savedAt }) =>
+        ({ key, listKey, title, page, pageSize, filtered, savedAt }));
+  }
+
+  function readEmbeddedTable(key) {
+    if (typeof key !== 'string' || key.startsWith('patient-consultations:')) return null;
+    return readTable(key);
   }
 
   function readTable(key) {
@@ -571,7 +877,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const patientRows = patients?.rows ?? [];
     return {
       available, online, issue, hasSetup: Boolean(state),
-      serviceRequestsEnabled: available && state.serviceRequestsEnabled === true,
+      tasksEnabled: available && state.tasksEnabled !== false,
+      serviceRequestsEnabled: Boolean(catalog),
       serviceCatalog: catalog && {
         pendingPatients, recentPatients, services: catalog.services, facilities: catalog.facilities,
         truncated: catalog.truncated || patients.truncated,
@@ -581,7 +888,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           id, count: serviceRequest.services.length, status, reviewReason, waitingForPatient: Boolean(registrationLink), patientLabel,
         })) : [],
       serviceRequestReceipts: available ? (state.serviceRequestReceipts ?? []).filter(({ savedAt }) => now() - savedAt < lease) : [],
-      bookingEnabled: available && state.bookingEnabled === true,
+      bookingEnabled: Boolean(options),
       bookingOptions: options && {
         pendingPatients, recentPatients,
         practitioners: options.practitioners,
@@ -593,7 +900,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           id, scheduledAt: booking.scheduledAt, status, reviewReason, waitingForPatient: Boolean(registrationLink), patientLabel,
         })) : [],
       bookingReceipts: available ? (state.bookingReceipts ?? []).filter(({ savedAt }) => now() - savedAt < lease) : [],
-      registrationEnabled: available && state.registrationEnabled === true,
+      registrationEnabled: available && now() < state.registrationVerifiedUntil,
       canRegisterPatient: available && state.registrationEnabled === true && now() < state.registrationVerifiedUntil,
       registrations: available ? state.pending.filter(({ kind }) => kind === 'patient-registration')
         .map(({ id, patient, status, reviewReason }) => ({ id, name: patient.firstName + ' ' + patient.lastName, status, reviewReason })) : [],
@@ -601,21 +908,21 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         .filter(({ savedAt }) => now() - savedAt < lease)
         .map(({ id, medicalRecordNumber, name }) => ({ id, medicalRecordNumber, name })) : [],
       drafts: available ? recentDrafts(state).map(({ key, title, savedAt }) => ({ key, title, savedAt })) : [],
-      tables: recentTables(state).map(({ key, listKey, title, page, pageSize, filtered, savedAt }) => ({ key, listKey, title, page, pageSize, filtered, savedAt })),
-      patientsEnabled: available && state.patientIndexEnabled === true,
+      tables: recentTables(state).filter(({ key }) => !key.startsWith('patient-consultations:')).map(({ key, listKey, title, page, pageSize, filtered, savedAt }) => ({ key, listKey, title, page, pageSize, filtered, savedAt })),
+      patientsEnabled: Boolean(patients),
       patients: patients && { rows: patients.rows, truncated: patients.truncated },
-      patientSummaryEnabled: available && state.patientSummaryEnabled === true,
+      patientSummaryEnabled: Boolean(summary),
       patientSummary: summary && {
         rows: summary.rows.filter(({ id }) => patientRows.some((row) => row.id === id)),
         generatedAt: summary.generatedAt,
         vitalsIncluded: summary.vitalsIncluded === true,
       },
-      patientStaysEnabled: available && state.patientStaysEnabled === true,
+      patientStaysEnabled: Boolean(stays),
       patientStays: stays && {
         rows: stays.rows.filter(({ patientId }) => patientRows.some(({ id }) => id === patientId)),
         generatedAt: stays.generatedAt,
       },
-      calendarEnabled: available && state.calendarEnabled === true,
+      calendarEnabled: Boolean(calendar) || pendingCalendar.length > 0,
       calendar: (calendar || pendingCalendar.length > 0) ? {
         rows: (calendar?.rows ?? []).filter(({ id }) => !state.pending.some((item) => item.id === id)).concat(
           pendingCalendar.map(({ id, kind, title, scheduledAt, status }) => ({
@@ -632,21 +939,21 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       })) : [],
       missingTaskCompletions: available ? completions.filter(({ taskId }) =>
         !state.tasks.some(({ id }) => id === taskId)).map(({ taskId, status }) => ({ taskId, status })) : [],
-      messagesEnabled: available && state.messagesEnabled === true,
-      alertsEnabled: available && state.alertsEnabled === true,
+      messagesEnabled: Boolean(contacts),
+      alertsEnabled: Boolean(alerts),
       alerts: alerts && {
         rows: alerts.rows.map((row) => ({ ...row, localRead: readStatuses.get(row.id) })),
         truncated: alerts.truncated,
       },
-      channelsEnabled: available && state.channelsEnabled === true,
+      channelsEnabled: Boolean(channels),
       channels: channels && { rows: channels.rows, truncated: channels.truncated },
       contacts: contacts && { rows: contacts.rows, truncated: contacts.truncated },
-      messageHistoryEnabled: available && state.messageHistoryEnabled === true,
+      messageHistoryEnabled: Boolean(history),
       messageHistory: history && {
         rows: history.rows.filter(({ createdAt }) => Date.parse(createdAt) >= now() - 7 * 86400000),
         truncated: history.truncated,
       },
-      channelHistoryEnabled: available && state.channelHistoryEnabled === true,
+      channelHistoryEnabled: Boolean(channelHistory),
       channelHistory: channelHistory && {
         rows: channelHistory.rows.filter(({ createdAt, channelId }) =>
           channelIds.has(channelId) && Date.parse(createdAt) >= now() - 7 * 86400000),
@@ -659,7 +966,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         const name = destination ? (item.channelId ? '# ' : '') + destination.name : undefined;
         return { id: item.id, name, channel: Boolean(item.channelId), body: item.body, status: item.status };
       }) : [],
-      nursingEnabled: available && state.nursingEnabled === true,
+      nursingEnabled: Boolean(nursing),
       nursingPatients: nursing && patients ? patientRows.flatMap((patient) => {
         const context = nursingPatients(nursing).find(({ id }) => id === patient.id);
         return context ? [{ ...patient, admissionId: context.admissionId }] : [];
@@ -675,97 +982,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     };
   }
 
-  async function activate({ withPatients = false, withNursing = false, withCalendar = false, withMessages = false, withMessageHistory = false, withChannels = false, withChannelHistory = false, withAlerts = false, withPatientSummary = false, withPatientVitals = false, withPatientStays = false, withTables = false, withAutomaticTables = false, withDrafts = false, withRegistration = false, withBooking = false, withServiceRequests = false } = {}) {
-    if (activating) throw new Error('Une activation est déjà en cours.');
-    activating = true;
-    try {
-      await busy;
-      if (!secureStorageAvailable()) throw new Error('Le stockage protégé du système doit être disponible.');
-      const revision = sessionRevision;
-      const { user } = await account();
-      if (!user?.id || !user.organizationId) throw new Error('Connectez-vous à Doclyn pour activer le travail hors ligne.');
-      const previous = read();
-      const sameAccount = previous && matches(previous, user);
-      if (previous && !sameAccount && (previous.pending.length || recentDrafts(previous).length)) {
-        throw new Error('Reconnectez le compte qui possède les éléments en attente sur ce poste.');
-      }
-      const currentTasks = await tasks();
-      withPatients ||= withNursing || withPatientSummary || withPatientStays || withBooking || withServiceRequests;
-      const owner = { ownerId: user.id, organizationId: user.organizationId };
-      const registrationVerifiedUntil = withRegistration ? await registrationAccess(owner)
-        : sameAccount ? previous.registrationVerifiedUntil : 0;
-      if (withRegistration && !registrationVerifiedUntil) throw new Error('Votre compte ne peut pas activer l’enregistrement patient.');
-      const catalog = withServiceRequests ? await serviceCatalog(owner) : sameAccount ? previous.serviceCatalog : null;
-      if (withServiceRequests && !catalog) throw new Error('Votre compte ne peut pas activer les demandes de prestations.');
-      const options = withBooking ? await bookingOptions(owner) : sameAccount ? previous.bookingOptions : null;
-      if (withBooking && !options) throw new Error('Votre compte ne peut pas activer les rendez-vous hors ligne.');
-      const calendar = withCalendar ? await calendarIndex(owner) : sameAccount ? previous.calendarIndex : null;
-      if (withCalendar && !calendar) throw new Error('Le calendrier hors ligne est indisponible pour ce compte.');
-      withMessages ||= withMessageHistory;
-      const history = withMessageHistory ? await messageHistory(owner) : sameAccount ? previous.messageHistory : null;
-      if (withMessageHistory && !history) throw new Error('L’historique hors ligne est indisponible pour ce compte.');
-      const contacts = withMessages ? await messageDirectory(owner, 'contacts') : sameAccount ? previous.contactsIndex : null;
-      if (withMessages && !contacts) throw new Error('La messagerie hors ligne est indisponible pour ce compte.');
-      withChannels ||= withChannelHistory;
-      const channelHistory = withChannelHistory ? await messageHistory(owner, 'channels') : sameAccount ? previous.channelHistory : null;
-      if (withChannelHistory && !channelHistory) throw new Error('L’historique des canaux est indisponible pour ce compte.');
-      const channels = withChannels ? await messageDirectory(owner, 'channels') : sameAccount ? previous.channelsIndex : null;
-      if (withChannels && !channels) throw new Error('Les canaux hors ligne sont indisponibles pour ce compte.');
-      const alerts = withAlerts ? await alertsIndex(owner) : sameAccount ? previous.alertsIndex : null;
-      if (withAlerts && !alerts) throw new Error('Les notifications hors ligne sont indisponibles pour ce compte.');
-      const roster = withNursing ? await nursingIndex(owner) : sameAccount ? previous.nursingIndex : null;
-      if (withNursing && !roster) throw new Error('Votre compte ne peut pas activer les notes infirmières hors ligne.');
-      const indexEnabled = withPatients || Boolean(sameAccount && previous.patientIndexEnabled);
-      const index = withPatients ? await patientIndex({ ownerId: user.id, organizationId: user.organizationId }) : sameAccount ? previous.patientIndex : null;
-      if (withPatients && !index) throw new Error('Votre compte ne peut pas télécharger le répertoire des patients.');
-      const summary = withPatientSummary ? await patientSummary(owner, withPatientVitals) : sameAccount ? previous.patientSummary : null;
-      if (withPatientSummary && !summary) throw new Error('La synthèse clinique hors ligne est indisponible pour ce compte.');
-      if (withPatientVitals && !summary?.vitalsIncluded) {
-        throw new Error('Les constantes infirmières hors ligne sont indisponibles pour ce compte.');
-      }
-      const stays = withPatientStays ? await patientStays(owner) : sameAccount ? previous.patientStays : null;
-      if (withPatientStays && !stays) throw new Error('Le suivi des séjours hors ligne est indisponible pour ce compte.');
-      if (revision !== sessionRevision) throw new Error('La session Doclyn a changé.');
-      write({
-        ownerId: user.id, organizationId: user.organizationId, verifiedUntil: now() + lease,
-        tasks: currentTasks, pending: sameAccount ? previous.pending : [],
-        registrationEnabled: withRegistration || Boolean(sameAccount && previous.registrationEnabled),
-        registrationVerifiedUntil,
-        draftsEnabled: withDrafts || withRegistration || withBooking || Boolean(sameAccount && previous.draftsEnabled),
-        drafts: sameAccount ? recentDrafts(previous) : [],
-        serviceRequestsEnabled: withServiceRequests || Boolean(sameAccount && previous.serviceRequestsEnabled), serviceCatalog: catalog,
-        serviceRequestReceipts: sameAccount ? previous.serviceRequestReceipts : [],
-        bookingEnabled: withBooking || Boolean(sameAccount && previous.bookingEnabled),
-        bookingOptions: options,
-        bookingReceipts: sameAccount ? previous.bookingReceipts : [],
-        registrationReceipts: sameAccount ? previous.registrationReceipts : [],
-        tablesEnabled: withTables || withAutomaticTables || Boolean(sameAccount && previous.tablesEnabled),
-        automaticTablesEnabled: withAutomaticTables || Boolean(sameAccount && previous.automaticTablesEnabled),
-        tables: sameAccount ? previous.tables : [],
-        patientIndexEnabled: indexEnabled, patientIndex: index,
-        patientSummaryEnabled: withPatientSummary || Boolean(sameAccount && previous.patientSummaryEnabled), patientSummary: summary,
-        patientStaysEnabled: withPatientStays || Boolean(sameAccount && previous.patientStaysEnabled), patientStays: stays,
-        patientVitalsEnabled: withPatientSummary ? withPatientVitals : Boolean(sameAccount && previous.patientVitalsEnabled),
-        nursingEnabled: withNursing || Boolean(sameAccount && previous.nursingEnabled), nursingIndex: roster,
-        calendarEnabled: withCalendar || Boolean(sameAccount && previous.calendarEnabled), calendarIndex: calendar,
-        messagesEnabled: withMessages || Boolean(sameAccount && previous.messagesEnabled), contactsIndex: contacts,
-        channelsEnabled: withChannels || Boolean(sameAccount && previous.channelsEnabled), channelsIndex: channels,
-        messageHistoryEnabled: withMessageHistory || Boolean(sameAccount && previous.messageHistoryEnabled),
-        messageHistory: history,
-        channelHistoryEnabled: withChannelHistory || Boolean(sameAccount && previous.channelHistoryEnabled),
-        channelHistory,
-        alertsEnabled: withAlerts || Boolean(sameAccount && previous.alertsEnabled), alertsIndex: alerts,
-        lastMessageSync: sameAccount ? previous.lastMessageSync : null,
-        lastNursingSync: sameAccount ? previous.lastNursingSync : null,
-      });
-    } finally {
-      activating = false;
-    }
-    return synchronize(false);
-  }
-
   function lock() {
     sessionRevision += 1;
+    nextDirectoryRefresh = 0;
+    nextHistoryRefresh = 0;
+    historyOffset = 0;
+    store.clearPatientHistory();
     const state = read();
     if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
@@ -781,6 +1003,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (!title || title.length > 180) throw new Error('Saisissez un titre de 1 à 180 caractères.');
     const state = read();
     if (!state || now() >= state.verifiedUntil) throw new Error('Reconnectez-vous à Doclyn pour réactiver le travail hors ligne.');
+    if (kind !== 'calendar' && state.tasksEnabled === false) throw new Error('Les tâches hors ligne sont indisponibles pour ce compte.');
     if (kind === 'calendar' && (!state.calendarEnabled || !state.calendarIndex || now() >= state.calendarIndex.verifiedUntil)) {
       throw new Error('Reconnectez-vous à Doclyn pour réactiver le calendrier hors ligne.');
     }
@@ -887,162 +1110,191 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   }
 
   async function send(refresh = false, retry = false) {
-    const initial = read();
-    if (!initial) return;
+    if (!secureStorageAvailable()) return;
     const revision = sessionRevision;
     const { user, status } = await account(refresh);
     if (revision !== sessionRevision) return;
     online = status < 500;
-    if (!user || !matches(initial, user)) {
-      if (user || status === 403 || status === 401 && refresh) {
-        const state = read();
-        if (state && matches(state, { id: initial.ownerId, organizationId: initial.organizationId })) {
-          write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
-        }
-      }
-      issue = online ? 'Reconnectez le compte qui a activé le mode hors ligne.' : 'Synchronisation en attente de connexion.';
+    let initial = read();
+    if (!user?.id || !user.organizationId) {
+      if (initial?.verifiedUntil && (status === 403 || status === 401 && refresh)) lock();
+      issue = 'Connectez-vous pour préparer les données de ce poste.';
       return;
     }
-    const serverTasks = await tasks();
-    if (revision !== sessionRevision) return;
-    const verified = read();
-    write({ ...verified, tasks: serverTasks, drafts: recentDrafts(verified), verifiedUntil: now() + lease });
-    if (initial.serviceRequestsEnabled) {
-      try {
-        const catalog = await serviceCatalog(initial);
-        if (revision !== sessionRevision) return;
-        write({ ...read(), serviceCatalog: catalog });
-      } catch {
-        // Keep the last verified catalog until its lease expires.
+    const sameAccount = initial && matches(initial, user);
+    if (initial && !sameAccount) {
+      if (initial.verifiedUntil) lock();
+      if (initial.pending.length || recentDrafts(initial).length) {
+        issue = 'Reconnectez le compte propriétaire des éléments en attente sur ce poste.';
+        return;
       }
+      initial = null;
     }
-    if (initial.bookingEnabled) {
-      try {
-        const options = await bookingOptions(initial);
-        if (revision !== sessionRevision) return;
-        write({ ...read(), bookingOptions: options });
-      } catch {
-        // Keep the last verified list of practitioners and sites until its lease expires.
-      }
+    if (!initial?.automaticSetup) {
+      initial = {
+        ...initial, ownerId: user.id, organizationId: user.organizationId,
+        verifiedUntil: now() + lease, automaticSetup: true, tasks: initial?.tasks ?? [],
+        tasksEnabled: initial?.tasksEnabled === true,
+        pending: initial?.pending ?? [], tablesEnabled: true, automaticTablesEnabled: true,
+        patientIndexEnabled: true, patientSummaryEnabled: true, patientStaysEnabled: true,
+        patientVitalsEnabled: true, registrationEnabled: true, bookingEnabled: true,
+        serviceRequestsEnabled: true, draftsEnabled: true, nursingEnabled: true,
+        calendarEnabled: true, messagesEnabled: true, channelsEnabled: true,
+        messageHistoryEnabled: true, channelHistoryEnabled: true, alertsEnabled: true,
+      };
+      write(initial);
+      nextDirectoryRefresh = 0;
+      nextHistoryRefresh = 0;
+      historyOffset = 0;
     }
-    if (initial.registrationEnabled) {
-      try {
-        const registrationVerifiedUntil = await registrationAccess(initial);
-        if (revision !== sessionRevision) return;
-        write({ ...read(), registrationVerifiedUntil });
-      } catch {
-        // The last verified grant expires independently of the desktop session.
-      }
-    }
-    if (initial.patientIndexEnabled) {
-      try {
-        const index = await patientIndex(initial);
-        if (revision !== sessionRevision) return;
-        const state = read();
-        const ids = new Set(index?.rows.map(({ id }) => id));
-        if (state.patientStays) {
-          state.patientStays.rows = state.patientStays.rows.filter(({ patientId }) => ids.has(patientId));
+
+    let supportsVitals = initial.nursingIndex?.supportsVitals === true;
+    if (retry || now() >= nextDirectoryRefresh) {
+      const serverTasks = await tasks().catch((failure) => {
+        if (failure.status === 403) return null;
+        throw failure;
+      });
+      if (revision !== sessionRevision) return;
+      const verified = read();
+      write({ ...verified, tasks: serverTasks ?? [], tasksEnabled: serverTasks !== null,
+        drafts: recentDrafts(verified), verifiedUntil: now() + lease });
+      if (initial.serviceRequestsEnabled) {
+        try {
+          const catalog = await serviceCatalog(initial);
+          if (revision !== sessionRevision) return;
+          write({ ...read(), serviceCatalog: catalog });
+        } catch {
+          // Keep the last verified catalog until its lease expires.
         }
-        if (state.patientSummary) {
-          state.patientSummary.rows = state.patientSummary.rows.filter(({ id }) => ids.has(id));
+      }
+      if (initial.bookingEnabled) {
+        try {
+          const options = await bookingOptions(initial);
+          if (revision !== sessionRevision) return;
+          write({ ...read(), bookingOptions: options });
+        } catch {
+          // Keep the last verified list of practitioners and sites until its lease expires.
         }
-        write({ ...state, patientIndex: index });
-      } catch {
-        // A temporary failure leaves the last verified index available until its own lease expires.
       }
-    }
-    if (initial.patientSummaryEnabled) {
-      try {
-        const summary = await patientSummary(initial, initial.patientVitalsEnabled);
-        if (revision !== sessionRevision) return;
-        const state = read();
-        if (summary) {
-          const ids = new Set(state.patientIndex?.rows.map(({ id }) => id));
-          summary.rows = summary.rows.filter(({ id }) => ids.has(id));
+      if (initial.registrationEnabled) {
+        try {
+          const registrationVerifiedUntil = await registrationAccess(initial);
+          if (revision !== sessionRevision) return;
+          write({ ...read(), registrationVerifiedUntil });
+        } catch {
+          // The last verified grant expires independently of the desktop session.
         }
-        write({ ...state, patientSummary: summary });
-      } catch {
-        // Keep the last verified summary until its own lease expires.
       }
-    }
-    if (initial.patientStaysEnabled) {
-      try {
-        const stays = await patientStays(initial);
-        if (revision !== sessionRevision) return;
-        const state = read();
-        if (stays) {
-          const ids = new Set(state.patientIndex?.rows.map(({ id }) => id));
-          stays.rows = stays.rows.filter(({ patientId }) => ids.has(patientId));
+      if (initial.patientIndexEnabled) {
+        try {
+          const index = await patientIndex(initial);
+          if (revision !== sessionRevision) return;
+          const state = read();
+          const ids = new Set(index?.rows.map(({ id }) => id));
+          if (state.patientStays) {
+            state.patientStays.rows = state.patientStays.rows.filter(({ patientId }) => ids.has(patientId));
+          }
+          if (state.patientSummary) {
+            state.patientSummary.rows = state.patientSummary.rows.filter(({ id }) => ids.has(id));
+          }
+          write({ ...state, patientIndex: index });
+        } catch {
+          // A temporary failure leaves the last verified index available until its own lease expires.
         }
-        write({ ...state, patientStays: stays });
-      } catch {
-        // Keep the last verified stay list until its own lease expires.
       }
-    }
-    if (initial.calendarEnabled) {
-      try {
-        const calendar = await calendarIndex(initial);
-        if (revision !== sessionRevision) return;
-        write({ ...read(), calendarIndex: calendar });
-      } catch {
-        // The last verified calendar remains available until its own lease expires.
-      }
-    }
-    for (const [kind, enabled, key] of [
-      ['contacts', initial.messagesEnabled, 'contactsIndex'],
-      ['channels', initial.channelsEnabled, 'channelsIndex'],
-    ]) {
-      if (!enabled) continue;
-      try {
-        const directory = await messageDirectory(initial, kind);
-        if (revision !== sessionRevision) return;
-        const state = read();
-        if (kind === 'channels' && state.channelHistory) {
-          const ids = new Set(directory?.rows.map(({ id }) => id));
-          state.channelHistory.rows = state.channelHistory.rows.filter(({ channelId }) => ids.has(channelId));
+      if (initial.patientSummaryEnabled) {
+        try {
+          const summary = await patientSnapshot(initial, read().patientIndex, 'summary', initial.patientVitalsEnabled);
+          if (revision !== sessionRevision) return;
+          const state = read();
+          if (summary) {
+            const ids = new Set(state.patientIndex?.rows.map(({ id }) => id));
+            summary.rows = summary.rows.filter(({ id }) => ids.has(id));
+          }
+          write({ ...state, patientSummary: summary });
+        } catch {
+          // Keep the last verified summary until its own lease expires.
         }
-        write({ ...state, [key]: directory });
-      } catch {
-        // Keep the last verified directory until its own lease expires.
       }
-    }
-    for (const [kind, enabled, key] of [
-      ['messages', initial.messageHistoryEnabled, 'messageHistory'],
-      ['channels', initial.channelHistoryEnabled, 'channelHistory'],
-    ]) {
-      if (!enabled) continue;
-      try {
-        const history = await messageHistory(initial, kind);
-        if (revision !== sessionRevision) return;
-        const state = read();
-        if (kind === 'channels' && history) {
-          const ids = new Set(state.channelsIndex?.rows.map(({ id }) => id));
-          history.rows = history.rows.filter(({ channelId }) => ids.has(channelId));
+      if (initial.patientStaysEnabled) {
+        try {
+          const stays = await patientSnapshot(initial, read().patientIndex, 'stays');
+          if (revision !== sessionRevision) return;
+          const state = read();
+          if (stays) {
+            const ids = new Set(state.patientIndex?.rows.map(({ id }) => id));
+            stays.rows = stays.rows.filter(({ patientId }) => ids.has(patientId));
+          }
+          write({ ...state, patientStays: stays });
+        } catch {
+          // Keep the last verified stay list until its own lease expires.
         }
-        write({ ...state, [key]: history });
-      } catch {
-        // Keep the last verified history until its own lease expires.
       }
-    }
-    if (initial.alertsEnabled) {
-      try {
-        const alerts = await alertsIndex(initial);
-        if (revision !== sessionRevision) return;
-        write({ ...read(), alertsIndex: alerts });
-      } catch {
-        // Keep the last verified alerts until their own lease expires.
+      if (initial.calendarEnabled) {
+        try {
+          const calendar = await calendarIndex(initial);
+          if (revision !== sessionRevision) return;
+          write({ ...read(), calendarIndex: calendar });
+        } catch {
+          // The last verified calendar remains available until its own lease expires.
+        }
       }
-    }
-    let supportsVitals = false;
-    if (initial.nursingEnabled) {
-      try {
-        const roster = await nursingIndex(initial);
-        if (revision !== sessionRevision) return;
-        supportsVitals = roster?.supportsVitals === true;
-        write({ ...read(), nursingIndex: roster });
-      } catch {
-        // Keep the last verified roster until its own lease expires.
+      for (const [kind, enabled, key] of [
+        ['contacts', initial.messagesEnabled, 'contactsIndex'],
+        ['channels', initial.channelsEnabled, 'channelsIndex'],
+      ]) {
+        if (!enabled) continue;
+        try {
+          const directory = await messageDirectory(initial, kind);
+          if (revision !== sessionRevision) return;
+          const state = read();
+          if (kind === 'channels' && state.channelHistory) {
+            const ids = new Set(directory?.rows.map(({ id }) => id));
+            state.channelHistory.rows = state.channelHistory.rows.filter(({ channelId }) => ids.has(channelId));
+          }
+          write({ ...state, [key]: directory });
+        } catch {
+          // Keep the last verified directory until its own lease expires.
+        }
       }
+      for (const [kind, enabled, key] of [
+        ['messages', initial.messageHistoryEnabled, 'messageHistory'],
+        ['channels', initial.channelHistoryEnabled, 'channelHistory'],
+      ]) {
+        if (!enabled) continue;
+        try {
+          const history = await messageHistory(initial, kind);
+          if (revision !== sessionRevision) return;
+          const state = read();
+          if (kind === 'channels' && history) {
+            const ids = new Set(state.channelsIndex?.rows.map(({ id }) => id));
+            history.rows = history.rows.filter(({ channelId }) => ids.has(channelId));
+          }
+          write({ ...state, [key]: history });
+        } catch {
+          // Keep the last verified history until its own lease expires.
+        }
+      }
+      if (initial.alertsEnabled) {
+        try {
+          const alerts = await alertsIndex(initial);
+          if (revision !== sessionRevision) return;
+          write({ ...read(), alertsIndex: alerts });
+        } catch {
+          // Keep the last verified alerts until their own lease expires.
+        }
+      }
+      if (initial.nursingEnabled) {
+        try {
+          const roster = await nursingIndex(initial);
+          if (revision !== sessionRevision) return;
+          supportsVitals = roster?.supportsVitals === true;
+          write({ ...read(), nursingIndex: roster });
+        } catch {
+          // Keep the last verified roster until its own lease expires.
+        }
+      }
+      nextDirectoryRefresh = now() + 120000;
     }
     issue = '';
     for (const { id } of read().pending) {
@@ -1181,11 +1433,21 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   }
 
   function synchronize(refresh, retry) {
-    if (busy || activating) return busy ?? Promise.resolve();
-    busy = send(refresh, retry).catch((failure) => {
+    if (busy) return busy;
+    busy = send(refresh, retry).then(() => {
+      if (!online || preparingPatientHistory || now() < nextHistoryRefresh) return;
+      const state = read();
+      if (issue || !state?.automaticSetup || !(now() < state.verifiedUntil) || !state.patientIndex?.rows.length) return;
+      nextHistoryRefresh = now() + 4 * 60 * 60 * 1000;
+      void preparePatientHistories({ offset: historyOffset, limit: 40 }).then(({ incomplete, nextOffset }) => {
+        historyOffset = nextOffset;
+        if (nextOffset) nextHistoryRefresh = now() + 15000;
+        else if (incomplete) nextHistoryRefresh = now() + 15 * 60 * 1000;
+      }).catch(() => { nextHistoryRefresh = now() + 15 * 60 * 1000; });
+    }).catch((failure) => {
       if (failure.status === 403) {
         lock();
-        issue = 'L’accès aux tâches doit être vérifié auprès de l’hôpital.';
+        issue = 'L’accès hors connexion doit être vérifié auprès de l’hôpital.';
       } else {
         online = false;
         issue = 'Synchronisation indisponible. Doclyn réessaiera automatiquement.';
@@ -1194,5 +1456,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { activate, saveTable, readTable, readPortalTable, readPortalPatient, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalPatientConsultations, readLocalPatientHistory, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

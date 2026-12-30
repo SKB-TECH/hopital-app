@@ -24,7 +24,7 @@ function buildHeaders(req: NextRequest) {
   headers.set("x-forwarded-host", req.headers.get("host") || req.nextUrl.host);
   return headers;
 }
-type ProxyCtx = { params: { path: string[] } } | { params: Promise<{ path: string[] }> };
+type ProxyCtx = { params: Promise<{ path: string[] }> };
 const privateHeaders = { "cache-control": "private, no-store" };
 
 function serviceUnavailable(status: number) {
@@ -113,6 +113,7 @@ async function proxyAuth(req: NextRequest, action: string) {
 }
 
 async function proxy(method: string, req: NextRequest, ctx: ProxyCtx) {
+  if (process.env.DOCLYN_DESKTOP_RUNTIME_PROOF) return serviceUnavailable(503);
   if (!API_BASE_URL || API_BASE_URL === req.nextUrl.origin) {
     return serviceUnavailable(503);
   }

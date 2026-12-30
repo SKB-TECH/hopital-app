@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
 const nextConfig: NextConfig = {
+  ...(process.env.DOCLYN_DESKTOP_BUILD === "1" && { output: "standalone", distDir: ".next-desktop" }),
   images: {
     formats: ["image/avif", "image/webp"],
     remotePatterns: [

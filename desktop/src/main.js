@@ -1,15 +1,16 @@
-import { app, BrowserWindow, dialog, Menu, net, ipcMain, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, Menu, net, ipcMain, safeStorage, utilityProcess } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { join } from 'node:path';
 import { createOfflineTasks } from './offline-tasks.js';
+import { createLocalFrontend } from './local-frontend.js';
 
 const portalUrl = 'https://doclyn.app/';
 const portalOrigins = new Set(['https://doclyn.app', 'https://www.doclyn.app']);
-const retryUrl = 'https://doclyn.app/?desktop-retry=1';
 const patientIdPattern = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const patientRoute = new RegExp(`^/([a-z]{2})/hospital/patients/(${patientIdPattern})/?$`, 'i');
+const embeddedPatientRoute = new RegExp(`^/(fr|en)/desktop/patients/(${patientIdPattern})$`, 'i');
 const patientIdFormat = new RegExp(`^${patientIdPattern}$`, 'i');
 const disconnectedPage = fileURLToPath(new URL('./disconnected.html', import.meta.url));
 const offlinePreload = fileURLToPath(new URL('./offline-preload.cjs', import.meta.url));
@@ -38,9 +39,9 @@ function isDocumentPreview(url) {
   return isPortalBlob(url) || (isPortal(url) && /\/pdf(?:[?#]|$)/i.test(url));
 }
 
-function securePortalWindow(window, navigate) {
+function securePortalWindow(window, navigate, isLocal = () => false) {
   const contents = window.webContents;
-  const allowedNavigation = (url) => isPortal(url) || (!navigate && isPortalBlob(url));
+  const allowedNavigation = (url) => isPortal(url) || isLocal(url) || (!navigate && isPortalBlob(url));
 
   contents.on('will-navigate', (event) => {
     if (!allowedNavigation(event.url) || navigate?.(event.url) === false) event.preventDefault();
@@ -49,6 +50,7 @@ function securePortalWindow(window, navigate) {
     if (!allowedNavigation(event.url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
+    if (isLocal(contents.getURL())) return { action: 'deny' };
     const preview = isDocumentPreview(url);
     if (!preview && url !== 'about:blank' && !isPortal(url)) return { action: 'deny' };
     return {
@@ -90,6 +92,19 @@ function createWindow() {
     webPreferences: { ...webPreferences, preload: offlinePreload },
   });
   const contents = window.webContents;
+  const localFrontend = app.isPackaged ? createLocalFrontend({
+    directory: join(process.resourcesPath, '.desktop-frontend'),
+    fork: (entry, args, options) => utilityProcess.fork(entry, args, options),
+    fetch: (url, options) => net.fetch(url, options),
+    onExit: (origin) => {
+      if (embeddedOrigin !== origin) return;
+      const current = embeddedView(contents.getURL());
+      embeddedOrigin = undefined;
+      if (current) showDisconnected(current.patientId ?? null);
+    },
+  }) : null;
+  let embeddedOrigin;
+  let loadingEmbedded = false;
   let portalAvailable = true;
   let portalLoaded = false;
   let loadingOfflinePage = false;
@@ -113,8 +128,77 @@ function createWindow() {
   };
   cookies.on('changed', onCookieChanged);
 
+  function embeddedView(url) {
+    if (!embeddedOrigin || typeof url !== 'string') return undefined;
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== embeddedOrigin) return undefined;
+      if (/^\/(fr|en)\/desktop\/lists$/.test(parsed.pathname)) return { kind: 'lists' };
+      if (/^\/(fr|en)\/desktop\/patients$/.test(parsed.pathname)) return { kind: 'directory' };
+      const patientId = parsed.pathname.match(embeddedPatientRoute)?.[2];
+      return patientId ? { kind: 'patient', patientId } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const embeddedHandlers = {
+    'read-patient': ['patient', (view) => offline.readLocalPatient(view.patientId)],
+    'exam-image': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readExamImage(view.patientId, id) : null],
+    'invoice-pdf': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readInvoicePdf(view.patientId, id) : null],
+    'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
+    'list-tables': ['lists', () => offline.readEmbeddedTables()],
+    'read-table': ['lists', (_view, key) => offline.readEmbeddedTable(key)],
+    'list-patients': ['directory', () => offline.readLocalPatientDirectory()],
+    'open-patient': ['directory', (_view, id) => typeof id === 'string' && patientIdFormat.test(id)
+      ? openEmbeddedView(`patients/${id}`, id) : false],
+    'back': [null, (view) => {
+      if (view.kind === 'patient' && offline.readLocalPatientDirectory()) return openEmbeddedView('patients');
+      return showDisconnected(null);
+    }],
+  };
+  for (const [name, [kind, handler]] of Object.entries(embeddedHandlers)) {
+    ipcMain.handle(`doclyn-embedded:${name}`, (event, ...args) => {
+      const view = embeddedView(event.senderFrame?.url);
+      if (event.sender !== contents || event.senderFrame?.parent !== null || !view || (kind && view.kind !== kind)) {
+        throw new Error('Accès Desktop local non autorisé.');
+      }
+      return handler(view, ...args);
+    });
+  }
+
+  async function openEmbeddedView(path, patientId) {
+    if (!localFrontend || loadingEmbedded || opening) return false;
+    const currentUrl = contents.getURL();
+    const fromEmbedded = Boolean(embeddedView(currentUrl));
+    loadingEmbedded = true;
+    try {
+      const origin = await localFrontend.start();
+      if (!origin || window.isDestroyed() || contents.getURL() !== currentUrl
+        || (!fromEmbedded && currentUrl !== pathToFileURL(disconnectedPage).href)
+        || (patientId && !offline.readLocalPatient(patientId))) return false;
+      if (!fromEmbedded) {
+        const editing = await contents.executeJavaScript('window.hasPendingWorkspaceForms?.()').catch(() => true);
+        if (editing !== false || window.isDestroyed() || contents.getURL() !== currentUrl) return false;
+      }
+      embeddedOrigin = origin;
+      const locale = new URL(lastPortalUrl).pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+      await window.loadURL(`${origin}/${locale}/desktop/${path}`);
+      return true;
+    } catch {
+      showDisconnected(patientId ?? null);
+      return false;
+    } finally {
+      loadingEmbedded = false;
+    }
+  }
+
   const handlers = {
     read: () => offline.snapshot(),
+    openPatient: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId)
+      ? openEmbeddedView(`patients/${patientId}`, patientId) : false,
+    openLists: () => openEmbeddedView('lists'),
+    openPatients: () => offline.readLocalPatientDirectory() ? openEmbeddedView('patients') : false,
     registerPatient: (patient, draftId) => offline.registerFromOfflineWorkspace(patient, draftId),
     readRegistrationDraft: () => offline.readRegistrationDraft(),
     requestService: (input) => offline.requestServiceFromOfflineWorkspace(input),
@@ -122,6 +206,14 @@ function createWindow() {
     recoverBooking: (id) => offline.recoverBooking(id),
     recoverRegistration: (id) => offline.recoverRegistration(id),
     table: (key) => offline.readTable(key),
+    patientConsultations: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId) ? offline.readLocalPatientConsultations(patientId) : null,
+    examImage: (patientId, orderId) => typeof patientId === 'string' && typeof orderId === 'string'
+      && patientIdFormat.test(patientId) && patientIdFormat.test(orderId) ? offline.readExamImage(patientId, orderId) : null,
+    documentAttachment: (patientId, documentId) => typeof patientId === 'string' && typeof documentId === 'string'
+      && patientIdFormat.test(patientId) && patientIdFormat.test(documentId) ? offline.readDocumentAttachment(patientId, documentId) : null,
+    invoicePdf: (patientId, invoiceId) => typeof patientId === 'string' && typeof invoiceId === 'string'
+      && patientIdFormat.test(patientId) && patientIdFormat.test(invoiceId) ? offline.readInvoicePdf(patientId, invoiceId) : null,
+    patientHistory: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId) ? offline.readLocalPatientHistory(patientId) : {},
     add: (title) => offline.enqueue(title),
     event: (input) => offline.enqueue(input, 'calendar'),
     complete: (id) => offline.completeTask(id),
@@ -150,14 +242,16 @@ function createWindow() {
     assertPortalSender(event);
     return { online: portalAvailable && net.isOnline() };
   });
-  ipcMain.handle('doclyn-portal:offline', (event) => {
-    assertPortalSender(event);
-    showDisconnected();
-  });
   ipcMain.handle('doclyn-portal:save-table', async (event, input) => {
     assertPortalSender(event);
-    if (!/^\/(?:fr|en)\/hospital\/[a-z0-9_-]+\/?$/i.test(new URL(event.senderFrame.url).pathname)) {
+    const path = new URL(event.senderFrame.url).pathname;
+    const patientId = path.match(patientRoute)?.[2];
+    const isPatientConsultations = patientId && input?.automatic === true && input.key === `patient-consultations:${patientId}`;
+    if (!isPatientConsultations && !/^\/(?:fr|en)\/hospital\/[a-z0-9_-]+\/?$/i.test(path)) {
       throw new Error('Ouvrez une liste hospitalière pour la télécharger.');
+    }
+    if (!isPatientConsultations && typeof input?.key === 'string' && input.key.startsWith('patient-consultations:')) {
+      throw new Error('Ouvrez le dossier du patient pour préparer ses consultations.');
     }
     await offline.saveTable(input);
   });
@@ -174,6 +268,24 @@ function createWindow() {
     const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
     if (!patientId || typeof input?.userId !== 'string') return null;
     return offline.readPortalPatient(input.userId, patientId);
+  });
+  ipcMain.handle('doclyn-portal:read-exam-image', (event, input) => {
+    assertPortalSender(event);
+    const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
+    if (!patientId || typeof input?.userId !== 'string' || typeof input.orderId !== 'string' || !patientIdFormat.test(input.orderId)) return null;
+    return offline.readExamImage(patientId, input.orderId, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:read-invoice-pdf', (event, input) => {
+    assertPortalSender(event);
+    const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
+    if (!patientId || typeof input?.userId !== 'string' || typeof input.invoiceId !== 'string' || !patientIdFormat.test(input.invoiceId)) return null;
+    return offline.readInvoicePdf(patientId, input.invoiceId, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:read-document-attachment', (event, input) => {
+    assertPortalSender(event);
+    const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
+    if (!patientId || typeof input?.userId !== 'string' || typeof input.documentId !== 'string' || !patientIdFormat.test(input.documentId)) return null;
+    return offline.readDocumentAttachment(patientId, input.documentId, input.userId);
   });
   ipcMain.handle('doclyn-portal:register-patient', (event, input) => {
     assertPortalSender(event);
@@ -206,261 +318,19 @@ function createWindow() {
   }
   const menu = [
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
-    { label: 'Hors ligne', submenu: [
-      { label: 'Activer les demandes de prestations hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger le catalogue pour préparer les demandes à la caisse ?',
-          detail: 'Le catalogue et les patients affectés sont conservés dans le stockage protégé. Les tarifs sont vérifiés par le serveur à la reconnexion.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withServiceRequests: true });
-          void dialog.showMessageBox(window, { message: 'Les demandes de prestations sont disponibles dans l’espace hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Prestations hors ligne indisponibles', failure.message);
-        }
-      } },
-      { label: 'Activer les rendez-vous hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger les options de réservation sur ce poste ?',
-          detail: 'Les patients affectés, les praticiens et les sites sont conservés dans le stockage protégé. Le créneau est vérifié à la reconnexion.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withBooking: true });
-          void dialog.showMessageBox(window, { message: 'Le formulaire de rendez-vous est prêt dans l’espace hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Rendez-vous hors ligne indisponibles', failure.message);
-        }
-      } },
-      { label: 'Activer l’enregistrement des patients hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Autoriser l’enregistrement de nouveaux patients hors ligne ?',
-          detail: 'Les fiches en attente sont conservées dans le stockage protégé. Le serveur attribue le numéro de dossier à la reconnexion.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withRegistration: true });
-          void dialog.showMessageBox(window, { message: 'Le formulaire patient est disponible dans l’espace hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Enregistrement hors ligne indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer les brouillons hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Autoriser les brouillons de formulaire sur ce poste ?',
-          detail: 'Ils sont conservés dans le stockage protégé pendant sept jours. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withDrafts: true });
-          void dialog.showMessageBox(window, { message: 'Vous pouvez enregistrer un brouillon depuis les formulaires compatibles.' });
-        } catch (failure) {
-          dialog.showErrorBox('Brouillons hors ligne indisponibles', failure.message);
-        }
-      } },
-      { label: 'Activer les listes hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Permettre le téléchargement de listes sur ce poste ?',
-          detail: 'Seules les pages téléchargées depuis les modules seront conservées dans le stockage protégé. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withTables: true });
-          void dialog.showMessageBox(window, { message: 'Vous pouvez télécharger une page depuis les listes hospitalières.' });
-        } catch (failure) {
-          dialog.showErrorBox('Listes hors ligne indisponibles', failure.message);
-        }
-      } },
-      { label: 'Préparer automatiquement les listes hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Conserver automatiquement les pages de listes consultées sur ce poste ?',
-          detail: 'Doclyn conserve jusqu’à 100 pages récentes dans le stockage SQLite protégé. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withAutomaticTables: true });
-          void dialog.showMessageBox(window, { message: 'Les prochaines pages de listes consultées seront préparées automatiquement.' });
-        } catch (failure) {
-          dialog.showErrorBox('Listes hors ligne indisponibles', failure.message);
-        }
-      } },
-      { label: 'Activer les tâches hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Activer les tâches hors ligne sur ce poste ?',
-          detail: 'Utilisez un compte système personnel. Évitez les données de patient dans les titres. L’accès local est renouvelé quand Doclyn vérifie votre compte.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate();
-          void dialog.showMessageBox(window, { message: 'Les tâches sont disponibles hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Activation indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer le répertoire patients hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Télécharger', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger le répertoire de vos patients affectés ?',
-          detail: 'Seuls le nom et le numéro de dossier sont affichés. Activez cette option sur un poste individuel protégé par votre compte système.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withPatients: true });
-          void dialog.showMessageBox(window, { message: 'Le répertoire patients est disponible hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Répertoire indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer la synthèse patient hors ligne…', click: async () => {
-        const { response, checkboxChecked } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          checkboxLabel: 'Inclure les dernières constantes infirmières',
-          message: 'Télécharger la synthèse clinique de vos patients affectés ?',
-          detail: 'La date de naissance, le groupe sanguin, les allergies et les maladies chroniques sont conservés dans le stockage protégé. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withPatientSummary: true, withPatientVitals: checkboxChecked });
-          void dialog.showMessageBox(window, { message: 'La synthèse de vos patients affectés est disponible hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Synthèse patient indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer le suivi des séjours hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger les séjours en cours de vos patients affectés ?',
-          detail: 'Le site, le service, la chambre et le lit connus sont conservés dans le stockage protégé du poste.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withPatientStays: true });
-          void dialog.showMessageBox(window, { message: 'Les séjours de vos patients affectés sont consultables hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Suivi des séjours indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer les notes infirmières hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Activer les notes infirmières hors ligne sur ce poste ?',
-          detail: 'Les dossiers affectés et les notes en attente sont conservés dans le stockage protégé du poste. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withNursing: true });
-          void dialog.showMessageBox(window, { message: 'Les notes infirmières sont disponibles hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Notes infirmières indisponibles', failure.message);
-        }
-      } },
-      { label: 'Activer le calendrier hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger le calendrier sur ce poste ?',
-          detail: 'Les titres et horaires sont conservés dans le stockage protégé du poste. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withCalendar: true });
-          void dialog.showMessageBox(window, { message: 'Le calendrier est disponible hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Calendrier indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer la messagerie hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Activer les messages directs hors ligne sur ce poste ?',
-          detail: 'Le répertoire des collègues et les messages en attente sont conservés dans le stockage protégé du poste. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withMessages: true });
-          void dialog.showMessageBox(window, { message: 'Les messages directs sont disponibles hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Messagerie indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer l’historique des messages hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger les messages directs récents sur ce poste ?',
-          detail: 'Jusqu’à 100 messages des sept derniers jours sont conservés dans le stockage protégé. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withMessageHistory: true });
-          void dialog.showMessageBox(window, { message: 'L’historique des messages directs est disponible hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Historique indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer les canaux hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Activer l’envoi de messages aux canaux hors ligne ?',
-          detail: 'La liste de vos canaux et les messages en attente sont conservés dans le stockage protégé du poste.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withChannels: true });
-          void dialog.showMessageBox(window, { message: 'Vos canaux sont disponibles pour la rédaction hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Canaux indisponibles', failure.message);
-        }
-      } },
-      { label: 'Activer l’historique des canaux hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger les échanges récents de vos canaux ?',
-          detail: 'Jusqu’à 100 messages des sept derniers jours sont conservés dans le stockage protégé. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withChannelHistory: true });
-          void dialog.showMessageBox(window, { message: 'L’historique de vos canaux est disponible hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Historique des canaux indisponible', failure.message);
-        }
-      } },
-      { label: 'Activer les notifications hors ligne…', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question', buttons: ['Activer', 'Annuler'], defaultId: 1, cancelId: 1,
-          message: 'Télécharger les dernières notifications sur ce poste ?',
-          detail: 'Le texte des notifications est conservé dans le stockage protégé. Utilisez un compte système personnel.',
-        });
-        if (response !== 0) return;
-        try {
-          await offline.activate({ withAlerts: true });
-          void dialog.showMessageBox(window, { message: 'Les notifications récentes sont disponibles hors ligne.' });
-        } catch (failure) {
-          dialog.showErrorBox('Notifications indisponibles', failure.message);
-        }
-      } },
-      { label: 'Continuer hors connexion', click: showDisconnected },
-      { label: 'Ouvrir le portail Doclyn', click: () => void openPortal() },
-    ] },
     { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 
-  function showDisconnected() {
+  function showDisconnected(restorePatientId) {
     if (window.isDestroyed()) return;
+    void localFrontend?.start();
     if (!loadingOfflinePage && contents.getURL() !== pathToFileURL(disconnectedPage).href) {
       const currentUrl = contents.getURL();
       if (portalLoaded && isPortal(currentUrl)) lastPortalUrl = currentUrl;
       portalLoaded = false;
       loadingOfflinePage = true;
-      const patientId = new URL(lastPortalUrl).pathname.match(patientRoute)?.[2];
+      const patientId = restorePatientId === undefined ? new URL(lastPortalUrl).pathname.match(patientRoute)?.[2] : restorePatientId;
       void window.loadFile(disconnectedPage).then(() => {
         if (patientId && contents.getURL() === pathToFileURL(disconnectedPage).href) {
           return contents.executeJavaScript(`window.restoreLocalPatient?.(${JSON.stringify(patientId)})`);
@@ -513,7 +383,7 @@ function createWindow() {
   }
 
   async function checkConnection() {
-    if (window.isDestroyed() || opening || checking || loadingOfflinePage) return;
+    if (window.isDestroyed() || opening || checking || loadingOfflinePage || loadingEmbedded) return;
     if (!net.isOnline()) {
       portalAvailable = false;
       if (portalLoaded) await switchToLocalWhenReady();
@@ -537,7 +407,20 @@ function createWindow() {
     }
     if (window.isDestroyed() || opening) return;
     if (!portalAvailable && portalLoaded) await switchToLocalWhenReady();
-    if (portalLoaded || contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
+    if (portalLoaded || loadingEmbedded) return;
+    const view = embeddedView(contents.getURL());
+    if (view) {
+      if (portalAvailable) {
+        if (view.kind === 'directory') {
+          const destination = new URL(lastPortalUrl);
+          const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+          lastPortalUrl = new URL(`/${locale}/hospital/patients?resource=patients`, destination.origin).href;
+        }
+        await openPortal(view.patientId);
+      }
+      return;
+    }
+    if (contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
     const localView = await contents.executeJavaScript(
       portalAvailable ? 'window.updateWorkspaceConnection?.(true)' : 'window.updateWorkspaceConnection?.(false)',
     ).catch(() => undefined);
@@ -545,10 +428,10 @@ function createWindow() {
   }
 
   securePortalWindow(window, (url) => {
-    if (contents.getURL() !== pathToFileURL(disconnectedPage).href) return true;
-    if (url === retryUrl) void openPortal();
-    return false;
-  });
+    const current = contents.getURL();
+    if (embeddedView(current)) return url === current;
+    return current !== pathToFileURL(disconnectedPage).href;
+  }, (url) => Boolean(embeddedView(url)));
   contents.on('did-fail-load', (_event, errorCode, _description, url, mainFrame) => {
     if (mainFrame && errorCode !== -3 && isPortal(url)) {
       portalAvailable = false;
@@ -557,6 +440,11 @@ function createWindow() {
     }
   });
   contents.on('did-navigate', (_event, url, status) => {
+    const localView = embeddedView(url);
+    if (localView && status >= 400) {
+      showDisconnected(localView.patientId ?? null);
+      return;
+    }
     if (isPortal(url)) {
       portalLoaded = status >= 200 && status < 400;
       if (!portalLoaded) {
@@ -575,16 +463,20 @@ function createWindow() {
   });
   window.on('closed', () => {
     clearInterval(timer);
+    localFrontend?.close();
     offline.close();
     cookies.removeListener('changed', onCookieChanged);
     ipcMain.removeHandler('doclyn-portal:status');
-    ipcMain.removeHandler('doclyn-portal:offline');
     ipcMain.removeHandler('doclyn-portal:save-table');
     ipcMain.removeHandler('doclyn-portal:read-table');
     ipcMain.removeHandler('doclyn-portal:read-patient');
+    ipcMain.removeHandler('doclyn-portal:read-exam-image');
+    ipcMain.removeHandler('doclyn-portal:read-invoice-pdf');
+    ipcMain.removeHandler('doclyn-portal:read-document-attachment');
     ipcMain.removeHandler('doclyn-portal:register-patient');
     ipcMain.removeHandler('doclyn-portal:queue-booking');
     for (const name of Object.keys(draftHandlers)) ipcMain.removeHandler(`doclyn-portal:${name}`);
+    for (const name of Object.keys(embeddedHandlers)) ipcMain.removeHandler(`doclyn-embedded:${name}`);
     for (const name of Object.keys(handlers)) ipcMain.removeHandler(`doclyn-offline:${name}`);
   });
   void openPortal();
