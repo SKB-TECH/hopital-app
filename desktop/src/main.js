@@ -134,6 +134,8 @@ function createWindow() {
       const parsed = new URL(url);
       if (parsed.origin !== embeddedOrigin) return undefined;
       if (/^\/(fr|en)\/desktop\/lists$/.test(parsed.pathname)) return { kind: 'lists' };
+      if (/^\/(fr|en)\/desktop\/consultations$/.test(parsed.pathname)) return { kind: 'consultations' };
+      if (/^\/(fr|en)\/desktop\/cashier$/.test(parsed.pathname)) return { kind: 'cashier' };
       if (/^\/(fr|en)\/desktop\/patients$/.test(parsed.pathname)) return { kind: 'directory' };
       const patientId = parsed.pathname.match(embeddedPatientRoute)?.[2];
       return patientId ? { kind: 'patient', patientId } : undefined;
@@ -149,7 +151,14 @@ function createWindow() {
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
     'list-tables': ['lists', () => offline.readEmbeddedTables()],
     'read-table': ['lists', (_view, key) => offline.readEmbeddedTable(key)],
+    'consultation-queue': ['consultations', () => offline.readLocalConsultationQueue()],
+    'start-consultation': ['consultations', (_view, id, notes, exams) => offline.queueConsultationStart(id, notes, exams)],
+    'cashier': ['cashier', () => offline.readLocalCashier()],
+    'queue-cash-payment': ['cashier', (_view, id) => offline.queueCashPayment(id)],
     'list-patients': ['directory', () => offline.readLocalPatientDirectory()],
+    'register-patient': ['directory', () => {
+      if (offline.readLocalPatientDirectory()?.canRegister) showDisconnected(null, true);
+    }],
     'open-patient': ['directory', (_view, id) => typeof id === 'string' && patientIdFormat.test(id)
       ? openEmbeddedView(`patients/${id}`, id) : false],
     'back': [null, (view) => {
@@ -197,6 +206,8 @@ function createWindow() {
     read: () => offline.snapshot(),
     openPatient: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId)
       ? openEmbeddedView(`patients/${patientId}`, patientId) : false,
+    openConsultations: () => offline.readLocalConsultationQueue() ? openEmbeddedView('consultations') : false,
+    openCashier: () => offline.readLocalCashier() ? openEmbeddedView('cashier') : false,
     openLists: () => openEmbeddedView('lists'),
     openPatients: () => offline.readLocalPatientDirectory() ? openEmbeddedView('patients') : false,
     registerPatient: (patient, draftId) => offline.registerFromOfflineWorkspace(patient, draftId),
@@ -241,6 +252,18 @@ function createWindow() {
   ipcMain.handle('doclyn-portal:status', (event) => {
     assertPortalSender(event);
     return { online: portalAvailable && net.isOnline() };
+  });
+  ipcMain.handle('doclyn-portal:pending-consultations', (event, userId) => {
+    assertPortalSender(event);
+    if (!/^\/(fr|en)\/hospital\/consultations\/?$/.test(new URL(event.senderFrame.url).pathname)
+      || typeof userId !== 'string') return [];
+    return offline.readLocalConsultationQueue(userId)?.pending.map(({ clinicalNotes, ...status }) => status) ?? [];
+  });
+  ipcMain.handle('doclyn-portal:pending-cash-payments', (event, userId) => {
+    assertPortalSender(event);
+    if (!/^\/(fr|en)\/hospital\/billing\/?$/.test(new URL(event.senderFrame.url).pathname)
+      || typeof userId !== 'string') return [];
+    return offline.readLocalCashier(userId)?.pending ?? [];
   });
   ipcMain.handle('doclyn-portal:save-table', async (event, input) => {
     assertPortalSender(event);
@@ -322,7 +345,7 @@ function createWindow() {
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 
-  function showDisconnected(restorePatientId) {
+  function showDisconnected(restorePatientId, registerPatient = false) {
     if (window.isDestroyed()) return;
     void localFrontend?.start();
     if (!loadingOfflinePage && contents.getURL() !== pathToFileURL(disconnectedPage).href) {
@@ -332,6 +355,9 @@ function createWindow() {
       loadingOfflinePage = true;
       const patientId = restorePatientId === undefined ? new URL(lastPortalUrl).pathname.match(patientRoute)?.[2] : restorePatientId;
       void window.loadFile(disconnectedPage).then(() => {
+        if (registerPatient && contents.getURL() === pathToFileURL(disconnectedPage).href) {
+          return contents.executeJavaScript('window.openLocalRegistration?.()');
+        }
         if (patientId && contents.getURL() === pathToFileURL(disconnectedPage).href) {
           return contents.executeJavaScript(`window.restoreLocalPatient?.(${JSON.stringify(patientId)})`);
         }
@@ -410,11 +436,19 @@ function createWindow() {
     if (portalLoaded || loadingEmbedded) return;
     const view = embeddedView(contents.getURL());
     if (view) {
+      if (portalAvailable && view.kind === 'consultations') {
+        const editing = await contents.executeJavaScript(
+          'Boolean(document.querySelector("[data-doclyn-unsaved-input]"))',
+        ).catch(() => true);
+        if (editing || opening || loadingEmbedded || embeddedView(contents.getURL())?.kind !== 'consultations') return;
+      }
       if (portalAvailable) {
-        if (view.kind === 'directory') {
+        if (['directory', 'cashier', 'consultations'].includes(view.kind)) {
           const destination = new URL(lastPortalUrl);
           const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
-          lastPortalUrl = new URL(`/${locale}/hospital/patients?resource=patients`, destination.origin).href;
+          const path = view.kind === 'cashier' ? 'billing?resource=cashier'
+            : view.kind === 'consultations' ? 'consultations?resource=consultations' : 'patients?resource=patients';
+          lastPortalUrl = new URL(`/${locale}/hospital/${path}`, destination.origin).href;
         }
         await openPortal(view.patientId);
       }
@@ -467,6 +501,8 @@ function createWindow() {
     offline.close();
     cookies.removeListener('changed', onCookieChanged);
     ipcMain.removeHandler('doclyn-portal:status');
+    ipcMain.removeHandler('doclyn-portal:pending-cash-payments');
+    ipcMain.removeHandler('doclyn-portal:pending-consultations');
     ipcMain.removeHandler('doclyn-portal:save-table');
     ipcMain.removeHandler('doclyn-portal:read-table');
     ipcMain.removeHandler('doclyn-portal:read-patient');

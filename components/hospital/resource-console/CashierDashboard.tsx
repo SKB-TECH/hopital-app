@@ -5,8 +5,13 @@ import { toast } from "sonner";
 import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, LockKeyhole } from "lucide-react";
 import RichTextEditor from "@/components/forms/RichTextEditor";
 import { api } from "@/shared/lib/http/api";
+import { useMe } from "@/shared/hooks/auth.hooks";
 import { readError } from "./utils";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+
+type LocalCashPayment = { id: string; invoiceNumber: string; status: string; reviewReason?: string;
+  payment: { amount: number; paymentCurrency: string };
+};
 
 type CashSession = {
   id: string;
@@ -32,6 +37,31 @@ export function CashierDashboard({ data, onOpenPendingCharges, onOpenInvoices, o
   const [eurToCdf, setEurToCdf] = useState("");
   const [note, setNote] = useState("");
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+
+  const { data: user } = useMe();
+  const [localPayments, setLocalPayments] = useState<{ userId: string; rows: LocalCashPayment[] }>();
+  const pendingLocal = localPayments && localPayments.userId === user?.id ? localPayments.rows : [];
+
+  useEffect(() => {
+    const userId = user?.id;
+    const desktop = (window as Window & { doclynDesktop?: {
+      pendingCashPayments?: (id: string) => Promise<LocalCashPayment[]>;
+    } }).doclynDesktop;
+    if (!userId || !desktop?.pendingCashPayments) return;
+    const pending = desktop.pendingCashPayments;
+    let active = true;
+    const read = async () => {
+      try {
+        const rows = await pending(userId);
+        if (active) setLocalPayments({ userId, rows });
+      } catch {
+        if (active) setLocalPayments(undefined);
+      }
+    };
+    void read();
+    const timer = window.setInterval(read, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [user?.id]);
 
   const loadSession = async () => {
     setSessionLoading(true);
@@ -72,6 +102,14 @@ export function CashierDashboard({ data, onOpenPendingCharges, onOpenInvoices, o
   const pendingInvoiceCandidates = Number(data.pendingInvoiceCandidates ?? 0);
   return (
     <div className="space-y-5">
+      {!!pendingLocal.length && <section className="rounded-lg border border-amber-300 bg-card p-4" aria-label="Encaissements locaux en attente">
+        <h2 className="font-semibold">Encaissements locaux en attente</h2>
+        <ul className="mt-2 divide-y divide-border text-sm">
+          {pendingLocal.map(({ id, invoiceNumber, payment, reviewReason }) => <li key={id} className="py-2">
+            {invoiceNumber} · {payment.amount.toLocaleString("fr")} {payment.paymentCurrency} · {reviewReason ?? "En attente de confirmation"}
+          </li>)}
+        </ul>
+      </section>}
       <section className={`rounded-xl border p-5 ${session ? "border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30" : "border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30"}`}>
         {sessionLoading ? <div className="flex min-h-24 items-center justify-center"><Loader2 className="size-5 animate-spin" /></div> : (
           session ? (

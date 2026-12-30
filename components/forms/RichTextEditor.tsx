@@ -19,9 +19,10 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   minHeight?: string;
+  allowLinks?: boolean;
 };
 
-export default function RichTextEditor({ value, onChange, minHeight = "min-h-40" }: Props) {
+export default function RichTextEditor({ value, onChange, minHeight = "min-h-40", allowLinks = true }: Props) {
   const editorRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -71,7 +72,7 @@ export default function RichTextEditor({ value, onChange, minHeight = "min-h-40"
         <Divider />
         <ToolButton label="Bulleted list" onClick={() => run("insertUnorderedList")}><List className="size-4" /></ToolButton>
         <ToolButton label="Numbered list" onClick={() => run("insertOrderedList")}><ListOrdered className="size-4" /></ToolButton>
-        <ToolButton label="Link" onClick={addLink}><Link2 className="size-4" /></ToolButton>
+        {allowLinks && <ToolButton label="Link" onClick={addLink}><Link2 className="size-4" /></ToolButton>}
         <ToolButton label="Clear formatting" onClick={() => run("removeFormat")}><Eraser className="size-4" /></ToolButton>
       </div>
       <div

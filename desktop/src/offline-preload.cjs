@@ -14,6 +14,8 @@ if (location.protocol === 'file:') {
     patientHistory: (patientId) => ipcRenderer.invoke('doclyn-offline:patientHistory', patientId),
     patientConsultations: (patientId) => ipcRenderer.invoke('doclyn-offline:patientConsultations', patientId),
     table: (key) => ipcRenderer.invoke('doclyn-offline:table', key),
+    openConsultations: () => ipcRenderer.invoke('doclyn-offline:openConsultations'),
+    openCashier: () => ipcRenderer.invoke('doclyn-offline:openCashier'),
     openPatients: () => ipcRenderer.invoke('doclyn-offline:openPatients'),
     openLists: () => ipcRenderer.invoke('doclyn-offline:openLists'),
     openPatient: (patientId) => ipcRenderer.invoke('doclyn-offline:openPatient', patientId),
@@ -43,14 +45,21 @@ if (location.origin === 'https://doclyn.app' || location.origin === 'https://www
     readPatient: (input) => ipcRenderer.invoke('doclyn-portal:read-patient', input),
     readTable: (input) => ipcRenderer.invoke('doclyn-portal:read-table', input),
     saveTable: (input) => ipcRenderer.invoke('doclyn-portal:save-table', input),
+    pendingConsultations: (userId) => ipcRenderer.invoke('doclyn-portal:pending-consultations', userId),
+    pendingCashPayments: (userId) => ipcRenderer.invoke('doclyn-portal:pending-cash-payments', userId),
     connectionStatus: () => ipcRenderer.invoke('doclyn-portal:status'),
   });
 }
 
 
 if (location.protocol === 'http:' && location.hostname === '127.0.0.1'
-    && /^\/(fr|en)\/desktop\/(?:lists|patients(?:\/[a-f0-9-]{36})?)$/i.test(location.pathname)) {
+    && /^\/(fr|en)\/desktop\/(?:lists|cashier|consultations|patients(?:\/[a-f0-9-]{36})?)$/i.test(location.pathname)) {
   contextBridge.exposeInMainWorld('doclynEmbedded', {
+    registerPatient: () => ipcRenderer.invoke('doclyn-embedded:register-patient'),
+    consultationQueue: () => ipcRenderer.invoke('doclyn-embedded:consultation-queue'),
+    startConsultation: (id, notes, exams) => ipcRenderer.invoke('doclyn-embedded:start-consultation', id, notes, exams),
+    cashier: () => ipcRenderer.invoke('doclyn-embedded:cashier'),
+    queueCashPayment: (id) => ipcRenderer.invoke('doclyn-embedded:queue-cash-payment', id),
     listPatients: () => ipcRenderer.invoke('doclyn-embedded:list-patients'),
     openPatient: (id) => ipcRenderer.invoke('doclyn-embedded:open-patient', id),
     listTables: () => ipcRenderer.invoke('doclyn-embedded:list-tables'),

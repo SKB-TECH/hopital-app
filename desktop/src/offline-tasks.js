@@ -501,7 +501,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const time = now();
     if (!state?.patientIndexEnabled || !(time < state.verifiedUntil)
       || !(time < state.patientIndex?.verifiedUntil)) return null;
-    return { rows: state.patientIndex.rows, truncated: state.patientIndex.truncated === true };
+    return { rows: state.patientIndex.rows, truncated: state.patientIndex.truncated === true,
+      canRegister: state.registrationEnabled === true && time < state.registrationVerifiedUntil };
   }
 
   function readLocalPatient(patientId) {
@@ -877,6 +878,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const patientRows = patients?.rows ?? [];
     return {
       available, online, issue, hasSetup: Boolean(state),
+      pendingCashPaymentCount: available ? state.pending.filter(({ kind }) => kind === 'cash-payment').length : 0,
+      consultationQueueAvailable: available && (now() < state.consultationQueue?.verifiedUntil
+        || state.pending.some(({ kind }) => kind === 'consultation-start')),
+      pendingConsultationCount: available ? state.pending.filter(({ kind }) => kind === 'consultation-start').length : 0,
+      cashierAvailable: available && (now() < state.cashierSnapshot?.verifiedUntil
+        || state.pending.some(({ kind }) => kind === 'cash-payment')),
       tasksEnabled: available && state.tasksEnabled !== false,
       serviceRequestsEnabled: Boolean(catalog),
       serviceCatalog: catalog && {
@@ -982,6 +989,117 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     };
   }
 
+  async function consultationQueue(owner) {
+    const response = await request('/consultations/offline-queue');
+    if ([401, 403, 404].includes(response.status)) return null;
+    if (!response.ok) throw new Error('File des consultations indisponible.');
+    const result = await response.json();
+    if (!matches(owner, { id: result.ownerId, organizationId: result.organizationId }) || !Array.isArray(result.rows)) return null;
+    const rows = result.rows.slice(0, 100).map(({ id, patientId, patientName, medicalRecordNumber, serviceName, invoiceNumber, requestedAt }) =>
+      ({ id, patientId, patientName, medicalRecordNumber, serviceName, invoiceNumber, requestedAt }));
+    const examServices = Array.isArray(result.examServices) ? result.examServices
+      .filter((service) => typeof service?.code === 'string' && typeof service.name === 'string')
+      .map(({ code, name }) => ({ code, name })) : [];
+    return { rows, examServices, canStart: result.canStart === true, truncated: result.truncated === true, savedAt: now(), verifiedUntil: now() + lease };
+  }
+
+  function readLocalConsultationQueue(userId) {
+    const state = read();
+    if (!state || (userId !== undefined && state.ownerId !== userId) || !(now() < state.verifiedUntil)) return null;
+    const copy = now() < state.consultationQueue?.verifiedUntil ? state.consultationQueue : null;
+    const pending = state.pending.filter(({ kind }) => kind === 'consultation-start')
+      .map(({ id, chargeId, patientName, serviceName, status, reviewReason, clinicalNotes, exams }) => ({ id, chargeId, patientName, serviceName, status, reviewReason, clinicalNotes, examCount: exams?.length }));
+    return copy || pending.length ? { copy, pending } : null;
+  }
+
+  function queueConsultationStart(chargeId, clinicalNotes, exams) {
+    const state = read();
+    const queue = readLocalConsultationQueue();
+    const request = queue?.copy?.rows.find(({ id }) => id === chargeId);
+    if (!queue?.copy?.canStart || !request || !/^[a-f0-9-]{36}$/i.test(chargeId)
+      || queue.pending.some((item) => item.chargeId === chargeId) || state.pending.length >= 200) {
+      throw new Error('Cette demande ne peut pas être préparée pour la consultation.');
+    }
+    if (clinicalNotes !== undefined && (!clinicalNotes || typeof clinicalNotes !== 'object' || Array.isArray(clinicalNotes)
+      || typeof clinicalNotes.chiefComplaint !== 'string' || !clinicalNotes.chiefComplaint.trim()
+      || Object.entries(clinicalNotes).some(([key, value]) => !['chiefComplaint', 'notes', 'assessment', 'plan'].includes(key)
+        || typeof value !== 'string' || value.length > 8000))) {
+      throw new Error('Renseignez le motif principal et limitez chaque champ à 8 000 caractères.');
+    }
+    const bodyParts = ['HEAD', 'CHEST', 'ABDOMEN', 'PELVIS', 'SPINE', 'UPPER_LIMB', 'LOWER_LIMB', 'BREAST', 'HEART', 'VASCULAR', 'OBSTETRIC', 'OTHER'];
+    const examCodes = new Set(queue.copy.examServices?.map(({ code }) => code));
+    if (exams !== undefined && (!clinicalNotes || !Array.isArray(exams) || exams.length > 20
+      || exams.some((exam) => !examCodes.has(exam?.code)
+        || (exam.code.startsWith('IMAGING:') && !bodyParts.includes(exam.bodyPart))
+        || (exam.indication !== undefined && (typeof exam.indication !== 'string' || exam.indication.length > 8000))
+        || (exam.urgencyLevel !== undefined && (!exam.code.startsWith('LAB:')
+          || !['ROUTINE', 'URGENT', 'CRITICAL'].includes(exam.urgencyLevel)))))) {
+      throw new Error('Choisissez les examens du catalogue local et précisez la zone examinée.');
+    }
+    const requestedExams = exams?.map(({ code, bodyPart, indication, urgencyLevel }) => ({
+      code,
+      ...(code.startsWith('IMAGING:') && { bodyPart }),
+      ...(indication?.trim() && { indication: indication.trim() }),
+      ...(urgencyLevel && { urgencyLevel }),
+    }));
+    if (requestedExams && new Set(requestedExams.map((exam) => JSON.stringify([exam.code, exam.bodyPart]))).size !== requestedExams.length) {
+      throw new Error('Un même examen figure plusieurs fois dans la demande.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'consultation-start', status: 'pending', chargeId,
+      patientName: request.patientName, serviceName: request.serviceName,
+      ...(clinicalNotes && { clinicalNotes }),
+      ...(requestedExams?.length && { exams: requestedExams }),
+    }] });
+    return readLocalConsultationQueue();
+  }
+
+  async function cashierSnapshot(owner) {
+    const [sessionResult, invoicesResult] = await Promise.all([
+      request('/billing/cash-sessions/current'), request('/billing/cashier-dashboard'),
+    ]);
+    if ([sessionResult.status, invoicesResult.status].some((status) => [401, 403, 404].includes(status))) return null;
+    if (!sessionResult.ok || !invoicesResult.ok) throw new Error('La caisse est momentanément indisponible.');
+    const session = await sessionResult.json();
+    const { invoices } = await invoicesResult.json();
+    if (!Array.isArray(invoices)) return null;
+    const rows = invoices.filter((row) => row.sourceType === 'HOPITAL'
+      && ['ISSUED', 'PARTIALLY_PAID', 'PARTIAL'].includes(row.status)
+      && ['CDF', 'USD', 'EUR'].includes(row.currency) && Number(row.balanceDue) > 0)
+      .map(({ id, invoiceNumber, patientName, currency, balanceDue }) => ({ id, invoiceNumber, patientName, currency, balanceDue }));
+    return { rows, savedAt: now(), verifiedUntil: now() + lease,
+      session: session?.status === 'OPEN' && session.cashierId === owner.ownerId
+        ? { id: session.id, businessDate: session.businessDate, cashierName: session.cashierName } : null };
+  }
+
+  function readLocalCashier(userId) {
+    const state = read();
+    if (!state || (userId !== undefined && state.ownerId !== userId) || !(now() < state.verifiedUntil)) return null;
+    const copy = now() < state.cashierSnapshot?.verifiedUntil ? state.cashierSnapshot : null;
+    const pending = state.pending.filter(({ kind }) => kind === 'cash-payment')
+      .map(({ id, invoiceNumber, payment, status, reviewReason }) => ({ id, invoiceNumber, payment, status, reviewReason }));
+    const receipts = (state.cashPaymentReceipts ?? []).filter(({ savedAt }) => now() - savedAt < lease);
+    return copy || pending.length || receipts.length ? { copy, pending, receipts } : null;
+  }
+
+  function queueCashPayment(invoiceId) {
+    const state = read();
+    const cashier = readLocalCashier();
+    const copy = cashier?.copy;
+    const invoice = copy?.rows.find(({ id }) => id === invoiceId);
+    if (!copy?.session || !invoice || !/^[a-f0-9-]{36}$/i.test(invoiceId)
+      || !/^[a-f0-9-]{36}$/i.test(copy.session.id) || cashier.pending.some(({ payment }) => payment.invoiceId === invoiceId)
+      || cashier.receipts.some((receipt) => receipt.invoiceId === invoiceId)
+      || state.pending.length >= 200) throw new Error('Cette facture ne peut pas être enregistrée dans la caisse locale.');
+    const amount = Number(invoice.balanceDue);
+    if (!Number.isFinite(amount) || amount <= 0 || Number(amount.toFixed(2)) !== amount) throw new Error('Montant local invalide.');
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'cash-payment', status: 'pending', invoiceNumber: invoice.invoiceNumber,
+      payment: { invoiceId, amount, method: 'CASH', paymentCurrency: invoice.currency, expectedCashSessionId: copy.session.id },
+    }] });
+    return readLocalCashier();
+  }
+
   function lock() {
     sessionRevision += 1;
     nextDirectoryRefresh = 0;
@@ -989,7 +1107,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     historyOffset = 0;
     store.clearPatientHistory();
     const state = read();
-    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
+    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
 
   function enqueue(input, kind) {
@@ -1294,6 +1412,20 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           // Keep the last verified roster until its own lease expires.
         }
       }
+      try {
+        const cash = await cashierSnapshot(initial);
+        if (revision !== sessionRevision) return;
+        write({ ...read(), cashierSnapshot: cash });
+      } catch {
+        // A transient failure leaves the verified cash snapshot available until expiry.
+      }
+      try {
+        const queue = await consultationQueue(initial);
+        if (revision !== sessionRevision) return;
+        write({ ...read(), consultationQueue: queue });
+      } catch {
+        // The last authorized list remains available until its lease expires.
+      }
       nextDirectoryRefresh = now() + 120000;
     }
     issue = '';
@@ -1321,19 +1453,23 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const isRegistration = item.kind === 'patient-registration';
       const isBooking = item.kind === 'appointment-booking';
       const isServiceRequest = item.kind === 'service-request';
+      const isCashPayment = item.kind === 'cash-payment';
+      const isConsultationStart = item.kind === 'consultation-start';
       const withVitals = isNote && Object.keys(item.vitals ?? {}).length > 0;
       if (withVitals && !supportsVitals) {
         issue = 'Des constantes restent en attente. Doclyn réessaiera automatiquement.';
         continue;
       }
-      const path = isServiceRequest ? '/pricing/service-requests/offline' : isBooking ? '/appointments/book/offline' : isRegistration ? '/patients/offline-registration'
+      const path = isConsultationStart ? `/consultations/from-service-request/${encodeURIComponent(item.chargeId)}`
+        : isCashPayment ? `/billing/invoices/${encodeURIComponent(item.payment.invoiceId)}/close-payment`
+        : isServiceRequest ? '/pricing/service-requests/offline' : isBooking ? '/appointments/book/offline' : isRegistration ? '/patients/offline-registration'
         : isAlertRead ? `/workspace/notifications/${encodeURIComponent(item.alertId)}/offline-read`
         : isCompletion ? `/workspace/tasks/${encodeURIComponent(item.taskId)}/offline-completion`
         : isMessage && item.channelId ? `/workspace/channels/${encodeURIComponent(item.channelId)}/messages/offline`
           : isMessage ? '/workspace/messages/offline' : isNote ? '/nursing/notes/offline' : isEvent ? '/workspace/calendar' : '/workspace/tasks';
       const result = await request(path, {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
+        ...(isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
       });
       const acknowledgement = result.ok ? await result.json() : null;
       const saved = acknowledgement?.id === (isAlertRead ? item.alertId : isCompletion ? item.taskId : item.id);
@@ -1351,6 +1487,19 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       if (saved) {
         const state = read();
+        if (isConsultationStart) {
+          const queue = state.consultationQueue;
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id),
+            ...(queue && { consultationQueue: { ...queue, rows: queue.rows.filter(({ id }) => id !== item.chargeId) } }) });
+          continue;
+        }
+        if (isCashPayment) {
+          const receipt = { id: item.id, invoiceId: item.payment.invoiceId, invoiceNumber: item.invoiceNumber,
+            reference: acknowledgement.transaction?.transaction_number, savedAt: now() };
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id),
+            cashPaymentReceipts: [receipt, ...(state.cashPaymentReceipts ?? [])].slice(0, 100) });
+          continue;
+        }
         if (isServiceRequest) {
           write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id), serviceRequestReceipts: [{
             id: item.id, count: item.serviceRequest.services.length, unpriced: acknowledgement.unpriced,
@@ -1411,8 +1560,24 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             tasks: state.tasks.some(({ id }) => id === item.id) ? state.tasks : [serverRow, ...state.tasks].slice(0, 100),
           }),
         });
-      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage) && result.status === 404)) {
-        const reviewReason = isServiceRequest
+      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart) && result.status === 404)) {
+        let consultationReason;
+        if (isConsultationStart) {
+          const failure = await result.json().catch(() => null);
+          if (revision !== sessionRevision) return;
+          const reasons = new Map([
+            ['OFFLINE_EXAMS_INVALID', 'Les informations d’un examen doivent être corrigées.'],
+            ['OFFLINE_EXAMS_UNAVAILABLE', 'Un examen sélectionné a été retiré du catalogue.'],
+            ['OFFLINE_EXAMS_FORBIDDEN', 'Votre compte ne peut plus demander un des examens sélectionnés.'],
+            ['OFFLINE_CONSULTATION_UNAVAILABLE', 'La demande de consultation est introuvable ou indisponible.'],
+            ['OFFLINE_CONSULTATION_ALREADY_STARTED', 'La demande a déjà été prise en charge dans Doclyn.'],
+            ['OFFLINE_CONSULTATION_PAYMENT', 'Le paiement de la consultation n’est plus confirmé.'],
+          ]);
+          consultationReason = reasons.get(failure?.code) ?? (result.status === 403
+            ? 'Votre compte ne dispose plus des droits requis pour cette demande.'
+            : 'Vérifiez la demande et son paiement dans Consultations.');
+        }
+        const reviewReason = isConsultationStart ? consultationReason : isCashPayment ? 'Vérifier le solde, la session ou les droits dans la caisse en ligne.' : isServiceRequest
           ? result.status === 403 ? 'Accès à vérifier' : 'Prestations ou site à vérifier'
           : isBooking
           ? result.status === 409 ? 'Créneau ou référence déjà utilisé'
@@ -1456,5 +1621,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalPatientConsultations, readLocalPatientHistory, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

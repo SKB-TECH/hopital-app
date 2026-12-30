@@ -42,6 +42,8 @@ function workspaceEntries(state) {
   if (state.serviceRequestsEnabled || state.serviceRequests?.length || state.serviceRequestReceipts?.length) {
     entries.push({ id: 'services', title: 'Demandes à la caisse' });
   }
+  if (state.consultationQueueAvailable) entries.push({ id: 'consultations', title: 'Consultations' });
+  if (state.cashierAvailable) entries.push({ id: 'cashier', title: 'Ma caisse' });
   if (state.tasksEnabled) entries.push({ id: 'tasks', title: 'Tâches' });
   if (state.calendarEnabled) entries.push({ id: 'calendar', title: 'Calendrier' });
   if (state.messagesEnabled || state.channelsEnabled) entries.push({ id: 'messages', title: 'Messagerie' });
@@ -67,6 +69,7 @@ function renderWorkspaceNavigation(state) {
   const pending = [
     state.pending, state.pendingNotes, state.pendingMessages, state.registrations, state.bookings, state.serviceRequests,
   ].reduce((count, rows) => count + (rows?.length ?? 0), 0)
+    + (state.pendingCashPaymentCount ?? 0) + (state.pendingConsultationCount ?? 0)
     + (state.tasks?.filter(({ completion }) => completion).length ?? 0) + (state.missingTaskCompletions?.length ?? 0)
     + (state.alerts?.rows.filter(({ localRead }) => localRead).length ?? 0)
     + (state.calendar?.rows.filter(({ kind, status }) => kind === 'calendar' && ['pending', 'failed'].includes(status)).length ?? 0);
@@ -86,6 +89,20 @@ function renderWorkspaceNavigation(state) {
     button.textContent = entry.title;
     button.addEventListener('click', () => {
       showWorkspaceView(entry, true);
+      if (entry.id === 'consultations') {
+        const feedback = document.querySelector('#consultations-workspace-status');
+        feedback.textContent = 'Ouverture de la file locale…';
+        void window.doclynOffline.openConsultations().then((opened) => {
+          if (!opened) feedback.textContent = 'La file des consultations est indisponible sur ce poste.';
+        }).catch(() => { feedback.textContent = 'Impossible d’ouvrir la file locale.'; });
+      }
+      if (entry.id === 'cashier') {
+        const feedback = document.querySelector('#cashier-workspace-status');
+        feedback.textContent = 'Ouverture de la caisse locale…';
+        void window.doclynOffline.openCashier().then((opened) => {
+          if (!opened) feedback.textContent = 'La caisse locale est indisponible sur ce poste.';
+        }).catch(() => { feedback.textContent = 'Impossible d’ouvrir la caisse locale.'; });
+      }
       if (entry.id === 'tables') void window.doclynOffline.openLists?.().catch(() => {});
       if (entry.id === 'patients') void window.doclynOffline.openPatients?.().catch(() => {});
     });
@@ -107,6 +124,20 @@ const resetRegistration = document.querySelector('#reset-registration');
 const registrationGroups = ['address', 'emergencyContact'];
 let registrationDraft = null;
 let canRegisterFromWorkspace = false;
+let openRegistrationOnRead = false;
+window.openLocalRegistration = () => {
+  openRegistrationOnRead = true;
+  showPreparedRegistration();
+};
+
+function showPreparedRegistration() {
+  if (!openRegistrationOnRead || !canRegisterFromWorkspace) return;
+  openRegistrationOnRead = false;
+  closeLocalPatient();
+  showWorkspaceView({ id: 'patients', title: 'Patients' });
+  registrationEntry.open = true;
+  registrationHeading.scrollIntoView({ block: 'nearest' });
+}
 let lastRegistrations = '';
 
 function resetRegistrationForm() {
@@ -174,6 +205,7 @@ function renderRegistrations(state) {
   registrationSection.hidden = !state.registrationEnabled && pending.length + received.length === 0;
   canRegisterFromWorkspace = Boolean(state.canRegisterPatient);
   registrationEntry.hidden = !canRegisterFromWorkspace;
+  showPreparedRegistration();
   resumeRegistration.hidden = !canRegisterFromWorkspace || !state.drafts?.some(({ key }) => key === 'patients:patients');
   if (registrationEntry.hidden) {
     registrationEntry.open = false;

@@ -22,6 +22,7 @@ import { SpecialtyDashboard } from "./resource-console/SpecialtyDashboard";
 import { SpecialtyWorkflowPanel } from "./resource-console/SpecialtyWorkflowPanel";
 import { ImagingImagePanel } from "./resource-console/ImagingImagePanel";
 import { OdontogramSummary } from "./resource-console/Odontogram";
+import { OfflineConsultationNotice } from "./resource-console/OfflineConsultationNotice";
 import { StaffWorkspace } from "./resource-console/StaffWorkspace";
 import { isDoclynDesktop, printService } from "@/shared/services/print.service";
 import { useMe } from "@/shared/hooks/auth.hooks";
@@ -1317,6 +1318,7 @@ export default function HospitalResourceConsole() {
             </section>
           ) : <>
           {error && <ProfessionalError message={error} />}
+          {module.key === "consultations" && canAccessSelected && user?.id && <OfflineConsultationNotice userId={user.id} />}
 
           <div className="space-y-6">
               {specialtyOverview ? <SpecialtyDashboard

@@ -388,3 +388,142 @@ test('prépare la synthèse et les séjours au-delà du premier lot de patients'
   assert.deepEqual(offline.readPortalPatient('staff', patients[0].id).stays, []);
   offline.lock();
 });
+
+test('un encaissement local attend un accusé serveur et garde les conflits à vérifier', async (t) => {
+  const options = fixture(t);
+  const invoiceId = 'd26c3f51-fa07-4b0f-b7b1-4af12569f7e6';
+  const secondId = 'c446577e-96fb-4bbc-9f5b-195101c58dea';
+  const sessionId = 'dd1fbfd1-f040-4770-a65d-bd0e00404dd6';
+  let lostResponse = true;
+  let firstOperation;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/billing/cash-sessions/current')) return Response.json({ id: sessionId, status: 'OPEN', cashierId: 'staff' });
+      if (pathname.endsWith('/billing/cashier-dashboard')) return Response.json({ invoices:
+        [invoiceId, secondId].map((id) => ({ id, invoiceNumber: id, sourceType: 'HOPITAL', currency: 'CDF', balanceDue: '5000.00', status: 'ISSUED' })),
+      });
+      if (pathname.endsWith(`/${invoiceId}/close-payment`)) {
+        const body = JSON.parse(request.body);
+        assert.equal(body.expectedCashSessionId, sessionId);
+        assert.equal(body.amount, 5000);
+        firstOperation ??= body.offlineId;
+        assert.equal(body.offlineId, firstOperation);
+        if (lostResponse) { lostResponse = false; throw new Error('Réponse perdue'); }
+        return Response.json({ id: firstOperation, balanceDue: 0, transaction: { transaction_number: 'RCPT-1' } });
+      }
+      if (pathname.endsWith(`/${secondId}/close-payment`)) return new Response(null, { status: 409 });
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+
+  const cashier = offline.queueCashPayment(invoiceId);
+  assert.equal(cashier.pending[0].status, 'pending');
+  assert.deepEqual(cashier.receipts, []);
+  assert.throws(() => offline.queueCashPayment(invoiceId));
+  offline.queueCashPayment(secondId);
+
+  await offline.synchronize(false);
+  assert.equal(offline.readLocalCashier().pending.length, 2);
+  assert.deepEqual(offline.readLocalCashier().receipts, []);
+  await offline.synchronize(false);
+  assert.deepEqual(offline.readLocalCashier().pending.map(({ status }) => status), ['failed']);
+  assert.equal(offline.readLocalCashier().receipts[0].reference, 'RCPT-1');
+  assert.throws(() => offline.queueCashPayment(invoiceId));
+});
+
+test('une consultation locale part uniquement d’une demande vérifiée et reste en attente avant confirmation', async (t) => {
+  const options = fixture(t);
+  const paid = 'd26c3f51-fa07-4b0f-b7b1-4af12569f7e6';
+  const unpaid = 'c446577e-96fb-4bbc-9f5b-195101c58dea';
+  let requestBody;
+  let firstAttempt;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/consultations/offline-queue')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', canStart: true,
+        examServices: [{ code: 'LAB:NFS', name: 'Numération sanguine' }, { code: 'IMAGING:XRAY', name: 'Radiographie' }],
+        rows: [{ id: paid, patientName: 'Patient fictif', serviceName: 'Consultation générale', invoiceNumber: 'INV-01' }],
+      });
+      if (pathname.endsWith(`/consultations/from-service-request/${paid}`)) {
+        requestBody = JSON.parse(request.body);
+        if (!firstAttempt) {
+          firstAttempt = requestBody;
+          return new Response(null, { status: 503 });
+        }
+        return Response.json({ id: requestBody.offlineId, consultationId: 'confirmed' });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  assert.throws(() => offline.queueConsultationStart(unpaid));
+  assert.throws(() => offline.queueConsultationStart(paid, { notes: 'Motif absent' }));
+  const clinicalNotes = { chiefComplaint: 'Motif fictif', notes: 'Observation fictive', assessment: 'Évaluation fictive', plan: 'Suivi' };
+  const exams = [
+    { code: 'LAB:NFS', indication: 'Indication fictive', urgencyLevel: 'URGENT' },
+    { code: 'IMAGING:XRAY', bodyPart: 'CHEST', indication: 'Indication fictive' },
+  ];
+  assert.throws(() => offline.queueConsultationStart(paid, clinicalNotes, [{ code: 'LAB:NFS', urgencyLevel: 'OTHER' }]));
+  assert.throws(() => offline.queueConsultationStart(paid, clinicalNotes, [exams[0], { code: 'LAB:NFS' }]));
+  assert.throws(() => offline.queueConsultationStart(paid, clinicalNotes, [{ code: 'LAB:ABSENT' }]));
+  assert.throws(() => offline.queueConsultationStart(paid, clinicalNotes, [{ code: 'IMAGING:XRAY' }]));
+  const queued = offline.queueConsultationStart(paid, clinicalNotes, exams);
+  assert.equal(queued.pending[0].examCount, 2);
+  assert.deepEqual(queued.pending[0].clinicalNotes, clinicalNotes);
+  assert.equal(queued.pending[0].status, 'pending');
+  assert.equal(requestBody, undefined);
+  assert.throws(() => offline.queueConsultationStart(paid));
+  await offline.synchronize(false);
+  assert.equal(offline.readLocalConsultationQueue().pending[0].id, queued.pending[0].id);
+  await offline.synchronize(false);
+  assert.deepEqual(requestBody, firstAttempt);
+  assert.deepEqual(requestBody.exams, exams);
+  assert.equal(requestBody.offlineId, queued.pending[0].id);
+  assert.deepEqual(requestBody.clinicalNotes, clinicalNotes);
+  assert.deepEqual(offline.readLocalConsultationQueue().pending, []);
+  assert.deepEqual(offline.readLocalConsultationQueue().copy.rows, []);
+});
+
+test('une demande d’examens refusée conserve la saisie et affiche le motif du refus', async (t) => {
+  const options = fixture(t);
+  const chargeId = 'd26c3f51-fa07-4b0f-b7b1-4af12569f7e6';
+  let submissions = 0;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/consultations/offline-queue')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', canStart: true,
+        examServices: [{ code: 'LAB:NFS', name: 'Numération sanguine' }],
+        rows: [{ id: chargeId, patientName: 'Patient fictif', serviceName: 'Consultation', invoiceNumber: 'INV-02' }],
+      });
+      if (pathname.endsWith(`/consultations/from-service-request/${chargeId}`)) {
+        submissions++;
+        return Response.json({ code: 'OFFLINE_EXAMS_UNAVAILABLE' }, { status: 400 });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  const notes = { chiefComplaint: 'Motif fictif' };
+  offline.queueConsultationStart(chargeId, notes, [{ code: 'LAB:NFS' }]);
+  await offline.synchronize(false);
+  await offline.synchronize(false);
+  const [item] = offline.readLocalConsultationQueue().pending;
+  assert.equal(submissions, 1);
+  assert.equal(item.status, 'failed');
+  assert.equal(item.reviewReason, 'Un examen sélectionné a été retiré du catalogue.');
+  assert.deepEqual(item.clinicalNotes, notes);
+  assert.equal(item.examCount, 1);
+});

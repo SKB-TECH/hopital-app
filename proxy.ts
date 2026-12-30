@@ -49,8 +49,10 @@ export function proxy(request: NextRequest) {
   }
 
   const { locale, pathWithoutLocale, hasLocale } = getLocaleAndPath(pathname);
-  if (hasLocale && /^(?:desktop\/lists|desktop\/patients(?:\/[a-f0-9-]{36})?)$/i.test(pathWithoutLocale) && process.env.DOCLYN_DESKTOP_RUNTIME_PROOF) {
-    return intlMiddleware(request);
+  if (hasLocale && /^(?:desktop\/(?:lists|cashier|consultations)|desktop\/patients(?:\/[a-f0-9-]{36})?)$/i.test(pathWithoutLocale) && process.env.DOCLYN_DESKTOP_RUNTIME_PROOF) {
+    const response = intlMiddleware(request);
+    response.headers.set("Content-Security-Policy", "object-src 'none'; frame-src 'none'; img-src 'self' blob: data:; connect-src 'self'; form-action 'none'");
+    return response;
   }
   const accessToken = request.cookies.get(ACCESS_COOKIE)?.value;
   const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
