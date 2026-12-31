@@ -885,6 +885,9 @@ test('prépare un suivi spécialisé et transmet une étape sans perdre la note 
   const patientId = '2b327195-2a5e-47d2-8479-ee41c0268935';
   const encounterId = '85bc925a-e631-4e26-afc1-bb4463955c77';
   let payload;
+  const machine = '10915d41-de7e-4b22-a4c3-f220b1f561bd';
+  let dialysisPayload;
+  const createdId = 'c87171b7-5d79-4e7f-b7d5-7a603202adc8';
   const offline = createOfflineTasks({
     ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
     fetch: async (url, request) => {
@@ -894,13 +897,31 @@ test('prépare un suivi spécialisé et transmet une étape sans perdre la note 
         ownerId: 'staff', organizationId: 'hospital', patients: [{ id: patientId, name: 'Patient fictif' }],
       });
       if (pathname.endsWith(`/specialties/offline-history/${patientId}`)) return Response.json({
-        data: [{ id: encounterId, patientId, specialty: 'nutrition', canRecordStep: true, status: 'IN_PROGRESS',
+        creatable: ['nutrition', 'dialysis'], dialysisMachines: [{ id: machine, code: 'QA', name: 'Machine fictive' }], data: [{ id: encounterId, patientId, specialty: 'nutrition', canRecordStep: false, canChangeStatus: true, updatedAt: '2026-12-30T11:55:00Z', status: 'SCHEDULED',
           title: 'Suivi fictif', steps: [{ key: 'assessment', label: 'Évaluation', entry: null, repeatable: false }] }], meta: { pages: 1 },
       });
+      if (pathname.endsWith('/specialties/dialysis/encounters')) {
+        dialysisPayload = JSON.parse(request.body);
+        return new Response(null, { status: 409 });
+      }
+      if (pathname.endsWith('/specialties/nutrition/encounters')) {
+        assert.equal(request.method, 'POST');
+        const body = JSON.parse(request.body);
+        assert.equal(body.patientId, patientId);
+        return Response.json({ id: body.offlineId, encounter: {
+          id: createdId, title: body.title, specialty: 'nutrition', status: 'SCHEDULED', steps: [], scheduledAt: body.scheduledAt,
+        } });
+      }
+      if (pathname.endsWith(`/specialties/nutrition/encounters/${encounterId}`)) {
+        assert.equal(request.method, 'PATCH');
+        const body = JSON.parse(request.body);
+        assert.equal(body.expectedUpdatedAt, body.status === 'IN_PROGRESS' ? '2026-12-30T11:55:00Z' : '2026-12-30T12:00:00Z');
+        return Response.json({ id: body.offlineId, status: body.status, updatedAt: '2026-12-30T11:59:00Z' });
+      }
       if (pathname.endsWith(`/specialties/nutrition/encounters/${encounterId}/steps/assessment`)) {
         assert.equal(request.method, 'PATCH');
         payload = JSON.parse(request.body);
-        return Response.json({ id: payload.offlineId, entry: { note: payload.note, authorName: 'Professionnel fictif', recordedAt: '2026-12-30T12:00:00Z' } });
+        return Response.json({ id: payload.offlineId, updatedAt: '2026-12-30T12:00:00Z', entry: { note: payload.note, authorName: 'Professionnel fictif', recordedAt: '2026-12-30T12:00:00Z' } });
       }
       return new Response(null, { status: 403 });
     },
@@ -908,11 +929,29 @@ test('prépare un suivi spécialisé et transmet une étape sans perdre la note 
   t.after(() => offline.close());
   await offline.synchronize(false);
   const deadline = Date.now() + 3000;
-  const encounter = () => offline.readLocalPatient(patientId)?.history.specialties?.rows[0];
+  const encounter = () => offline.readLocalPatient(patientId)?.history.specialties?.rows.find(({ id }) => id === encounterId);
   while (!encounter()) {
     assert.ok(Date.now() < deadline, 'La copie du suivi spécialisé doit être prête');
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
+  const planned = { specialty: 'nutrition', title: 'Nouveau suivi fictif', scheduledAt: '2027-01-10T10:00:00Z' };
+  const dialysis = { ...planned, specialty: 'dialysis' };
+  assert.throws(() => offline.queueSpecialtyCreate(patientId, dialysis));
+  assert.equal(offline.queueSpecialtyCreate(patientId, { ...dialysis, dialysisMachineId: machine, plannedMinutes: 90 }), true);
+  assert.throws(() => offline.queueSpecialtyCreate(patientId, {
+    ...dialysis, dialysisMachineId: machine, plannedMinutes: 60, scheduledAt: '2027-01-10T11:00:00Z',
+  }));
+  assert.equal(offline.queueSpecialtyCreate(patientId, planned), true);
+  assert.throws(() => offline.queueSpecialtyCreate(patientId, planned));
+  assert.equal(offline.readLocalPatient(patientId).history.specialties.pendingCreates.find(({ specialty }) => specialty === 'nutrition').title, planned.title);
+  assert.equal(offline.queueSpecialtyStatus(patientId, encounterId, 'IN_PROGRESS'), true);
+  await offline.synchronize(false);
+  assert.equal(encounter().status, 'IN_PROGRESS');
+  assert.equal(dialysisPayload.dialysisMachineId, machine);
+  assert.equal(dialysisPayload.plannedMinutes, 90);
+  assert.equal(offline.readLocalPatient(patientId).history.specialties.pendingCreates.find(({ specialty }) => specialty === 'dialysis').status, 'failed');
+  assert.equal(offline.readLocalPatient(patientId).history.specialties.rows.find(({ id }) => id === createdId).title, planned.title);
+  assert.throws(() => offline.queueSpecialtyStatus(patientId, encounterId, 'COMPLETED'));
   assert.throws(() => offline.queueSpecialtyStep(patientId, encounterId, 'unknown', 'Observation fictive'));
   assert.equal(offline.queueSpecialtyStep(patientId, encounterId, 'assessment', 'Observation fictive'), true);
   assert.throws(() => offline.queueSpecialtyStep(patientId, encounterId, 'assessment', 'Autre observation'));
@@ -921,4 +960,48 @@ test('prépare un suivi spécialisé et transmet une étape sans perdre la note 
   assert.equal(payload.offlineOwnerId, 'staff');
   assert.equal(encounter().steps[0].entry.note, 'Observation fictive');
   assert.deepEqual(encounter().pendingSteps, []);
+  assert.equal(offline.queueSpecialtyStatus(patientId, encounterId, 'COMPLETED'), true);
+  await offline.synchronize(false);
+  assert.equal(encounter().status, 'COMPLETED');
+});
+
+test('prépare une demande de banque de sang seulement pour une charge payée et disponible', async (t) => {
+  const options = fixture(t);
+  const paid = 'f6f60b87-87fb-487f-b7c5-020fea7ecc4d';
+  const unpaid = '287ee278-d7d3-4044-8caf-cb8af52f0c43';
+  let submitted;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/blood-bank/payment-requests')) {
+        assert.equal(searchParams.get('paidOnly'), 'true');
+        return Response.json({
+          ownerId: 'staff', organizationId: 'hospital', canPrepare: true, data: [
+            { id: paid, patientName: 'Patient fictif', paymentStatus: 'PAYE', serviceStatus: 'WAITING' },
+            { id: unpaid, paymentStatus: 'EN_ATTENTE_PAIEMENT', serviceStatus: 'WAITING' },
+          ],
+        });
+      }
+      if (pathname.endsWith('/blood-bank/requests')) {
+        submitted = JSON.parse(request.body);
+        assert.equal(request.method, 'POST');
+        return Response.json({ id: submitted.offlineId, requestId: 'request' });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  const draft = { bloodGroup: 'A+', componentType: 'Composant fictif', indication: 'Motif fictif', emergency: false };
+  assert.throws(() => offline.queueBloodRequest(unpaid, draft));
+  offline.queueBloodRequest(paid, draft);
+  assert.throws(() => offline.queueBloodRequest(paid, draft));
+  assert.equal(offline.readLocalBloodRequests().pending[0].indication, draft.indication);
+  await offline.synchronize(false);
+  assert.equal(submitted.paidChargeId, paid);
+  assert.equal(submitted.offlineOwnerId, 'staff');
+  assert.deepEqual(offline.readLocalBloodRequests().pending, []);
+  assert.deepEqual(offline.readLocalBloodRequests().copy.rows, []);
 });

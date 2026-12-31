@@ -1,5 +1,6 @@
 "use client";
 
+import { EmbeddedBloodRequests } from "./EmbeddedBloodRequests";
 import { EmbeddedStockMovements } from "./EmbeddedStockMovements";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Search } from "lucide-react";
@@ -74,6 +75,7 @@ export function EmbeddedResourceLists() {
           <p role="status" className="text-sm text-muted-foreground">Mode hors connexion</p>
         </div>
       </header>
+      <EmbeddedBloodRequests />
       <EmbeddedStockMovements />
       <section className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-wrap items-end gap-3 border-b border-border p-4">

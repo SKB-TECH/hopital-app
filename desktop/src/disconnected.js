@@ -48,7 +48,7 @@ function workspaceEntries(state) {
   if (state.calendarEnabled) entries.push({ id: 'calendar', title: 'Calendrier' });
   if (state.messagesEnabled || state.channelsEnabled) entries.push({ id: 'messages', title: 'Messagerie' });
   if (state.alertsEnabled) entries.push({ id: 'alerts', title: 'Notifications' });
-  if (state.tables?.length || state.stockAvailable) entries.push({ id: 'tables', title: state.stockAvailable ? 'Stocks et listes' : 'Listes téléchargées' });
+  if (state.tables?.length || state.stockAvailable || state.bloodRequestsAvailable) entries.push({ id: 'tables', title: state.bloodRequestsAvailable ? 'Banque de sang et listes' : state.stockAvailable ? 'Stocks et listes' : 'Listes téléchargées' });
   if (state.drafts?.length) entries.push({ id: 'drafts', title: 'Brouillons' });
   return entries;
 }

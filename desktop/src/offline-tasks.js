@@ -15,7 +15,7 @@ const patientHistoryEndpoints = {
   labResults: ['/laboratory/results', ['testCode', 'result', 'referenceRange', 'validatedAt', 'version', 'canValidateOffline']],
   imaging: ['/imaging/orders', ['createdAt', 'modality', 'bodyPart', 'orderedByName', 'report', 'status', 'hasExamImage', 'version', 'canStartOffline', 'canReportOffline', 'canAttachOfflineImage', 'canValidateOffline']],
   documents: ['/emr/documents', ['issuedAt', 'title', 'type', 'status']],
-  specialties: ['/specialties/offline-history/:patientId', ['specialty', 'title', 'scheduledAt', 'status', 'canRecordStep']],
+  specialties: ['/specialties/offline-history/:patientId', ['specialty', 'title', 'scheduledAt', 'status', 'updatedAt', 'canRecordStep', 'canChangeStatus']],
   billing: ['/billing/invoices', ['issuedAt', 'invoiceNumber', 'total', 'balanceDue', 'currency', 'status']],
 };
 
@@ -323,12 +323,20 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const seen = new Set();
     let partial = false;
     let canAttachOffline = false;
+    let creatable = [];
+    let dialysisMachines = [];
     for (let page = 1; page <= 30; page++) {
       const query = new URLSearchParams({ patientId, page: String(page), limit: '100' });
       const response = await request(`${endpoint.replace(':patientId', encodeURIComponent(patientId))}?${query}`);
       if ([403, 404].includes(response.status)) return null;
       if (!response.ok) throw new Error('Lecture de l’historique interrompue.');
       const payload = await response.json();
+      if (endpoint.startsWith('/specialties/offline-history/') && page === 1 && Array.isArray(payload?.creatable)) {
+        creatable = payload.creatable.filter((key) => typeof key === 'string' && /^[a-z-]+$/.test(key)).slice(0, 20);
+        if (creatable.includes('dialysis') && Array.isArray(payload.dialysisMachines)) {
+          dialysisMachines = payload.dialysisMachines.slice(0, 200).map(({ id, code, name }) => ({ id, code, name }));
+        }
+      }
       if (endpoint === '/emr/documents' && page === 1) canAttachOffline = payload?.canAttachOffline === true;
       const items = Array.isArray(payload) ? payload : payload?.data ?? payload?.items;
       if (!Array.isArray(items)) throw new Error('Historique reçu dans un format inattendu.');
@@ -359,7 +367,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       if (!items.length || (Number.isFinite(pages) ? page >= pages : items.length < 100)) break;
       if (!added || page === 30) { partial = true; break; }
     }
-    return { rows, partial, savedAt: now(), ...(canAttachOffline && { canAttachOffline }) };
+    return { rows, partial, savedAt: now(), ...(canAttachOffline && { canAttachOffline }), ...(creatable.length && { creatable }), ...(dialysisMachines.length && { dialysisMachines }) };
   }
 
   async function prepareExamImage(owner, patientId, order, revision) {
@@ -629,6 +637,51 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return true;
   }
 
+  function queueSpecialtyCreate(patientId, input) {
+    const state = read();
+    const copy = readPreparedPatient(state, patientId)?.history.specialties;
+    const { specialty, title, scheduledAt, dialysisMachineId, plannedMinutes } = input ?? {};
+    const dialysis = specialty === 'dialysis';
+    if (dialysis && (!copy?.dialysisMachines?.some(({ id }) => id === dialysisMachineId)
+      || !Number.isSafeInteger(plannedMinutes) || plannedMinutes < 1 || plannedMinutes > 1440)) {
+      throw new Error('Choisissez la machine et la durée de la séance.');
+    }
+    if (dialysis && state?.pending.some((item) => item.kind === 'specialty-create' && item.status === 'pending'
+      && item.dialysisMachineId === dialysisMachineId
+      && Date.parse(item.scheduledAt) < Date.parse(scheduledAt) + plannedMinutes * 60000
+      && Date.parse(scheduledAt) < Date.parse(item.scheduledAt) + item.plannedMinutes * 60000)) {
+      throw new Error('Ce poste a déjà une demande sur cette machine au même créneau.');
+    }
+    if (!copy?.creatable?.includes(specialty) || typeof title !== 'string' || !title.trim() || title.length > 200
+      || typeof scheduledAt !== 'string' || !Number.isFinite(Date.parse(scheduledAt)) || Date.parse(scheduledAt) <= now()
+      || state.pending.length >= 200 || state.pending.some((item) => item.kind === 'specialty-create'
+        && item.patientId === patientId && item.specialty === specialty && item.scheduledAt === scheduledAt)) {
+      throw new Error('Impossible de planifier ce suivi depuis la copie locale.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'specialty-create', status: 'pending', patientId, specialty, title: title.trim(), scheduledAt, ...(dialysis && { dialysisMachineId, plannedMinutes }),
+    }] });
+    return true;
+  }
+
+  function queueSpecialtyStatus(patientId, encounterId, status) {
+    const state = read();
+    const encounter = readPreparedPatient(state, patientId)?.history.specialties?.rows.find(({ id }) => id === encounterId);
+    const eligible = status === 'IN_PROGRESS' ? encounter?.status === 'SCHEDULED'
+      : status === 'COMPLETED' && encounter?.status === 'IN_PROGRESS' && encounter.steps?.length && encounter.steps.every(({ entry }) => entry);
+    if (!eligible || !encounter.canChangeStatus || !Number.isFinite(Date.parse(encounter.updatedAt))
+      || !/^[a-f0-9-]{36}$/i.test(encounterId) || !/^[a-z0-9-]+$/.test(encounter.specialty)
+      || state.pending.length >= 200 || state.pending.some((item) =>
+        ['specialty-status', 'specialty-step'].includes(item.kind) && item.encounterId === encounterId)) {
+      throw new Error('Impossible de modifier le statut de ce suivi depuis sa copie locale.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'specialty-status', status: 'pending', patientId, encounterId, specialty: encounter.specialty,
+      nextStatus: status, expectedUpdatedAt: encounter.updatedAt,
+    }] });
+    return true;
+  }
+
   function queueSpecialtyStep(patientId, encounterId, stepKey, note) {
     const state = read();
     const record = readPreparedPatient(state, patientId);
@@ -637,7 +690,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (!encounter?.canRecordStep || encounter.status !== 'IN_PROGRESS' || !step || (step.entry && !step.repeatable)
       || !/^[a-f0-9-]{36}$/i.test(encounterId) || !/^[a-z0-9-]+$/.test(encounter.specialty)
       || typeof note !== 'string' || !note.trim() || note.length > 2000 || state.pending.length >= 200
-      || state.pending.some((item) => item.kind === 'specialty-step' && item.encounterId === encounterId && item.stepKey === stepKey)) {
+      || state.pending.some((item) => item.encounterId === encounterId && (item.kind === 'specialty-status' || (item.kind === 'specialty-step' && item.stepKey === stepKey)))) {
       throw new Error('Cette étape ne permet pas une saisie depuis la copie locale.');
     }
     const id = randomUUID();
@@ -799,8 +852,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (includeFileAvailability) {
       if (history.specialties) {
         const pending = state.pending.filter((item) => item.kind === 'specialty-step' && item.patientId === patientId);
-        history.specialties = { ...history.specialties, rows: history.specialties.rows.map((row) => ({
-          ...row, pendingSteps: pending.filter(({ encounterId }) => encounterId === row.id)
+        const statuses = state.pending.filter((item) => item.kind === 'specialty-status' && item.patientId === patientId);
+        const pendingCreates = state.pending.filter((item) => item.kind === 'specialty-create' && item.patientId === patientId)
+          .map(({ id, specialty, title, scheduledAt, status }) => ({ id, specialty, title, scheduledAt, status }));
+        history.specialties = { ...history.specialties, pendingCreates, rows: history.specialties.rows.map((row) => ({
+          ...row, pendingStatus: statuses.find(({ encounterId }) => encounterId === row.id)?.status, pendingSteps: pending.filter(({ encounterId }) => encounterId === row.id)
             .map(({ stepKey, status, note }) => ({ stepKey, status, note })),
         })) };
       }
@@ -864,6 +920,82 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   function readTable(key) {
     if (isPharmacyTable(key)) return null;
     return store.readDownloadedTable(key, now(), lease);
+  }
+
+  async function downloadBloodReservations(owner) {
+    const response = await request('/blood-bank/transfusions/offline-reservations');
+    if ([401, 403, 404].includes(response.status)) return null;
+    if (!response.ok) throw new Error('La liste des réservations est indisponible.');
+    const payload = await response.json();
+    if (!matches(owner, { id: payload.ownerId, organizationId: payload.organizationId })
+      || !Array.isArray(payload.rows)) return null;
+    return { rows: payload.rows, truncated: payload.truncated === true, savedAt: now(), verifiedUntil: now() + lease };
+  }
+
+  function readLocalBloodReservations() {
+    const state = read();
+    if (!state || now() >= state.verifiedUntil) return null;
+    const pending = state.pending.filter(({ kind }) => kind === 'blood-reservation')
+      .map(({ id, bloodProductId, patientName, bagNumber, status }) => ({ id, bloodProductId, patientName, bagNumber, status }));
+    const snapshot = state.bloodReservations;
+    const copy = now() < snapshot?.verifiedUntil ? { ...snapshot, rows: snapshot.rows.map((row) => ({
+      ...row, bags: row.bags.filter((bag) => Date.parse(bag.expiresAt) > now()
+        && !pending.some((item) => item.bloodProductId === bag.id)),
+    })).filter((row) => row.bags.length) } : null;
+    return copy || pending.length ? { copy, pending } : null;
+  }
+
+  function queueBloodReservation(bloodRequestId, bloodProductId) {
+    const state = read();
+    const row = readLocalBloodReservations()?.copy?.rows.find(({ id }) => id === bloodRequestId);
+    const bag = row?.bags.find(({ id }) => id === bloodProductId);
+    if (!bag || state.pending.length >= 200) throw new Error('Cette poche est indisponible dans la copie locale.');
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'blood-reservation', status: 'pending', bloodRequestId, bloodProductId,
+      patientName: row.patientName, bagNumber: bag.bagNumber,
+    }] });
+    return readLocalBloodReservations();
+  }
+
+  async function downloadBloodRequests(owner) {
+    const response = await request('/blood-bank/payment-requests?paidOnly=true&limit=100');
+    if ([401, 403, 404].includes(response.status)) return null;
+    if (!response.ok) throw new Error('La file de banque de sang est indisponible.');
+    const payload = await response.json();
+    if (!matches(owner, { id: payload.ownerId, organizationId: payload.organizationId })
+      || payload.canPrepare !== true || !Array.isArray(payload.data)) return null;
+    const rows = payload.data.filter(({ paymentStatus, serviceStatus }) => paymentStatus === 'PAYE' && serviceStatus === 'WAITING')
+      .slice(0, 100).map(({ id, patientName, medicalRecordNumber, serviceName, quantity, invoiceNumber }) =>
+        ({ id, patientName, medicalRecordNumber, serviceName, quantity, invoiceNumber }));
+    return { rows, truncated: Number(payload.meta?.pages) > 1, savedAt: now(), verifiedUntil: now() + lease };
+  }
+
+  function readLocalBloodRequests() {
+    const state = read();
+    if (!state || now() >= state.verifiedUntil) return null;
+    const copy = now() < state.bloodRequests?.verifiedUntil ? state.bloodRequests : null;
+    const pending = state.pending.filter(({ kind }) => kind === 'blood-request')
+      .map(({ id, chargeId, patientName, status, indication }) => ({ id, chargeId, patientName, status, indication }));
+    return copy || pending.length ? { copy, pending } : null;
+  }
+
+  function queueBloodRequest(chargeId, input) {
+    const state = read();
+    const queue = readLocalBloodRequests();
+    const request = queue?.copy?.rows.find(({ id }) => id === chargeId);
+    const { bloodGroup, componentType, indication, emergency } = input ?? {};
+    if (!request || !/^[a-f0-9-]{36}$/i.test(chargeId) || state.pending.length >= 200
+      || queue.pending.some((item) => item.chargeId === chargeId)
+      || !['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].includes(bloodGroup)
+      || typeof componentType !== 'string' || !componentType.trim() || componentType.length > 180
+      || typeof indication !== 'string' || !indication.trim() || indication.length > 8000) {
+      throw new Error('Vérifiez le paiement et les informations de la demande.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'blood-request', status: 'pending', chargeId, patientName: request.patientName,
+      bloodGroup, componentType: componentType.trim(), indication: indication.trim(), emergency: emergency === true,
+    }] });
+    return readLocalBloodRequests();
   }
 
   async function downloadStock(owner) {
@@ -1281,6 +1413,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         .map(({ id, medicalRecordNumber, name }) => ({ id, medicalRecordNumber, name })) : [],
       drafts: available ? recentDrafts(state).map(({ key, title, savedAt }) => ({ key, title, savedAt })) : [],
       stockAvailable: Boolean(readLocalStock()),
+      bloodRequestsAvailable: Boolean(readLocalBloodRequests() || readLocalBloodReservations()),
       tables: recentTables(state).filter(({ key }) => !key.startsWith('patient-consultations:')).map(({ key, listKey, title, page, pageSize, filtered, savedAt }) => ({ key, listKey, title, page, pageSize, filtered, savedAt })),
       patientsEnabled: Boolean(patients),
       patients: patients && { rows: patients.rows, truncated: patients.truncated },
@@ -1474,7 +1607,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     historyNeedsRetry = false;
     store.clearPatientHistory();
     const state = read();
-    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, stockSnapshot: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
+    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, stockSnapshot: null, bloodRequests: null, bloodReservations: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
 
   function enqueue(input, kind) {
@@ -1652,6 +1785,20 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         } catch {
           // Keep the last verified catalog until its lease expires.
         }
+      }
+      try {
+        const bloodRequests = await downloadBloodRequests(initial);
+        if (revision !== sessionRevision) return;
+        write({ ...read(), bloodRequests });
+      } catch {
+        // Keep the last confirmed list until its lease expires.
+      }
+      try {
+        const bloodReservations = await downloadBloodReservations(initial);
+        if (revision !== sessionRevision) return;
+        write({ ...read(), bloodReservations });
+      } catch {
+        // Keep the last verified copy until its lease expires.
       }
       try {
         const stockSnapshot = await downloadStock(initial);
@@ -1838,6 +1985,10 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const isCashPayment = item.kind === 'cash-payment';
       const isConsultationStart = item.kind === 'consultation-start';
       const isLabValidation = item.kind === 'lab-validation';
+      const isBloodReservation = item.kind === 'blood-reservation';
+      const isBloodRequest = item.kind === 'blood-request';
+      const isSpecialtyCreate = item.kind === 'specialty-create';
+      const isSpecialtyStatus = item.kind === 'specialty-status';
       const isSpecialtyStep = item.kind === 'specialty-step';
       const isPharmacyHandover = item.kind === 'pharmacy-handover';
       const isStockMovement = item.kind === 'stock-movement';
@@ -1857,6 +2008,10 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const path = isConsultationStart ? `/consultations/from-service-request/${encodeURIComponent(item.chargeId)}`
         : isLabValidation ? `/laboratory/results/${encodeURIComponent(item.resultId)}/validate`
+        : isBloodReservation ? '/blood-bank/transfusions'
+        : isBloodRequest ? '/blood-bank/requests'
+        : isSpecialtyCreate ? `/specialties/${encodeURIComponent(item.specialty)}/encounters`
+        : isSpecialtyStatus ? `/specialties/${encodeURIComponent(item.specialty)}/encounters/${encodeURIComponent(item.encounterId)}`
         : isSpecialtyStep ? `/specialties/${encodeURIComponent(item.specialty)}/encounters/${encodeURIComponent(item.encounterId)}/steps/${encodeURIComponent(item.stepKey)}`
         : isPharmacyHandover ? `/pharmacy/sales/${encodeURIComponent(item.saleId)}/handover`
         : isStockMovement ? '/inventory/items/movements'
@@ -1891,8 +2046,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const result = await request(path, imageForm ?? {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
-      }, examSection || isLabValidation || isImagingImage || isAdmissionDischarge || isPharmacyHandover || isSpecialtyStep ? 'PATCH' : 'POST');
+        ...(isBloodReservation ? { bloodRequestId: item.bloodRequestId, bloodProductId: item.bloodProductId } : isBloodRequest ? { paidChargeId: item.chargeId, bloodGroup: item.bloodGroup, componentType: item.componentType, indication: item.indication, emergency: item.emergency } : isSpecialtyCreate ? { patientId: item.patientId, title: item.title, scheduledAt: item.scheduledAt, dialysisMachineId: item.dialysisMachineId, plannedMinutes: item.plannedMinutes } : isSpecialtyStatus ? { status: item.nextStatus, expectedUpdatedAt: item.expectedUpdatedAt } : isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
+      }, examSection || isLabValidation || isImagingImage || isAdmissionDischarge || isPharmacyHandover || isSpecialtyStep || isSpecialtyStatus ? 'PATCH' : 'POST');
       const acknowledgement = result.ok ? await result.json() : null;
       const validDocument = !isPatientDocument || (typeof acknowledgement?.documentId === 'string' && /^[a-f0-9-]{36}$/i.test(acknowledgement.documentId));
       const saved = validDocument && acknowledgement?.id === (isAlertRead ? item.alertId : isCompletion ? item.taskId : item.id);
@@ -1948,11 +2103,49 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id) });
           continue;
         }
+        if (isBloodReservation) {
+          const copy = state.bloodReservations;
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id),
+            ...(copy && { bloodReservations: { ...copy, rows: copy.rows.map((row) => ({
+              ...row, bags: row.bags.filter(({ id }) => id !== item.bloodProductId),
+            })) } }),
+          });
+          continue;
+        }
+        if (isBloodRequest) {
+          const copy = state.bloodRequests;
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id),
+            ...(copy && { bloodRequests: { ...copy, rows: copy.rows.filter(({ id }) => id !== item.chargeId) } }),
+          });
+          continue;
+        }
+        if (isSpecialtyCreate) {
+          const history = store.readPatientHistory(state, item.patientId);
+          const encounter = acknowledgement.encounter;
+          if (history?.specialties && encounter?.id && encounter.specialty === item.specialty) {
+            history.specialties.rows = [encounter, ...history.specialties.rows.filter(({ id }) => id !== encounter.id)];
+            store.writePatientHistory(state, item.patientId, history);
+          }
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id) });
+          continue;
+        }
+        if (isSpecialtyStatus) {
+          const history = store.readPatientHistory(state, item.patientId);
+          if (history?.specialties) {
+            history.specialties.rows = history.specialties.rows.map((row) => row.id !== item.encounterId ? row : {
+              ...row, status: acknowledgement.status, updatedAt: acknowledgement.updatedAt,
+              canRecordStep: acknowledgement.status === 'IN_PROGRESS', canChangeStatus: acknowledgement.status === 'IN_PROGRESS',
+            });
+            store.writePatientHistory(state, item.patientId, history);
+          }
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id) });
+          continue;
+        }
         if (isSpecialtyStep) {
           const history = store.readPatientHistory(state, item.patientId);
           if (history?.specialties && acknowledgement.entry) {
             history.specialties.rows = history.specialties.rows.map((row) => row.id !== item.encounterId ? row : {
-              ...row, steps: row.steps.map((step) => step.key !== item.stepKey ? step
+              ...row, updatedAt: acknowledgement.updatedAt ?? row.updatedAt, steps: row.steps.map((step) => step.key !== item.stepKey ? step
                 : item.updateId ? { ...step, updates: [...step.updates, acknowledgement.entry].slice(-25) }
                 : { ...step, entry: acknowledgement.entry }),
             });
@@ -2113,7 +2306,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             tasks: state.tasks.some(({ id }) => id === item.id) ? state.tasks : [serverRow, ...state.tasks].slice(0, 100),
           }),
         });
-      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart || examSection || isSpecialtyStep || isPharmacyHandover || isStockMovement || isPatientAdmission || isAdmissionDischarge || isLabCollection || isLabResult || isLabValidation || isImagingImage || isPatientDocument) && result.status === 404)) {
+      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart || examSection || isBloodRequest || isBloodReservation || isSpecialtyCreate || isSpecialtyStatus || isSpecialtyStep || isPharmacyHandover || isStockMovement || isPatientAdmission || isAdmissionDischarge || isLabCollection || isLabResult || isLabValidation || isImagingImage || isPatientDocument) && result.status === 404)) {
         let consultationReason;
         if (isConsultationStart) {
           const failure = await result.json().catch(() => null);
@@ -2189,5 +2382,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, queueStockMovement, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueSpecialtyStep, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, queueStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, queueBloodReservation, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

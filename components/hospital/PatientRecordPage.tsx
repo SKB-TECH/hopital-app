@@ -17,7 +17,8 @@ import { PatientRecordSummary } from "@/components/hospital/patient-record/Patie
 import { PatientRecordContacts } from "@/components/hospital/patient-record/PatientRecordContacts";
 import { findHospitalModule, HOSPITAL_SPECIALTY_KEYS } from "@/shared/config/hospital-modules";
 import { PatientSpecialtyHistory } from "@/components/hospital/patient-record/PatientSpecialtyHistory";
-import { OfflineSpecialtyHistory, type OfflineSpecialtyEncounter } from "./patient-record/OfflineSpecialtyHistory";
+import type { OfflineDialysisMachine } from "./patient-record/OfflineSpecialtyCreate";
+import { OfflineSpecialtyHistory, type OfflineSpecialtyEncounter, type OfflineSpecialtyPending } from "./patient-record/OfflineSpecialtyHistory";
 import { OfflineAdmission, type LocalAdmissionOptions, type LocalAdmissionPending } from "./patient-record/OfflineAdmission";
 import { OfflineDischarge } from "./patient-record/OfflineDischarge";
 import { OfflinePatientDocument } from "./patient-record/OfflinePatientDocument";
@@ -54,7 +55,7 @@ type LocalPatientRecord = {
   pendingAdmission?: LocalAdmissionPending;
   consultations: { savedAt: number; rows: string[][] } | null;
   history?: Partial<Record<RelatedSection | "labResults", LocalHistorySection>> & {
-    specialties?: { rows: OfflineSpecialtyEncounter[]; savedAt: number; partial: boolean };
+    specialties?: { rows: OfflineSpecialtyEncounter[]; savedAt: number; partial: boolean; creatable?: string[]; dialysisMachines?: OfflineDialysisMachine[]; pendingCreates?: OfflineSpecialtyPending[] };
   };
 };
 
@@ -258,7 +259,8 @@ function PreparedPatientContent({ record: localRecord, locale, sections: localSe
           {embedded && activeLocalSection === "admissions" && localRecord.stays?.some((stay) => stay.canDischargeOffline || stay.localDischarge) &&
             <div className="space-y-2">{localRecord.stays.map((stay, index) => <OfflineDischarge key={stay.id ?? index} stay={stay} />)}</div>}
           {activeLocalSection === "specialties" ? (
-            <OfflineSpecialtyHistory rows={localRecord.history?.specialties?.rows ?? []} embedded={embedded} />
+            <OfflineSpecialtyHistory rows={localRecord.history?.specialties?.rows ?? []}
+              creatable={localRecord.history?.specialties?.creatable} dialysisMachines={localRecord.history?.specialties?.dialysisMachines} pendingCreates={localRecord.history?.specialties?.pendingCreates} embedded={embedded} />
           ) : historySection ? (
             <>
               <p role="status" className="text-sm text-muted-foreground">
@@ -321,12 +323,14 @@ export function EmbeddedPatientRecord() {
 
   const localRecord = copy?.id === params.id ? copy.record : undefined;
   const patient = localRecord ? { ...localRecord.summary, ...localRecord.identity, firstName: localRecord.identity.name } : undefined;
+  const specialtyCopy = localRecord?.history?.specialties;
+  const hasSpecialties = Boolean(specialtyCopy?.rows.length || specialtyCopy?.creatable?.length || specialtyCopy?.pendingCreates?.length);
   const sections = patientRecordSections.filter(({ key }) => key === "summary"
     || (key !== "contacts" && (
-      (key === "specialties" ? Boolean(localRecord?.history?.specialties?.rows.length) : Boolean(localRecord?.history?.[key])) || key === "admissions" && (localRecord?.stays != null || Boolean(localRecord?.admissionOptions || localRecord?.pendingAdmission))
+      (key === "specialties" ? hasSpecialties : Boolean(localRecord?.history?.[key])) || key === "admissions" && (localRecord?.stays != null || Boolean(localRecord?.admissionOptions || localRecord?.pendingAdmission))
       || key === "consultations" && Boolean(localRecord?.consultations) || key === "lab" && Boolean(localRecord?.history?.labResults)
     )));
-  if (localRecord?.history?.specialties?.rows.length && !sections.some(({ key }) => key === "specialties")) {
+  if (hasSpecialties && !sections.some(({ key }) => key === "specialties")) {
     sections.push({ key: "specialties", label: "Spécialités", icon: Stethoscope });
   }
   return (
