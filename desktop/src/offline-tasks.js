@@ -1648,7 +1648,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, stockSnapshot: null, bloodRequests: null, bloodReservations: null, pacsSignatures: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
 
-  function enqueue(input, kind) {
+  function enqueue(input, kind, ownerId) {
     const rawTitle = typeof input === 'string' ? input : input?.title;
     const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
     const scheduledAt = input?.scheduledAt ?? null;
@@ -1659,20 +1659,33 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (!title || title.length > 180) throw new Error('Saisissez un titre de 1 à 180 caractères.');
     const state = read();
     if (!state || now() >= state.verifiedUntil) throw new Error('Reconnectez-vous à Doclyn pour réactiver le travail hors ligne.');
+    if (ownerId !== undefined && state.ownerId !== ownerId) {
+      throw new Error('Reconnectez le compte propriétaire de cette copie locale.');
+    }
+    const description = input?.description;
+    const priority = input?.priority;
+    const initialStatus = input?.initialStatus;
+    if ((description !== undefined && (typeof description !== 'string' || description.length > 6000))
+      || (priority !== undefined && !['NORMAL', 'HIGH', 'URGENT'].includes(priority))
+      || (initialStatus !== undefined && !['PENDING', 'IN_PROGRESS', 'IN_REVIEW'].includes(initialStatus))
+      || (input?.assigneeId && input.assigneeId !== state.ownerId)) {
+      throw new Error('Vérifiez les informations. Une tâche créée hors connexion doit être attribuée à votre compte.');
+    }
     if (kind !== 'calendar' && state.tasksEnabled === false) throw new Error('Les tâches hors ligne sont indisponibles pour ce compte.');
     if (kind === 'calendar' && (!state.calendarEnabled || !state.calendarIndex || now() >= state.calendarIndex.verifiedUntil)) {
       throw new Error('Reconnectez-vous à Doclyn pour réactiver le calendrier hors ligne.');
     }
     if (state.pending.length >= 200) throw new Error('Synchronisez les éléments en attente avant d’en ajouter.');
-    write({ ...state, pending: [...state.pending, { id: randomUUID(), kind, title, scheduledAt, status: 'pending' }] });
+    write({ ...state, pending: [...state.pending, { id: randomUUID(), kind, title, scheduledAt, description, priority, initialStatus, status: 'pending' }] });
     return snapshot();
   }
 
-  function completeTask(taskId) {
+  function completeTask(taskId, ownerId, expectedRevision) {
     const state = read();
     if (!state || now() >= state.verifiedUntil) throw new Error('Reconnectez-vous à Doclyn.');
     const task = state.tasks.find(({ id }) => id === taskId);
     if (!task?.revision || !openTaskStatuses.includes(task.status)
+      || (ownerId !== undefined && (ownerId !== state.ownerId || task.revision !== expectedRevision))
       || state.pending.some((item) => item.kind === 'task-completion' && item.taskId === taskId)) {
       throw new Error('Cette tâche ne peut pas être terminée hors ligne.');
     }
@@ -1683,18 +1696,29 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return snapshot();
   }
 
-  function discardTaskCompletion(taskId) {
+  function readTaskCompletions(ownerId) {
     const state = read();
-    if (!state || now() >= state.verifiedUntil) throw new Error('Reconnectez-vous à Doclyn.');
+    if (!state || state.ownerId !== ownerId || now() >= state.verifiedUntil) return [];
+    return state.pending.filter(({ kind }) => kind === 'task-completion').map(({ taskId, status }) => ({
+      taskId, status, title: state.tasks.find(({ id }) => id === taskId)?.title,
+    }));
+  }
+
+  function discardTaskCompletion(taskId, ownerId) {
+    const state = read();
+    if (!state || (ownerId !== undefined && ownerId !== state.ownerId) || now() >= state.verifiedUntil) throw new Error('Reconnectez-vous à Doclyn.');
     write({ ...state, pending: state.pending.filter((item) =>
       !(item.kind === 'task-completion' && item.taskId === taskId && item.status === 'failed')) });
     return snapshot();
   }
 
-  function enqueueMessage(input) {
+  function enqueueMessage(input, ownerId) {
     const body = typeof input?.body === 'string' ? input.body.trim() : '';
     if (!body || body.length > 4000) throw new Error('Saisissez un message de 1 à 4 000 caractères.');
     const state = read();
+    if (ownerId !== undefined && state?.ownerId !== ownerId) {
+      throw new Error('Reconnectez le compte propriétaire de cette copie locale.');
+    }
     const isChannel = typeof input.channelId === 'string';
     const enabled = isChannel ? state?.channelsEnabled : state?.messagesEnabled;
     const directory = isChannel ? state?.channelsIndex : state?.contactsIndex;
@@ -1711,9 +1735,21 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return snapshot();
   }
 
-  function discardFailedMessage(id) {
+  function readPendingMessages(ownerId, kind, destinationId) {
+    const state = read();
+    if (!state || state.ownerId !== ownerId || now() >= state.verifiedUntil) return [];
+    const field = kind === 'channel' ? 'channelId' : 'recipientId';
+    return state.pending.filter((item) => item.kind === 'message' && item[field] === destinationId)
+      .map(({ id, body, status }) => ({ id, body, status }));
+  }
+
+  function discardFailedMessage(id, ownerId, kind, destinationId) {
     const state = read();
     if ((!state?.messagesEnabled && !state?.channelsEnabled) || now() >= state.verifiedUntil) throw new Error('Reconnectez-vous à Doclyn.');
+    if (ownerId !== undefined && !readPendingMessages(ownerId, kind, destinationId)
+      .some((item) => item.id === id && item.status === 'failed')) {
+      throw new Error('Ce message à vérifier ne fait pas partie de cette conversation.');
+    }
     write({ ...state, pending: state.pending.filter((item) =>
       !(item.kind === 'message' && item.id === id && item.status === 'failed')) });
     return snapshot();
@@ -2093,7 +2129,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const result = await request(path, imageForm ?? {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isPacsSignature ? { finalReport: item.finalReport, version: item.version } : isBloodReservation ? { bloodRequestId: item.bloodRequestId, bloodProductId: item.bloodProductId } : isBloodRequest ? { paidChargeId: item.chargeId, bloodGroup: item.bloodGroup, componentType: item.componentType, indication: item.indication, emergency: item.emergency } : isSpecialtyCreate ? { patientId: item.patientId, title: item.title, scheduledAt: item.scheduledAt, dialysisMachineId: item.dialysisMachineId, plannedMinutes: item.plannedMinutes } : isSpecialtyStatus ? { status: item.nextStatus, expectedUpdatedAt: item.expectedUpdatedAt } : isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
+        ...(isPacsSignature ? { finalReport: item.finalReport, version: item.version } : isBloodReservation ? { bloodRequestId: item.bloodRequestId, bloodProductId: item.bloodProductId } : isBloodRequest ? { paidChargeId: item.chargeId, bloodGroup: item.bloodGroup, componentType: item.componentType, indication: item.indication, emergency: item.emergency } : isSpecialtyCreate ? { patientId: item.patientId, title: item.title, scheduledAt: item.scheduledAt, dialysisMachineId: item.dialysisMachineId, plannedMinutes: item.plannedMinutes } : isSpecialtyStatus ? { status: item.nextStatus, expectedUpdatedAt: item.expectedUpdatedAt } : isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }), description: item.description, priority: item.priority, status: item.initialStatus }),
       }, isPacsSignature || examSection || isLabValidation || isImagingImage || isAdmissionDischarge || isPharmacyHandover || isSpecialtyStep || isSpecialtyStatus ? 'PATCH' : 'POST');
       const acknowledgement = result.ok ? await result.json() : null;
       const validDocument = !isPatientDocument || (typeof acknowledgement?.documentId === 'string' && /^[a-f0-9-]{36}$/i.test(acknowledgement.documentId));
@@ -2346,7 +2382,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           });
           continue;
         }
-        const serverRow = { id: item.id, title: item.title, status: 'PENDING', scheduledAt: item.scheduledAt };
+        const serverRow = { id: item.id, title: item.title, status: item.initialStatus ?? 'PENDING', scheduledAt: item.scheduledAt };
         const calendar = state.calendarIndex;
         const due = Date.parse(item.scheduledAt);
         const inCalendar = !isNote && calendar && due >= now() - 86400000 && due < now() + 30 * 86400000
@@ -2437,5 +2473,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, queueStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, queueBloodReservation, readLocalPacsSignatures, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, queueStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, queueBloodReservation, readLocalPacsSignatures, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

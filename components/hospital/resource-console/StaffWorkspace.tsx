@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Columns3, Ellipsis, Hash, ListChecks, MessageSquare, Plus, RefreshCcw, Search, Send, Smile, X } from "lucide-react";
 import { api } from "@/shared/lib/http/api";
+import { useMe } from "@/shared/hooks/auth.hooks";
 import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { Button } from "@/components/ui/button";
 import { StatusIndicator } from "@/components/ui/status-indicator";
@@ -12,14 +13,32 @@ import { readError } from "./utils";
 
 type Contact = { id: string; name: string; roles?: string[]; preview?: string; latestAt?: string };
 const colleagueFunction = (person?: Contact) => person?.roles?.map((role) => hospitalValueLabel(role)).join(" · ");
-type Entry = { id: string; kind?: "tasks" | "calendar"; body?: string; mine?: boolean; senderName?: string; createdAt?: string; scheduledAt?: string; title?: string; description?: string; subject?: string; status?: string; priority?: string; assignee?: string; assigneeId?: string; editable?: boolean };
+type Entry = { id: string; kind?: "tasks" | "calendar"; body?: string; mine?: boolean; senderName?: string; createdAt?: string; scheduledAt?: string; title?: string; description?: string; subject?: string; status?: string; priority?: string; assignee?: string; assigneeId?: string; editable?: boolean; revision?: string };
 const dateText = (value?: string) => value ? new Date(value).toLocaleString("fr-CD", { dateStyle: "medium", timeStyle: "short" }) : "—";
 const inputClass = "min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm";
 const statuses = { PENDING: "À faire", IN_PROGRESS: "En cours", IN_REVIEW: "À valider", DONE: "Terminée" };
 const priorities: Record<string, string> = { NORMAL: "Normale", HIGH: "Haute", URGENT: "Urgente" };
 const messageEmojis = ["😀", "😊", "😂", "🙂", "😉", "🙏", "👍", "👏", "🙌", "💪", "❤️", "💙", "✅", "🎉", "👀", "💬", "📌", "📅", "⏰", "💡", "🩺", "🏥", "🚑", "✨"];
 
+type LocalMessage = { id: string; body: string; status: "pending" | "failed" };
+type LocalTaskCompletion = { taskId: string; status: "pending" | "failed"; title?: string };
+
+function taskReviewBridge() {
+  return (window as Window & { doclynDesktop?: {
+    workspaceTaskCompletions?(userId: string): Promise<LocalTaskCompletion[]>;
+    discardWorkspaceTaskCompletion?(input: { userId: string; id: string }): Promise<boolean>;
+  } }).doclynDesktop;
+}
+
 export function StaffWorkspace({ section }: { section: string }) {
+  const { data: user } = useMe();
+  const [submitFeedback, setSubmitFeedback] = useState("");
+  const [outbox, setOutbox] = useState<{ userId: string; thread: string; items: LocalMessage[] }>();
+  const [outboxRefresh, setOutboxRefresh] = useState(0);
+  const [discardingMessage, setDiscardingMessage] = useState<string>();
+  const [taskCompletionState, setTaskCompletionState] = useState<{ userId: string; items: LocalTaskCompletion[] }>();
+  const taskCompletions = taskCompletionState && taskCompletionState.userId === user?.id ? taskCompletionState.items : [];
+  const [discardingCompletion, setDiscardingCompletion] = useState<string>();
   const linkedTask = useSearchParams().get("task");
   const openedTask = useRef<string | null>(null);
   const [rows, setRows] = useState<Entry[]>([]);
@@ -62,6 +81,9 @@ export function StaffWorkspace({ section }: { section: string }) {
   const calendar = section === "calendar";
   const title = messages ? "Messagerie" : calendar ? "Calendrier d’équipe" : "Tâches";
   const Icon = messages ? MessageSquare : calendar ? CalendarDays : ListChecks;
+  const selectedThread = channel ? `channel:${channel}` : contact ? `contact:${contact}` : "";
+  const pendingMessages = outbox && outbox.userId === user?.id && outbox.thread === selectedThread
+    ? outbox.items.filter((item) => !rows.some(({ id }) => id === item.id)) : [];
   const threadEndpoint = channel ? `/workspace/channels/${channel}/messages` : `/workspace/${section}`;
 
   useEffect(() => {
@@ -93,6 +115,7 @@ export function StaffWorkspace({ section }: { section: string }) {
 
   function selectThread(kind: "contact" | "channel", id: string) {
     restoredThread.current = true;
+    setSubmitFeedback("");
     setRows([]);
     setContact(kind === "contact" ? id : "");
     setChannel(kind === "channel" ? id : "");
@@ -161,13 +184,174 @@ export function StaffWorkspace({ section }: { section: string }) {
     return () => request.abort();
   }, [threadEndpoint, messages, contact, channel, refresh]);
 
+  useEffect(() => {
+    const bridge = taskReviewBridge();
+    const userId = user?.id;
+    if (section !== "tasks" || !userId || !bridge?.workspaceTaskCompletions) return;
+    let active = true;
+    let reading = false;
+    let previous: LocalTaskCompletion[] = [];
+    const read = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const items = await bridge.workspaceTaskCompletions?.(userId);
+        if (!active || !items) return;
+        if (previous.some((item) => item.status === "pending" && !items.some(({ taskId }) => taskId === item.taskId))) {
+          setRefresh((value) => value + 1);
+        }
+        previous = items;
+        setTaskCompletionState({ userId, items });
+      } catch {
+        // Keep the last visible status until the next refresh.
+      } finally {
+        reading = false;
+      }
+    };
+    void read();
+    const timer = window.setInterval(read, 5000);
+    window.addEventListener("doclyn:connection-restored", read);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("doclyn:connection-restored", read);
+    };
+  }, [section, user?.id]);
+
+  useEffect(() => {
+    const desktop = (window as Window & { doclynDesktop?: {
+      workspacePendingMessages?(input: { userId: string; thread: string }): Promise<LocalMessage[]>;
+    } }).doclynDesktop;
+    const userId = user?.id;
+    if (!messages || !selectedThread || !userId || !desktop?.workspacePendingMessages) return;
+    let active = true;
+    let reading = false;
+    const read = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const items = await desktop.workspacePendingMessages?.({ userId, thread: selectedThread });
+        if (active && items) setOutbox({ userId, thread: selectedThread, items });
+      } catch {
+        // The queue remains available on this device.
+      } finally {
+        reading = false;
+      }
+    };
+    void read();
+    const timer = window.setInterval(read, 5000);
+    window.addEventListener("doclyn:connection-restored", read);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("doclyn:connection-restored", read);
+    };
+  }, [messages, selectedThread, user?.id, outboxRefresh]);
+
+  const previousOutbox = useRef<typeof outbox>(undefined);
+  useEffect(() => {
+    const previous = previousOutbox.current;
+    previousOutbox.current = outbox;
+    if (previous && outbox && previous.thread === outbox.thread && previous.userId === outbox.userId
+      && previous.items.some((item) => item.status === "pending" && !outbox.items.some(({ id }) => id === item.id))) {
+      setRefresh((value) => value + 1);
+    }
+  }, [outbox]);
+
+  function resumeMessage(body: string) {
+    const input = messageInput.current;
+    if (!input) return;
+    if (input.value.trim()) {
+      setSubmitFeedback("Le formulaire contient déjà un message. Terminez cette saisie avant de reprendre le texte.");
+      input.focus();
+      return;
+    }
+    input.value = body;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+    setSubmitFeedback("Texte repris. Vous pouvez le modifier avant de l’envoyer.");
+  }
+
+  async function discardMessage(id: string) {
+    const desktop = (window as Window & { doclynDesktop?: {
+      discardWorkspaceMessage?(input: { id: string; userId: string; thread: string }): Promise<boolean>;
+    } }).doclynDesktop;
+    const userId = user?.id;
+    const thread = selectedThread;
+    if (!desktop?.discardWorkspaceMessage || !userId || !thread || discardingMessage) return;
+    setDiscardingMessage(id);
+    setError("");
+    try {
+      await desktop.discardWorkspaceMessage({ id, userId, thread });
+      setOutbox((current) => current && current.userId === userId && current.thread === thread
+        ? { ...current, items: current.items.filter((item) => item.id !== id) } : current);
+      setOutboxRefresh((value) => value + 1);
+    } catch (err) {
+      setError(readError(err));
+    } finally {
+      setDiscardingMessage(undefined);
+    }
+  }
+
+  async function discardCompletion(id: string) {
+    const userId = user?.id;
+    const bridge = taskReviewBridge();
+    if (!userId || !bridge?.discardWorkspaceTaskCompletion || discardingCompletion) return;
+    setDiscardingCompletion(id);
+    setError("");
+    try {
+      await bridge.discardWorkspaceTaskCompletion({ userId, id });
+      setTaskCompletionState((state) => state && state.userId === userId
+        ? { ...state, items: state.items.filter(({ taskId }) => taskId !== id) } : state);
+      setRefresh((value) => value + 1);
+    } catch (err) {
+      setError(readError(err));
+    } finally {
+      setDiscardingCompletion(undefined);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     setPending(true);
     setError("");
+    setSubmitFeedback("");
     try {
+      const desktop = (window as Window & { doclynDesktop?: {
+        connectionStatus(): Promise<{ online: boolean }>;
+        queueWorkspaceItem(input: {
+          userId: string; resource: string; title: string; description?: string;
+          priority?: string; scheduledAt: string | null; initialStatus?: string; assigneeId?: string;
+        }): Promise<boolean>;
+        queueWorkspaceMessage(input: { userId: string; thread: string; body: string }): Promise<boolean>;
+      } }).doclynDesktop;
+      const offline = desktop?.queueWorkspaceMessage && !(await desktop.connectionStatus()).online;
+      if (messages && desktop && offline) {
+        if (!user?.id || (!channel && !contact)) throw new Error("La conversation locale est indisponible.");
+        await desktop.queueWorkspaceMessage({
+          userId: user.id, thread: channel ? `channel:${channel}` : `contact:${contact}`, body: String(data.body ?? ""),
+        });
+        form.reset();
+        setSubmitFeedback("Message enregistré sur ce poste. Il sera envoyé à la reconnexion.");
+        setOutboxRefresh((value) => value + 1);
+        return;
+      }
+      if (!messages && desktop?.queueWorkspaceItem && offline) {
+        if (!user?.id || editingTask) throw new Error("Cette modification demande une connexion. La saisie reste dans le formulaire.");
+        const assigneeId = String(data.assigneeId ?? "");
+        if (assigneeId && assigneeId !== user.id) throw new Error("Hors connexion, attribuez la tâche à votre compte. La saisie reste dans le formulaire.");
+        await desktop.queueWorkspaceItem({
+          userId: user.id, resource: section, title: String(data.title ?? ""),
+          scheduledAt: data.scheduledAt ? new Date(String(data.scheduledAt)).toISOString() : null,
+          ...(calendar ? {} : { assigneeId, description: String(data.description ?? ""), priority: String(data.priority ?? "NORMAL"), initialStatus }),
+        });
+        form.reset();
+        setCompose(false);
+        setSubmitFeedback(calendar ? "Événement en attente de synchronisation." : "Tâche en attente de synchronisation.");
+        return;
+      }
       if (editingTask) {
         await api.patch(`/workspace/tasks/${editingTask.id}`, {
           ...data, scheduledAt: data.scheduledAt ? new Date(String(data.scheduledAt)).toISOString() : null,
@@ -206,7 +390,21 @@ export function StaffWorkspace({ section }: { section: string }) {
   async function update(id: string, status?: string) {
     setPending(true);
     setError("");
+    setSubmitFeedback("");
     try {
+      const desktop = (window as Window & { doclynDesktop?: {
+        connectionStatus(): Promise<{ online: boolean }>;
+        completeWorkspaceTask(input: { userId: string; id: string; revision: string }): Promise<boolean>;
+      } }).doclynDesktop;
+      if (section === "tasks" && desktop?.completeWorkspaceTask && !(await desktop.connectionStatus()).online) {
+        if (status !== "DONE") throw new Error("Seule la clôture est disponible hors connexion.");
+        const task = rows.find((row) => row.id === id);
+        if (!user?.id || !task?.editable || !task.revision) throw new Error("Cette tâche ne dispose pas d’une copie locale à jour.");
+        await desktop.completeWorkspaceTask({ userId: user.id, id, revision: task.revision });
+        setRows((items) => items.map((row) => row.id === id ? { ...row, status: "DONE", editable: false } : row));
+        setSubmitFeedback("Clôture enregistrée sur ce poste, en attente de synchronisation.");
+        return;
+      }
       await api.patch(`/workspace/${section}/${id}`, { status });
       setRefresh((n) => n + 1);
     } catch (err) {
@@ -252,7 +450,7 @@ export function StaffWorkspace({ section }: { section: string }) {
     && (taskView !== "list" || !statusFilter || row.status === statusFilter)
     && [row.title, row.assignee].join(" ").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const selectedTask = taskView === "list" ? filtered.find((row) => row.id === selectedTaskId) : undefined;
-  return <section className="space-y-5">
+  return <section className="space-y-5" data-doclyn-unsaved-input={pending ? "" : undefined}>
     {!messages && <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="flex items-center gap-3 text-2xl font-semibold"><Icon className="size-5" />{title}</h1>
       <div className="flex gap-2">
@@ -264,6 +462,23 @@ export function StaffWorkspace({ section }: { section: string }) {
         <Button variant="outline" aria-label="Actualiser" onClick={() => { setError(""); setRefresh((n) => n + 1); }}><RefreshCcw className="size-4" /></Button>
       </div>
     </header>}
+    {!messages && submitFeedback && <p role="status" className="text-sm text-muted-foreground">{submitFeedback}</p>}
+    {section === "tasks" && taskCompletions.length > 0 && (
+      <section aria-label="Synchronisation des clôtures" className="divide-y rounded-lg border bg-card px-4">
+        {taskCompletions.map((item) => (
+          <div key={item.taskId} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+            <div>
+              <p className="font-medium">{rows.find(({ id }) => id === item.taskId)?.title ?? item.title ?? "Tâche indisponible"}</p>
+              <p className={item.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+                {item.status === "failed" ? "Clôture à vérifier" : "Clôture en attente de confirmation"}
+              </p>
+            </div>
+            {item.status === "failed" && <Button variant="outline" size="sm" disabled={Boolean(discardingCompletion)}
+              onClick={() => void discardCompletion(item.taskId)}>Retirer la clôture locale</Button>}
+          </div>
+        ))}
+      </section>
+    )}
     {error && <ProfessionalError message={error} />}
     <dialog ref={dialog} aria-labelledby="workspace-compose-title" onCancel={(event) => { event.preventDefault(); if (!pending) { setCompose(false); setNewChannel(false); } }} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-xl border border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/45">
       {newChannel && <form onSubmit={createChannel}>
@@ -344,10 +559,24 @@ export function StaffWorkspace({ section }: { section: string }) {
           <div className="min-w-0"><h2 className="truncate font-semibold">{channel ? channels.find((item) => item.id === channel)?.name : activeContact?.name}</h2><p className="truncate text-xs text-muted-foreground">{channel ? "Canal privé" : colleagueFunction(activeContact)}</p></div>
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6" aria-live="polite">
-          {loading ? <p className="text-sm text-muted-foreground">Chargement…</p> : !rows.length && <p className="text-sm text-muted-foreground">Aucun message dans cette conversation.</p>}
+          {loading ? <p className="text-sm text-muted-foreground">Chargement…</p> : !rows.length && !pendingMessages.length && <p className="text-sm text-muted-foreground">Aucun message dans cette conversation.</p>}
           {rows.map((row) => <div key={row.id} className={`w-fit max-w-[85%] ${row.mine ? "ml-auto text-right" : ""}`}>{channel && !row.mine && <p className="pb-1 text-xs font-semibold">{row.senderName}</p>}<p className={`whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm ${row.mine ? "bg-primary text-primary-foreground" : "bg-muted"}`}>{row.body}</p><time className="text-xs text-muted-foreground">{dateText(row.createdAt)}</time></div>)}
+          {pendingMessages.map((item) => (
+            <div key={item.id} className="ml-auto w-fit max-w-[85%]">
+              <p className="whitespace-pre-wrap break-words rounded-xl border bg-muted px-3 py-2 text-sm">{item.body}</p>
+              <p className={item.status === "failed" ? "text-right text-xs text-destructive" : "text-right text-xs text-muted-foreground"}>
+                {item.status === "failed" ? "Envoi à vérifier" : "En attente d’envoi"}
+              </p>
+              {item.status === "failed" && <div className="mt-1 flex flex-wrap justify-end gap-1">
+                <Button variant="ghost" size="sm" disabled={pending} onClick={() => resumeMessage(item.body)}>Reprendre le texte</Button>
+                <Button variant="ghost" size="sm" disabled={Boolean(discardingMessage)}
+                  onClick={() => void discardMessage(item.id)}>Retirer de la file</Button>
+              </div>}
+            </div>
+          ))}
         </div>
         <form key={channel || contact} onSubmit={submit} className="m-3 flex shrink-0 flex-col rounded-xl border bg-background focus-within:ring-2 focus-within:ring-ring/40 sm:mx-6">
+          {submitFeedback && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{submitFeedback}</p>}
           <textarea ref={messageInput} name="body" required maxLength={4000} aria-label="Message" placeholder={channel ? "Écrire dans le canal…" : "Écrire un message…"} rows={2} className="max-h-28 resize-none !bg-transparent px-3 pt-2 text-sm outline-none" />
           <div className="flex items-center justify-between px-2 pb-2">
             <details className="relative">

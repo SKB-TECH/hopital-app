@@ -274,6 +274,71 @@ function createWindow() {
     assertPortalSender(event);
     return { online: portalAvailable && net.isOnline() };
   });
+  function portalMessageThread(event) {
+    assertPortalSender(event);
+    const { pathname, searchParams } = new URL(event.senderFrame.url);
+    if (!/^\/(fr|en)\/hospital\/workspace\/?$/.test(pathname)
+      || (searchParams.has('resource') && searchParams.get('resource') !== 'messages')) return null;
+    return messageThread(searchParams.get('thread'));
+  }
+  ipcMain.handle('doclyn-portal:workspace-pending-messages', (event, input) => {
+    const thread = portalMessageThread(event);
+    if (!thread || thread !== input?.thread || typeof input.userId !== 'string') return [];
+    const [kind, id] = thread.split(':');
+    return offline.readPendingMessages(input.userId, kind, id);
+  });
+  ipcMain.handle('doclyn-portal:discard-workspace-message', (event, input) => {
+    const thread = portalMessageThread(event);
+    if (!thread || thread !== input?.thread || typeof input.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) {
+      throw new Error('Sélectionnez un message à vérifier dans cette conversation.');
+    }
+    const [kind, id] = thread.split(':');
+    offline.discardFailedMessage(input.id, input.userId, kind, id);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:queue-workspace-message', (event, input) => {
+    const thread = portalMessageThread(event);
+    if (portalAvailable && net.isOnline()) throw new Error('La mise en attente est réservée à la messagerie hors connexion.');
+    if (!thread || thread !== input?.thread || typeof input.userId !== 'string') {
+      throw new Error('Sélectionnez une conversation de la messagerie.');
+    }
+    const [kind, id] = thread.split(':');
+    offline.enqueueMessage({ body: input.body, ...(kind === 'channel' ? { channelId: id } : { recipientId: id }) }, input.userId);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:queue-workspace-item', (event, input) => {
+    assertPortalSender(event);
+    const resource = staffWorkspaceResource(event.senderFrame.url);
+    if (!['calendar', 'tasks'].includes(resource) || input?.resource !== resource || typeof input.userId !== 'string'
+      || (portalAvailable && net.isOnline())) throw new Error('Ce formulaire est indisponible hors connexion.');
+    offline.enqueue(input, resource === 'calendar' ? 'calendar' : undefined, input.userId);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:complete-workspace-task', (event, input) => {
+    assertPortalSender(event);
+    if (staffWorkspaceResource(event.senderFrame.url) !== 'tasks' || (portalAvailable && net.isOnline())
+      || typeof input?.userId !== 'string' || typeof input.id !== 'string' || !patientIdFormat.test(input.id)
+      || typeof input.revision !== 'string' || !/^\d{1,10}$/.test(input.revision)) {
+      throw new Error('Cette action est réservée aux tâches préparées hors connexion.');
+    }
+    offline.completeTask(input.id, input.userId, input.revision);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:workspace-task-completions', (event, userId) => {
+    assertPortalSender(event);
+    return staffWorkspaceResource(event.senderFrame.url) === 'tasks' && typeof userId === 'string'
+      ? offline.readTaskCompletions(userId) : [];
+  });
+  ipcMain.handle('doclyn-portal:discard-workspace-task-completion', (event, input) => {
+    assertPortalSender(event);
+    if (staffWorkspaceResource(event.senderFrame.url) !== 'tasks'
+      || typeof input?.userId !== 'string' || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) {
+      throw new Error('Ouvrez le tableau des tâches pour vérifier la clôture.');
+    }
+    offline.discardTaskCompletion(input.id, input.userId);
+    return true;
+  });
   ipcMain.handle('doclyn-portal:pending-consultations', (event, userId) => {
     assertPortalSender(event);
     if (!/^\/(fr|en)\/hospital\/consultations\/?$/.test(new URL(event.senderFrame.url).pathname)
@@ -621,6 +686,13 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:status');
     ipcMain.removeHandler('doclyn-portal:pending-cash-payments');
     ipcMain.removeHandler('doclyn-portal:pending-consultations');
+    ipcMain.removeHandler('doclyn-portal:queue-workspace-message');
+    ipcMain.removeHandler('doclyn-portal:workspace-pending-messages');
+    ipcMain.removeHandler('doclyn-portal:discard-workspace-message');
+    ipcMain.removeHandler('doclyn-portal:queue-workspace-item');
+    ipcMain.removeHandler('doclyn-portal:complete-workspace-task');
+    ipcMain.removeHandler('doclyn-portal:workspace-task-completions');
+    ipcMain.removeHandler('doclyn-portal:discard-workspace-task-completion');
     ipcMain.removeHandler('doclyn-portal:save-table');
     ipcMain.removeHandler('doclyn-portal:read-table');
     ipcMain.removeHandler('doclyn-portal:read-patient');

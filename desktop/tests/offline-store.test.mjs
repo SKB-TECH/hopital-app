@@ -1108,3 +1108,142 @@ test('garde un compte rendu PACS à vérifier si sa version a changé', async (t
   assert.deepEqual(offline.readLocalPacsSignatures().pending, []);
   assert.deepEqual(offline.readLocalPacsSignatures().copy.rows, []);
 });
+
+test('une saisie depuis la messagerie ouverte utilise uniquement la copie du compte connecté', async (t) => {
+  const options = fixture(t);
+  const store = createOfflineStore(options);
+  store.write({
+    ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000,
+    automaticSetup: true, tasks: [], pending: [], messagesEnabled: true,
+    contactsIndex: { verifiedUntil: 2000, rows: [{ id: 'contact', name: 'Collègue fictif' }, { id: 'other', name: 'Autre collègue' }] },
+  });
+  store.close();
+
+  let transmitted;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/workspace/messages/offline')) {
+        const message = JSON.parse(request.body);
+        if (message.recipientId === 'other') return new Response(null, { status: 409 });
+        transmitted = message;
+        return Response.json({ id: transmitted.offlineId });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  const message = { body: 'Message fictif', recipientId: 'contact' };
+  assert.throws(() => offline.enqueueMessage(message, 'other-staff'));
+  assert.throws(() => offline.enqueueMessage({ ...message, recipientId: 'unknown' }, 'staff'));
+  offline.enqueueMessage(message, 'staff');
+  assert.equal(transmitted, undefined);
+  const [pending] = offline.readPendingMessages('staff', 'contact', 'contact');
+  assert.equal(pending.body, message.body);
+  assert.equal(pending.status, 'pending');
+  assert.deepEqual(offline.readPendingMessages('other-staff', 'contact', 'contact'), []);
+  assert.deepEqual(offline.readPendingMessages('staff', 'channel', 'contact'), []);
+  offline.enqueueMessage({ body: 'Message à vérifier', recipientId: 'other' }, 'staff');
+  assert.equal(offline.readPendingMessages('staff', 'contact', 'contact').length, 1);
+  await offline.synchronize(false);
+  assert.equal(transmitted.body, message.body);
+  assert.equal(transmitted.recipientId, message.recipientId);
+  assert.equal(transmitted.offlineOwnerId, 'staff');
+  assert.deepEqual(offline.readPendingMessages('staff', 'contact', 'contact'), []);
+  const [failed] = offline.readPendingMessages('staff', 'contact', 'other');
+  assert.equal(failed.body, 'Message à vérifier');
+  assert.equal(failed.status, 'failed');
+});
+
+test('transmet une tâche personnelle et un événement saisis depuis les formulaires ouverts', async (t) => {
+  const options = fixture(t);
+  const date = '2026-12-31T13:30:00.000Z';
+  const store = createOfflineStore(options);
+  store.write({
+    ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000,
+    automaticSetup: true, tasksEnabled: true, tasks: [], pending: [], calendarEnabled: true,
+    calendarIndex: { verifiedUntil: 2000, rows: [] },
+  });
+  store.close();
+
+  const sent = new Map();
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (request?.method === 'POST' && /\/workspace\/(tasks|calendar)$/.test(pathname)) {
+        const body = JSON.parse(request.body);
+        sent.set(pathname.split('/').at(-1), body);
+        return Response.json({ id: body.offlineId });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  const task = { title: 'Tâche fictive', description: 'Détails fictifs', priority: 'URGENT', initialStatus: 'IN_PROGRESS', scheduledAt: date };
+  assert.throws(() => offline.enqueue(task, undefined, 'other-staff'));
+  assert.throws(() => offline.enqueue({ ...task, assigneeId: 'other-staff' }, undefined, 'staff'));
+  assert.throws(() => offline.enqueue({ title: 'Date manquante' }, 'calendar', 'staff'));
+  offline.enqueue(task, undefined, 'staff');
+  offline.enqueue({ title: 'Événement fictif', scheduledAt: date }, 'calendar', 'staff');
+  assert.equal(sent.size, 0);
+  await offline.synchronize(false);
+  const transmitted = sent.get('tasks');
+  assert.equal(transmitted.description, task.description);
+  assert.equal(transmitted.priority, task.priority);
+  assert.equal(transmitted.status, task.initialStatus);
+  assert.equal(transmitted.scheduledAt, date);
+  assert.equal(sent.get('calendar').scheduledAt, date);
+  assert.deepEqual(offline.snapshot().pending, []);
+});
+
+test('la clôture depuis le tableau exige la même révision et conserve le conflit serveur', async (t) => {
+  const options = fixture(t);
+  const tasks = [
+    { id: 'changed', title: 'Tâche modifiée', revision: '4', status: 'IN_PROGRESS' },
+    { id: 'confirmed', title: 'Tâche confirmée', revision: '5', status: 'PENDING' },
+  ];
+  const store = createOfflineStore(options);
+  store.write({
+    ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000,
+    automaticSetup: true, tasksEnabled: true, tasks, pending: [],
+  });
+  store.close();
+
+  const transmitted = [];
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/workspace/tasks')) return Response.json(tasks);
+      if (pathname.endsWith('/offline-completion')) {
+        const id = pathname.split('/').at(-2);
+        transmitted.push(JSON.parse(request.body).revision);
+        return id === 'changed' ? new Response(null, { status: 409 }) : Response.json({ id });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  assert.throws(() => offline.completeTask('changed', 'staff', '3'));
+  assert.throws(() => offline.completeTask('changed', 'other-staff', '4'));
+  offline.completeTask('changed', 'staff', '4');
+  offline.completeTask('confirmed', 'staff', '5');
+  assert.throws(() => offline.completeTask('confirmed', 'staff', '5'));
+  assert.deepEqual(offline.readTaskCompletions('other-staff'), []);
+  offline.discardTaskCompletion('confirmed', 'staff');
+  assert.equal(offline.readTaskCompletions('staff').length, 2);
+  await offline.synchronize(false);
+  assert.deepEqual(transmitted, ['4', '5']);
+  assert.equal(offline.snapshot().tasks.find(({ id }) => id === 'changed').completion, 'failed');
+  assert.equal(offline.snapshot().tasks.find(({ id }) => id === 'confirmed').status, 'DONE');
+  assert.deepEqual(offline.readTaskCompletions('staff'), [{ taskId: 'changed', title: 'Tâche modifiée', status: 'failed' }]);
+  assert.throws(() => offline.discardTaskCompletion('changed', 'other-staff'));
+  offline.discardTaskCompletion('changed', 'staff');
+  assert.deepEqual(offline.readTaskCompletions('staff'), []);
+  assert.equal(offline.snapshot().tasks.find(({ id }) => id === 'changed').status, 'IN_PROGRESS');
+});
