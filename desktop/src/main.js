@@ -162,6 +162,8 @@ function createWindow() {
     'invoice-pdf': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readInvoicePdf(view.patientId, id) : null],
     'attach-patient-document': ['patient', (view, title, type, data) => offline.queuePatientDocument(view.patientId, title, type, data)],
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
+    'read-pacs-signatures': ['lists', () => offline.readLocalPacsSignatures()],
+    'queue-pacs-signature': ['lists', (_view, id, report, version) => offline.queuePacsSignature(id, report, version)],
     'read-blood-reservations': ['lists', () => offline.readLocalBloodReservations()],
     'queue-blood-reservation': ['lists', (_view, requestId, bagId) => offline.queueBloodReservation(requestId, bagId)],
     'read-blood-requests': ['lists', () => offline.readLocalBloodRequests()],
@@ -364,19 +366,80 @@ function createWindow() {
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 
+  function patientSection(url) {
+    const section = url.searchParams.get('section');
+    return /^(summary|appointments|prescriptions|consultations|admissions|lab|imaging|documents|billing|specialties)$/.test(section ?? '') ? section : null;
+  }
+
+  function preparedPortalView(url) {
+    const destination = new URL(url);
+    const { pathname, searchParams } = destination;
+    const patientId = pathname.match(patientRoute)?.[2];
+    if (patientId && offline.readLocalPatient(patientId)) {
+      const section = patientSection(destination);
+      return `patients/${patientId}${section ? '?section=' + section : ''}`;
+    }
+    const module = pathname.match(/^\/(?:fr|en)\/hospital\/([a-z0-9-]+)\/?$/)?.[1];
+    const resource = searchParams.get('resource');
+    if (module === 'technical-platform' && resource === 'imaging-studies' && offline.readLocalPacsSignatures()) {
+      return 'lists?section=pacs';
+    }
+    if (module === 'blood-bank' && resource === 'transfusions' && offline.readLocalBloodReservations()) {
+      return 'lists?section=blood-reservations';
+    }
+    if (module === 'blood-bank' && resource === 'payment-requests' && offline.readLocalBloodRequests()) {
+      return 'lists?section=blood-requests';
+    }
+    if (module === 'patients' && resource === 'patients' && offline.readLocalPatientDirectory()) return 'patients';
+    if (module === 'consultations' && resource === 'consultations' && offline.readLocalConsultationQueue()) return 'consultations';
+    if (module === 'billing' && resource === 'cashier' && offline.readLocalCashier()) return 'cashier';
+    return undefined;
+  }
+
+  const staffWorkspaceResources = new Set(['messages', 'calendar', 'tasks']);
+
+  function staffWorkspaceResource(url) {
+    const { pathname, searchParams } = new URL(url);
+    if (!/^\/(?:fr|en)\/hospital\/workspace\/?$/.test(pathname)) return null;
+    const resource = searchParams.get('resource');
+    return staffWorkspaceResources.has(resource) ? resource : null;
+  }
+
+  function messageThread(value) {
+    if (typeof value !== 'string') return null;
+    const [kind, id, extra] = value.split(':');
+    return extra === undefined && ['contact', 'channel'].includes(kind) && patientIdFormat.test(id ?? '') ? value : null;
+  }
+
+  function calendarPosition(date, view) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+    const parsed = new Date(date + 'T00:00:00Z');
+    if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return null;
+    return { date, view: ['day', 'week', 'month'].includes(view) ? view : 'week' };
+  }
+
   function showDisconnected(restorePatientId, registerPatient = false) {
     if (window.isDestroyed()) return;
     void localFrontend?.start();
     if (!loadingOfflinePage && contents.getURL() !== pathToFileURL(disconnectedPage).href) {
       const currentUrl = contents.getURL();
-      if (portalLoaded && isPortal(currentUrl)) lastPortalUrl = currentUrl;
+      const fromPortal = portalLoaded && isPortal(currentUrl);
+      if (fromPortal) lastPortalUrl = currentUrl;
+      const staffResource = fromPortal && !registerPatient ? staffWorkspaceResource(currentUrl) : null;
+      const preparedView = fromPortal && localFrontend && !registerPatient ? preparedPortalView(currentUrl) : undefined;
       portalLoaded = false;
       loadingOfflinePage = true;
       const patientId = restorePatientId === undefined ? new URL(lastPortalUrl).pathname.match(patientRoute)?.[2] : restorePatientId;
-      void window.loadFile(disconnectedPage).then(() => {
-        if (registerPatient && contents.getURL() === pathToFileURL(disconnectedPage).href) {
-          return contents.executeJavaScript('window.openLocalRegistration?.()');
+      void window.loadFile(disconnectedPage).then(async () => {
+        if (contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
+        if (registerPatient) return contents.executeJavaScript('window.openLocalRegistration?.()');
+        if (staffResource) {
+          const thread = staffResource === 'messages' ? messageThread(new URL(currentUrl).searchParams.get('thread')) : null;
+          const params = new URL(currentUrl).searchParams;
+          const position = staffResource === 'calendar' ? calendarPosition(params.get('date'), params.get('view')) : null;
+          return contents.executeJavaScript(`window.restoreStaffWorkspace?.(${JSON.stringify(staffResource)}, ${JSON.stringify(thread)}, ${JSON.stringify(position)})`);
         }
+        if (preparedView && await openEmbeddedView(preparedView, patientId)) return;
         if (patientId && contents.getURL() === pathToFileURL(disconnectedPage).href) {
           return contents.executeJavaScript(`window.restoreLocalPatient?.(${JSON.stringify(patientId)})`);
         }
@@ -385,7 +448,7 @@ function createWindow() {
     void offline.synchronize(true);
   }
 
-  async function openPortal(patientId) {
+  async function openPortal(patientId, section) {
     if (window.isDestroyed() || opening) return;
     if (portalLoaded) {
       if (window.isMinimized()) window.restore();
@@ -402,9 +465,14 @@ function createWindow() {
       }
       const previous = new URL(lastPortalUrl);
       const locale = previous.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
-      const destination = typeof patientId === 'string' && patientIdFormat.test(patientId)
-        ? new URL(`/${locale}/hospital/patients/${patientId}`, previous.origin).href : lastPortalUrl;
-      await window.loadURL(destination);
+      let destination = previous;
+      if (typeof patientId === 'string' && patientIdFormat.test(patientId)) {
+        if (previous.pathname.match(patientRoute)?.[2] !== patientId) {
+          destination = new URL(`/${locale}/hospital/patients/${patientId}`, previous.origin);
+        }
+        if (section) destination.searchParams.set('section', section);
+      }
+      await window.loadURL(destination.href);
       if (portalLoaded) {
         portalAvailable = true;
         window.focus();
@@ -419,8 +487,11 @@ function createWindow() {
 
   async function switchToLocalWhenReady() {
     const currentUrl = contents.getURL();
+    const selector = localFrontend && preparedPortalView(currentUrl)
+      ? '[data-doclyn-unsaved-input]'
+      : '[data-doclyn-unsaved-input], [data-doclyn-offline-list]';
     const editing = await contents.executeJavaScript(
-      'Array.from(document.querySelectorAll("[data-doclyn-unsaved-input], [data-doclyn-offline-list]")).some((element) => element.getClientRects().length > 0)',
+      `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).some((element) => element.getClientRects().length > 0)`,
     ).catch(() => true);
     if (!editing && !window.isDestroyed() && portalLoaded && !portalAvailable && contents.getURL() === currentUrl) {
       showDisconnected();
@@ -453,13 +524,14 @@ function createWindow() {
     if (window.isDestroyed() || opening) return;
     if (!portalAvailable && portalLoaded) await switchToLocalWhenReady();
     if (portalLoaded || loadingEmbedded) return;
-    const view = embeddedView(contents.getURL());
+    const embeddedUrl = contents.getURL();
+    const view = embeddedView(embeddedUrl);
     if (view) {
-      if (portalAvailable && ['consultations', 'patient', 'lists'].includes(view.kind)) {
+      if (portalAvailable && ['cashier', 'consultations', 'patient', 'lists'].includes(view.kind)) {
         const editing = await contents.executeJavaScript(
           'Boolean(document.querySelector("[data-doclyn-unsaved-input]"))',
         ).catch(() => true);
-        if (editing || opening || loadingEmbedded || embeddedView(contents.getURL())?.kind !== view.kind) return;
+        if (editing || opening || loadingEmbedded || contents.getURL() !== embeddedUrl) return;
       }
       if (portalAvailable) {
         if (['directory', 'cashier', 'consultations'].includes(view.kind)) {
@@ -467,9 +539,13 @@ function createWindow() {
           const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
           const path = view.kind === 'cashier' ? 'billing?resource=cashier'
             : view.kind === 'consultations' ? 'consultations?resource=consultations' : 'patients?resource=patients';
-          lastPortalUrl = new URL(`/${locale}/hospital/${path}`, destination.origin).href;
+          const target = new URL(`/${locale}/hospital/${path}`, destination.origin);
+          if (destination.pathname.replace(/\/$/, '') !== target.pathname
+            || destination.searchParams.get('resource') !== target.searchParams.get('resource')) {
+            lastPortalUrl = target.href;
+          }
         }
-        await openPortal(view.patientId);
+        await openPortal(view.patientId, view.patientId ? patientSection(new URL(embeddedUrl)) : null);
       }
       return;
     }
@@ -477,7 +553,30 @@ function createWindow() {
     const localView = await contents.executeJavaScript(
       portalAvailable ? 'window.updateWorkspaceConnection?.(true)' : 'window.updateWorkspaceConnection?.(false)',
     ).catch(() => undefined);
-    if (portalAvailable && localView?.pending === false) await openPortal(localView.patientId);
+    if (!portalAvailable || localView?.pending !== false || contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
+    if (staffWorkspaceResources.has(localView.staffResource) && staffWorkspaceResource(lastPortalUrl) !== localView.staffResource) {
+      const destination = new URL(lastPortalUrl);
+      const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+      lastPortalUrl = new URL(`/${locale}/hospital/workspace?resource=${localView.staffResource}`, destination.origin).href;
+    }
+    if (localView.staffResource === 'messages') {
+      const thread = messageThread(localView.messageThread);
+      if (thread) {
+        const destination = new URL(lastPortalUrl);
+        destination.searchParams.set('thread', thread);
+        lastPortalUrl = destination.href;
+      }
+    }
+    if (localView.staffResource === 'calendar') {
+      const position = calendarPosition(localView.calendarDate, localView.calendarView);
+      const destination = new URL(lastPortalUrl);
+      for (const key of ['date', 'view']) {
+        if (position) destination.searchParams.set(key, position[key]);
+        else destination.searchParams.delete(key);
+      }
+      lastPortalUrl = destination.href;
+    }
+    await openPortal(localView.patientId);
   }
 
   securePortalWindow(window, (url) => {

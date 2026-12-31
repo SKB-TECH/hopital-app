@@ -65,6 +65,59 @@ export function StaffWorkspace({ section }: { section: string }) {
   const threadEndpoint = channel ? `/workspace/channels/${channel}/messages` : `/workspace/${section}`;
 
   useEffect(() => {
+    if (!calendar) return;
+    const params = new URLSearchParams(window.location.search);
+    const date = params.get("date");
+    const view = params.get("view");
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const value = new Date(date + "T00:00:00");
+      if (Number.isFinite(value.getTime())) setMonth(value);
+    }
+    if (view === "day" || view === "week" || view === "month") setCalendarView(view);
+  }, [calendar]);
+
+  function showCalendar(date: Date, view = calendarView) {
+    setMonth(date);
+    setCalendarView(view);
+    if ("doclynDesktop" in window) {
+      const url = new URL(window.location.href);
+      const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((value, index) =>
+        String(value).padStart(index === 0 ? 4 : 2, "0")).join("-");
+      url.searchParams.set("date", day);
+      url.searchParams.set("view", view);
+      window.history.replaceState(null, "", url);
+    }
+  }
+
+  const restoredThread = useRef(false);
+
+  function selectThread(kind: "contact" | "channel", id: string) {
+    restoredThread.current = true;
+    setRows([]);
+    setContact(kind === "contact" ? id : "");
+    setChannel(kind === "channel" ? id : "");
+    if ("doclynDesktop" in window) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("thread", `${kind}:${id}`);
+      window.history.replaceState(null, "", url);
+    }
+  }
+
+  useEffect(() => {
+    if (!messages || restoredThread.current) return;
+    const thread = new URLSearchParams(window.location.search).get("thread");
+    const [kind, id] = thread?.split(":") ?? [];
+    if (kind === "contact" && contacts.some((person) => person.id === id)) {
+      restoredThread.current = true;
+      setContact(id);
+    }
+    if (kind === "channel" && channels.some((item) => item.id === id)) {
+      restoredThread.current = true;
+      setChannel(id);
+    }
+  }, [messages, contacts, channels]);
+
+  useEffect(() => {
     if (section !== "tasks" || !linkedTask || openedTask.current === linkedTask) return;
     const task = rows.find((entry) => entry.id === linkedTask && entry.editable);
     if (!task) return;
@@ -140,9 +193,7 @@ export function StaffWorkspace({ section }: { section: string }) {
     try {
       const { data: [created] } = await api.post("/workspace/channels", { name: data.get("name"), memberIds: data.getAll("memberIds") });
       setChannels((items) => [...items, created]);
-      setContact("");
-      setRows([]);
-      setChannel(created.id);
+      selectThread("channel", created.id);
       setNewChannel(false);
       setRefresh((value) => value + 1);
     } catch (err) {
@@ -172,7 +223,7 @@ export function StaffWorkspace({ section }: { section: string }) {
   const days = calendarView === "month" ? cells : calendarView === "week" ? 7 : 1;
   const calendarStart = calendarView === "month" ? new Date(first.getFullYear(), first.getMonth(), 1 - offset)
     : new Date(month.getFullYear(), month.getMonth(), month.getDate() - (calendarView === "week" ? (month.getDay() + 6) % 7 : 0));
-  const moveCalendar = (step: number) => setMonth(calendarView === "month"
+  const moveCalendar = (step: number) => showCalendar(calendarView === "month"
     ? new Date(month.getFullYear(), month.getMonth() + step, 1)
     : new Date(month.getFullYear(), month.getMonth(), month.getDate() + step * days));
   const calendarRows = rows.filter((item) => showTaskDeadlines || item.kind !== "tasks");
@@ -183,7 +234,7 @@ export function StaffWorkspace({ section }: { section: string }) {
   const visibleContacts = contacts.filter((person) => (!activeThreadsOnly || person.latestAt)
     && [person.name, colleagueFunction(person), person.preview].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   const channelLinks = channels.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase())).map((item) => (
-    <button type="button" key={item.id} aria-pressed={channel === item.id} onClick={() => { if (channel !== item.id) setRows([]); setContact(""); setChannel(item.id); }}
+    <button type="button" key={item.id} aria-pressed={channel === item.id} onClick={() => { if (channel !== item.id) selectThread("channel", item.id); }}
       className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${channel === item.id ? "bg-primary/15 font-semibold" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
       <Hash className="size-4 shrink-0" /><span className="truncate">{item.name}</span>
     </button>
@@ -279,7 +330,7 @@ export function StaffWorkspace({ section }: { section: string }) {
             <h2 className="mb-2 text-sm font-semibold">Canaux</h2>
             {channelLinks}
           </div>
-          {visibleContacts.map((person) => <button key={person.id} aria-pressed={contact === person.id} onClick={() => { if (contact !== person.id) setRows([]); setChannel(""); setContact(person.id); }} className={`flex w-full items-center gap-3 border-l-2 px-4 py-3 text-left text-sm ${contact === person.id ? "border-primary bg-primary/10" : "border-transparent hover:bg-muted"}`}>
+          {visibleContacts.map((person) => <button key={person.id} aria-pressed={contact === person.id} onClick={() => { if (contact !== person.id) selectThread("contact", person.id); }} className={`flex w-full items-center gap-3 border-l-2 px-4 py-3 text-left text-sm ${contact === person.id ? "border-primary bg-primary/10" : "border-transparent hover:bg-muted"}`}>
             <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/15 font-semibold">{initials(person.name)}</span>
             <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{person.name}</span><span className="block truncate text-xs font-medium text-muted-foreground">{colleagueFunction(person)}</span><span className="block truncate text-xs text-muted-foreground">{person.preview || "Démarrer un échange"}</span></span>
             {person.latestAt && <time title={dateText(person.latestAt)} className="shrink-0 text-xs text-muted-foreground">{new Date(person.latestAt).toLocaleDateString("fr-CD", { day: "numeric", month: "short" })}</time>}
@@ -312,10 +363,10 @@ export function StaffWorkspace({ section }: { section: string }) {
     </div> : calendar ? <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="overflow-hidden rounded-lg border bg-card">
       <div className="flex flex-wrap items-center gap-2 p-3">
-        <Button variant="outline" size="sm" onClick={() => setMonth(new Date())}>Aujourd’hui</Button>
+        <Button variant="outline" size="sm" onClick={() => showCalendar(new Date())}>Aujourd’hui</Button>
         {[-1, 1].map((direction) => <Button key={direction} variant="outline" size="sm" aria-label={direction < 0 ? "Période précédente" : "Période suivante"} onClick={() => moveCalendar(direction)}>{direction < 0 ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}</Button>)}
         <h2 className="mr-auto font-semibold capitalize">{calendarView === "month" ? month.toLocaleDateString("fr-CD", { month: "long", year: "numeric" }) : calendarStart.toLocaleDateString("fr-CD", { day: "numeric", month: "long", year: "numeric" })}</h2>
-        {([["day", "Jour"], ["week", "Semaine"], ["month", "Mois"]] as const).map(([value, label]) => <Button key={value} size="sm" variant={calendarView === value ? "default" : "outline"} aria-pressed={calendarView === value} onClick={() => setCalendarView(value)}>{label}</Button>)}
+        {([["day", "Jour"], ["week", "Semaine"], ["month", "Mois"]] as const).map(([value, label]) => <Button key={value} size="sm" variant={calendarView === value ? "default" : "outline"} aria-pressed={calendarView === value} onClick={() => showCalendar(month, value)}>{label}</Button>)}
       </div>
       {loading && <p className="px-3 pb-3 text-sm">Chargement…</p>}
       <div className="overflow-x-auto">
@@ -339,11 +390,11 @@ export function StaffWorkspace({ section }: { section: string }) {
       </div>
       </div>
       <aside className="self-start space-y-3 rounded-lg border bg-card p-4">
-        <label className="grid gap-2 text-sm font-semibold">Aller à une date<input className={inputClass} type="date" onChange={(e) => { if (e.target.value) { const [y,m,d] = e.target.value.split("-").map(Number); setMonth(new Date(y,m - 1,d)); } }} /></label>
+        <label className="grid gap-2 text-sm font-semibold">Aller à une date<input className={inputClass} type="date" onChange={(e) => { if (e.target.value) { const [y,m,d] = e.target.value.split("-").map(Number); showCalendar(new Date(y,m - 1,d)); } }} /></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showTaskDeadlines} onChange={(e) => setShowTaskDeadlines(e.target.checked)} />Afficher les échéances des tâches</label>
         <h2 className="border-t pt-3 text-sm font-semibold">À venir</h2>
         {!upcoming.length && <p className="text-sm text-muted-foreground">Aucun événement ni échéance à venir.</p>}
-        {upcoming.map((item) => <button key={item.id} type="button" onClick={() => { setMonth(new Date(item.scheduledAt!)); setCalendarView("day"); }} className="block w-full rounded border-l-2 border-primary bg-muted/50 p-2 text-left text-sm hover:bg-muted">{item.title}<span className="block text-xs text-muted-foreground">{dateText(item.scheduledAt)}</span></button>)}
+        {upcoming.map((item) => <button key={item.id} type="button" onClick={() => showCalendar(new Date(item.scheduledAt!), "day")} className="block w-full rounded border-l-2 border-primary bg-muted/50 p-2 text-left text-sm hover:bg-muted">{item.title}<span className="block text-xs text-muted-foreground">{dateText(item.scheduledAt)}</span></button>)}
       </aside>
     </div> : <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">

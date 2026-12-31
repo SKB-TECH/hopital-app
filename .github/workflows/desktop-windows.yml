@@ -44,6 +44,37 @@ jobs:
               throw "Fichier requis manquant dans le paquet Windows : $path"
             }
           }
+      - name: Installer et vérifier Doclyn sur Windows
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path 'out/make' -Filter 'Doclyn-Setup.exe' -Recurse | Select-Object -First 1
+          if (-not $installer) { throw 'Installateur Doclyn introuvable.' }
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '--silent' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installation Doclyn échouée ($($setup.ExitCode))." }
+
+          $version = (Get-Content 'package.json' -Raw | ConvertFrom-Json).version
+          $installed = Join-Path $env:LOCALAPPDATA "Doclyn/app-$version"
+          $app = Join-Path $installed 'Doclyn.exe'
+          $frontend = Join-Path $installed 'resources/.desktop-frontend'
+          if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw "Doclyn installé introuvable dans $installed." }
+
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          function Invoke-DoclynRuntime([string[]] $Arguments) {
+            $output = New-TemporaryFile
+            $errors = New-TemporaryFile
+            try {
+              $process = Start-Process -FilePath $app -ArgumentList $Arguments -Wait -PassThru `
+                -RedirectStandardOutput $output.FullName -RedirectStandardError $errors.FullName
+              Get-Content $output.FullName
+              Get-Content $errors.FullName
+              if ($process.ExitCode -ne 0) { throw "Vérification Doclyn échouée ($($process.ExitCode))." }
+            } finally {
+              Remove-Item -LiteralPath $output.FullName, $errors.FullName
+            }
+          }
+
+          Invoke-DoclynRuntime -Arguments @('--test', 'tests/offline-store.test.mjs')
+          Invoke-DoclynRuntime -Arguments @('tests/packaged-frontend-check.mjs', ('"{0}"' -f $frontend))
       - name: Mettre à disposition l’installateur
         uses: actions/upload-artifact@v4
         with:

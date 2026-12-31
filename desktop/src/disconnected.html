@@ -184,6 +184,15 @@
         </form>
         <p id="event-status" role="status"></p>
       </details>
+      <div class="entry" role="group" aria-label="Période affichée">
+        <label>Date du calendrier <input id="calendar-date-filter" type="date"></label>
+        <label>Vue <select id="calendar-view-filter">
+          <option value="day">Jour</option>
+          <option value="week" selected>Semaine</option>
+          <option value="month">Mois</option>
+        </select></label>
+        <button id="calendar-clear-filter" type="button">Toutes les entrées</button>
+      </div>
       <ul id="calendar-list" aria-label="Événements et échéances"></ul>
     </section>
     <section id="messages" data-pane="messages" hidden>

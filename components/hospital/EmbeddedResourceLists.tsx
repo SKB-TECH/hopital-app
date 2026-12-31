@@ -1,7 +1,9 @@
 "use client";
 
 import { EmbeddedBloodRequests } from "./EmbeddedBloodRequests";
+import { EmbeddedBloodReservations } from "./EmbeddedBloodReservations";
 import { EmbeddedStockMovements } from "./EmbeddedStockMovements";
+import { EmbeddedPacsSignatures } from "./EmbeddedPacsSignatures";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,12 @@ function listKey(page: PageIndex) {
 }
 
 export function EmbeddedResourceLists() {
+  const [section, setSection] = useState("");
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("section");
+    if (requested && ["pacs", "blood-reservations", "blood-requests"].includes(requested)) setSection(requested);
+  }, []);
+
   const [pages, setPages] = useState<PageIndex[]>();
   const [selected, setSelected] = useState("");
   const [copy, setCopy] = useState<{ key: string; value: LocalPage | null }>();
@@ -71,13 +79,16 @@ export function EmbeddedResourceLists() {
         <Button size="icon" variant="outline" aria-label="Retour au menu local"
           onClick={() => void bridge()?.back().catch(() => {})}><ArrowLeft aria-hidden /></Button>
         <div>
-          <h1 className="text-xl font-semibold">Listes téléchargées</h1>
+          <h1 className="text-xl font-semibold">{section === "pacs" ? "Études imagerie PACS"
+            : section === "blood-reservations" ? "Transfusions" : section === "blood-requests" ? "Demandes de produits sanguins" : "Listes téléchargées"}</h1>
           <p role="status" className="text-sm text-muted-foreground">Mode hors connexion</p>
         </div>
       </header>
-      <EmbeddedBloodRequests />
-      <EmbeddedStockMovements />
-      <section className="overflow-hidden rounded-lg border border-border bg-card">
+      {(!section || section === "blood-requests") && <EmbeddedBloodRequests />}
+      {(!section || section === "blood-reservations") && <EmbeddedBloodReservations />}
+      {!section && <EmbeddedStockMovements />}
+      {(!section || section === "pacs") && <EmbeddedPacsSignatures />}
+      {!section && <section className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-wrap items-end gap-3 border-b border-border p-4">
           <label className="flex min-w-0 flex-col gap-1 text-sm font-medium">
             Liste et page
@@ -132,7 +143,7 @@ export function EmbeddedResourceLists() {
             : !entry ? "Sélectionnez une page disponible."
             : copy?.key === selected ? "Cette copie n’est plus disponible." : "Chargement de la page…"}
         </p>}
-      </section>
+      </section>}
     </main>
   );
 }

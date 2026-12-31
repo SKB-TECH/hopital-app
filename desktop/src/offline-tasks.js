@@ -922,6 +922,43 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return store.readDownloadedTable(key, now(), lease);
   }
 
+  async function downloadPacsSignatures(owner) {
+    const response = await request('/diagnostics/imaging-studies/offline-signatures');
+    if ([401, 403, 404].includes(response.status)) return null;
+    if (!response.ok) throw new Error('Les comptes rendus PACS sont indisponibles.');
+    const payload = await response.json();
+    if (!matches(owner, { id: payload.ownerId, organizationId: payload.organizationId })
+      || !Array.isArray(payload.rows)) return null;
+    return { rows: payload.rows, truncated: payload.truncated === true, savedAt: now(), verifiedUntil: now() + lease };
+  }
+
+  function readLocalPacsSignatures() {
+    const state = read();
+    if (!state || now() >= state.verifiedUntil) return null;
+    const snapshot = state.pacsSignatures;
+    const pending = state.pending.filter(({ kind }) => kind === 'pacs-signature')
+      .map(({ id, studyId, version, patientName, requestNumber, status, finalReport }) =>
+        ({ id, studyId, version, patientName, requestNumber, status, finalReport }));
+    const copy = now() < snapshot?.verifiedUntil ? {
+      ...snapshot, rows: snapshot.rows.filter((row) => !pending.some((item) => item.studyId === row.id && (item.status === 'pending' || item.version === row.version))),
+    } : null;
+    return copy || pending.length ? { copy, pending } : null;
+  }
+
+  function queuePacsSignature(studyId, finalReport, version) {
+    const state = read();
+    const study = readLocalPacsSignatures()?.copy?.rows.find(({ id }) => id === studyId);
+    if (!study || version !== study.version || state.pending.length >= 200
+      || typeof finalReport !== 'string' || !finalReport.trim() || finalReport.length > 50000) {
+      throw new Error('Le compte rendu a changé ou n’est plus disponible dans la copie locale.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'pacs-signature', status: 'pending', studyId, version: study.version,
+      patientName: study.patientName, requestNumber: study.requestNumber, finalReport: finalReport.trim(),
+    }] });
+    return readLocalPacsSignatures();
+  }
+
   async function downloadBloodReservations(owner) {
     const response = await request('/blood-bank/transfusions/offline-reservations');
     if ([401, 403, 404].includes(response.status)) return null;
@@ -1413,6 +1450,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         .map(({ id, medicalRecordNumber, name }) => ({ id, medicalRecordNumber, name })) : [],
       drafts: available ? recentDrafts(state).map(({ key, title, savedAt }) => ({ key, title, savedAt })) : [],
       stockAvailable: Boolean(readLocalStock()),
+      pacsSignaturesAvailable: Boolean(readLocalPacsSignatures()),
       bloodRequestsAvailable: Boolean(readLocalBloodRequests() || readLocalBloodReservations()),
       tables: recentTables(state).filter(({ key }) => !key.startsWith('patient-consultations:')).map(({ key, listKey, title, page, pageSize, filtered, savedAt }) => ({ key, listKey, title, page, pageSize, filtered, savedAt })),
       patientsEnabled: Boolean(patients),
@@ -1607,7 +1645,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     historyNeedsRetry = false;
     store.clearPatientHistory();
     const state = read();
-    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, stockSnapshot: null, bloodRequests: null, bloodReservations: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
+    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, stockSnapshot: null, bloodRequests: null, bloodReservations: null, pacsSignatures: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
 
   function enqueue(input, kind) {
@@ -1792,6 +1830,13 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         write({ ...read(), bloodRequests });
       } catch {
         // Keep the last confirmed list until its lease expires.
+      }
+      try {
+        const pacsSignatures = await downloadPacsSignatures(initial);
+        if (revision !== sessionRevision) return;
+        write({ ...read(), pacsSignatures });
+      } catch {
+        // Keep the last verified copy until its lease expires.
       }
       try {
         const bloodReservations = await downloadBloodReservations(initial);
@@ -1985,6 +2030,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const isCashPayment = item.kind === 'cash-payment';
       const isConsultationStart = item.kind === 'consultation-start';
       const isLabValidation = item.kind === 'lab-validation';
+      const isPacsSignature = item.kind === 'pacs-signature';
       const isBloodReservation = item.kind === 'blood-reservation';
       const isBloodRequest = item.kind === 'blood-request';
       const isSpecialtyCreate = item.kind === 'specialty-create';
@@ -2008,6 +2054,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const path = isConsultationStart ? `/consultations/from-service-request/${encodeURIComponent(item.chargeId)}`
         : isLabValidation ? `/laboratory/results/${encodeURIComponent(item.resultId)}/validate`
+        : isPacsSignature ? `/diagnostics/imaging-studies/${encodeURIComponent(item.studyId)}/sign`
         : isBloodReservation ? '/blood-bank/transfusions'
         : isBloodRequest ? '/blood-bank/requests'
         : isSpecialtyCreate ? `/specialties/${encodeURIComponent(item.specialty)}/encounters`
@@ -2046,11 +2093,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const result = await request(path, imageForm ?? {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isBloodReservation ? { bloodRequestId: item.bloodRequestId, bloodProductId: item.bloodProductId } : isBloodRequest ? { paidChargeId: item.chargeId, bloodGroup: item.bloodGroup, componentType: item.componentType, indication: item.indication, emergency: item.emergency } : isSpecialtyCreate ? { patientId: item.patientId, title: item.title, scheduledAt: item.scheduledAt, dialysisMachineId: item.dialysisMachineId, plannedMinutes: item.plannedMinutes } : isSpecialtyStatus ? { status: item.nextStatus, expectedUpdatedAt: item.expectedUpdatedAt } : isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
-      }, examSection || isLabValidation || isImagingImage || isAdmissionDischarge || isPharmacyHandover || isSpecialtyStep || isSpecialtyStatus ? 'PATCH' : 'POST');
+        ...(isPacsSignature ? { finalReport: item.finalReport, version: item.version } : isBloodReservation ? { bloodRequestId: item.bloodRequestId, bloodProductId: item.bloodProductId } : isBloodRequest ? { paidChargeId: item.chargeId, bloodGroup: item.bloodGroup, componentType: item.componentType, indication: item.indication, emergency: item.emergency } : isSpecialtyCreate ? { patientId: item.patientId, title: item.title, scheduledAt: item.scheduledAt, dialysisMachineId: item.dialysisMachineId, plannedMinutes: item.plannedMinutes } : isSpecialtyStatus ? { status: item.nextStatus, expectedUpdatedAt: item.expectedUpdatedAt } : isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }) }),
+      }, isPacsSignature || examSection || isLabValidation || isImagingImage || isAdmissionDischarge || isPharmacyHandover || isSpecialtyStep || isSpecialtyStatus ? 'PATCH' : 'POST');
       const acknowledgement = result.ok ? await result.json() : null;
       const validDocument = !isPatientDocument || (typeof acknowledgement?.documentId === 'string' && /^[a-f0-9-]{36}$/i.test(acknowledgement.documentId));
-      const saved = validDocument && acknowledgement?.id === (isAlertRead ? item.alertId : isCompletion ? item.taskId : item.id);
+      const saved = validDocument && (!isPacsSignature || acknowledgement?.studyId === item.studyId) && acknowledgement?.id === (isAlertRead ? item.alertId : isCompletion ? item.taskId : item.id);
       if (revision !== sessionRevision) return;
       if (isAlertRead && (saved || result.status === 404)) {
         const state = read();
@@ -2101,6 +2148,13 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             store.writePatientHistory(state, item.patientId, history);
           }
           write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id) });
+          continue;
+        }
+        if (isPacsSignature) {
+          const copy = state.pacsSignatures;
+          write({ ...state, pending: state.pending.filter((row) => row.id !== item.id && !(row.kind === item.kind && row.studyId === item.studyId)),
+            ...(copy && { pacsSignatures: { ...copy, rows: copy.rows.filter(({ id }) => id !== item.studyId) } }),
+          });
           continue;
         }
         if (isBloodReservation) {
@@ -2306,7 +2360,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             tasks: state.tasks.some(({ id }) => id === item.id) ? state.tasks : [serverRow, ...state.tasks].slice(0, 100),
           }),
         });
-      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart || examSection || isBloodRequest || isBloodReservation || isSpecialtyCreate || isSpecialtyStatus || isSpecialtyStep || isPharmacyHandover || isStockMovement || isPatientAdmission || isAdmissionDischarge || isLabCollection || isLabResult || isLabValidation || isImagingImage || isPatientDocument) && result.status === 404)) {
+      } else if ([400, 403, 409, 422].includes(result.status) || ((isCompletion || isMessage || isCashPayment || isConsultationStart || examSection || isBloodRequest || isBloodReservation || isPacsSignature || isSpecialtyCreate || isSpecialtyStatus || isSpecialtyStep || isPharmacyHandover || isStockMovement || isPatientAdmission || isAdmissionDischarge || isLabCollection || isLabResult || isLabValidation || isImagingImage || isPatientDocument) && result.status === 404)) {
         let consultationReason;
         if (isConsultationStart) {
           const failure = await result.json().catch(() => null);
@@ -2339,6 +2393,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             : result.status === 409 ? 'Référence de transmission à vérifier'
               : 'Vérifiez les informations de la fiche'
           : isNote && result.status === 409 ? 'Vérifier le séjour dans Doclyn' : undefined;
+        if (isPacsSignature) nextDirectoryRefresh = 0;
         const state = read();
         write({ ...state, pending: state.pending.map((row) => row.id === item.id
           ? { ...row, status: 'failed', reviewReason } : row) });
@@ -2382,5 +2437,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, queueStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, queueBloodReservation, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, queueStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, queueBloodReservation, readLocalPacsSignatures, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, enqueueNursing, enqueueMessage, discardFailedMessage, markAlertRead, completeTask, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

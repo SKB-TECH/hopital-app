@@ -76,6 +76,8 @@ if (location.protocol === 'http:' && location.hostname === '127.0.0.1'
     listPatients: () => ipcRenderer.invoke('doclyn-embedded:list-patients'),
     openPatient: (id) => ipcRenderer.invoke('doclyn-embedded:open-patient', id),
     readBloodRequests: () => ipcRenderer.invoke('doclyn-embedded:read-blood-requests'),
+    readPacsSignatures: () => ipcRenderer.invoke('doclyn-embedded:read-pacs-signatures'),
+    queuePacsSignature: (id, report, version) => ipcRenderer.invoke('doclyn-embedded:queue-pacs-signature', id, report, version),
     readBloodReservations: () => ipcRenderer.invoke('doclyn-embedded:read-blood-reservations'),
     queueBloodReservation: (requestId, bagId) => ipcRenderer.invoke('doclyn-embedded:queue-blood-reservation', requestId, bagId),
     queueBloodRequest: (id, input) => ipcRenderer.invoke('doclyn-embedded:queue-blood-request', id, input),

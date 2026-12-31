@@ -1005,3 +1005,106 @@ test('prépare une demande de banque de sang seulement pour une charge payée et
   assert.deepEqual(offline.readLocalBloodRequests().pending, []);
   assert.deepEqual(offline.readLocalBloodRequests().copy.rows, []);
 });
+
+test('conserve une réservation dans SQLite et attend la confirmation du serveur', async (t) => {
+  const options = fixture(t);
+  const bag = { id: 'bag', bagNumber: 'QA-01', expiresAt: new Date(2000).toISOString() };
+  let submitted;
+  let connected = true;
+  const settings = {
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      if (!connected) throw new Error('Réseau coupé');
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/transfusions/offline-reservations')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', rows: [
+          { id: 'request', patientName: 'Patient fictif', bags: [bag, { ...bag, id: 'expired', expiresAt: new Date(1000).toISOString() }] },
+          { id: 'other', patientName: 'Autre patient fictif', bags: [bag] },
+        ],
+      });
+      if (pathname.endsWith('/transfusions')) {
+        assert.equal(request.method, 'POST');
+        submitted = JSON.parse(request.body);
+        return Response.json({ id: submitted.offlineId, transfusionId: 'confirmed' });
+      }
+      return new Response(null, { status: 403 });
+    },
+  };
+  let offline = createOfflineTasks(settings);
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  connected = false;
+  assert.throws(() => offline.queueBloodReservation('request', 'expired'));
+  offline.queueBloodReservation('request', bag.id);
+  const operationId = offline.readLocalBloodReservations().pending[0].id;
+  offline.close();
+  offline = createOfflineTasks(settings);
+  await offline.synchronize(false);
+  assert.equal(offline.readLocalBloodReservations().pending[0].id, operationId);
+  assert.equal(offline.readLocalBloodReservations().pending[0].status, 'pending');
+  assert.equal(submitted, undefined);
+  assert.throws(() => offline.queueBloodReservation('other', bag.id));
+  connected = true;
+  await offline.synchronize(false);
+  assert.equal(submitted.bloodRequestId, 'request');
+  assert.equal(submitted.offlineId, operationId);
+  assert.equal(submitted.bloodProductId, bag.id);
+  assert.equal(submitted.offlineOwnerId, 'staff');
+  assert.deepEqual(offline.readLocalBloodReservations().pending, []);
+  assert.deepEqual(offline.readLocalBloodReservations().copy.rows, []);
+});
+
+test('garde un compte rendu PACS à vérifier si sa version a changé', async (t) => {
+  const options = fixture(t);
+  let version = 1;
+  let submitted;
+  let connected = true;
+  const settings = {
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url, request) => {
+      if (!connected) throw new Error('Réseau coupé');
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/imaging-studies/offline-signatures')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital',
+        rows: [{ id: 'study', version, requestNumber: 'PACS-QA', patientName: 'Patient fictif' }],
+      });
+      if (pathname.endsWith('/imaging-studies/study/sign')) {
+        assert.equal(request.method, 'PATCH');
+        submitted = JSON.parse(request.body);
+        if (submitted.version !== version) return new Response(null, { status: 409 });
+        return Response.json({ id: submitted.offlineId, studyId: 'study' });
+      }
+      return new Response(null, { status: 403 });
+    },
+  };
+  let offline = createOfflineTasks(settings);
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  connected = false;
+  assert.throws(() => offline.queuePacsSignature('study', 'Texte', 0));
+  offline.queuePacsSignature('study', 'Premier compte rendu fictif', 1);
+  const operationId = offline.readLocalPacsSignatures().pending[0].id;
+  offline.close();
+  offline = createOfflineTasks(settings);
+  await offline.synchronize(false);
+  assert.equal(offline.readLocalPacsSignatures().pending[0].id, operationId);
+  assert.throws(() => offline.queuePacsSignature('study', 'Doublon', 1));
+  assert.equal(submitted, undefined);
+  connected = true;
+  version = 2;
+  await offline.synchronize(true);
+  assert.equal(submitted.offlineOwnerId, 'staff');
+  assert.equal(submitted.offlineId, operationId);
+  const [failed] = offline.readLocalPacsSignatures().pending;
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.finalReport, 'Premier compte rendu fictif');
+  assert.throws(() => offline.queuePacsSignature('study', 'Copie périmée', 1));
+  await offline.synchronize(false);
+  offline.queuePacsSignature('study', 'Compte rendu revu', 2);
+  await offline.synchronize(false);
+  assert.equal(submitted.finalReport, 'Compte rendu revu');
+  assert.deepEqual(offline.readLocalPacsSignatures().pending, []);
+  assert.deepEqual(offline.readLocalPacsSignatures().copy.rows, []);
+});

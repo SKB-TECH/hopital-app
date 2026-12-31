@@ -110,7 +110,7 @@ export function EmbeddedCashier() {
         </ul>
       </section>}
       <AlertDialog open={Boolean(selected)} onOpenChange={(open) => { if (!open && !saving) setSelected(undefined); }}>
-        <AlertDialogContent>
+        <AlertDialogContent data-doclyn-unsaved-input={selected ? "" : undefined}>
           <AlertDialogHeader>
             <AlertDialogTitle>Enregistrer l’encaissement en espèces</AlertDialogTitle>
             <AlertDialogDescription>

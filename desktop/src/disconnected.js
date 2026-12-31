@@ -3,7 +3,7 @@ window.hasPendingWorkspaceForms = () => pendingForms.size > 0;
 const connectionNotice = document.querySelector('#workspace-connection');
 
 document.addEventListener('input', ({ target }) => {
-  if (target.form) pendingForms.add(target.form);
+  if (target.form && target.type !== 'search') pendingForms.add(target.form);
 });
 document.addEventListener('submit', ({ target }) => pendingForms.add(target), true);
 document.addEventListener('reset', ({ target }) => pendingForms.delete(target));
@@ -14,6 +14,10 @@ window.updateWorkspaceConnection = (online) => {
     : 'Mode hors connexion';
   return {
     pending: pendingForms.size > 0,
+    staffResource: staffWorkspaceResources.has(workspaceView) ? workspaceView : undefined,
+    calendarDate: workspaceView === 'calendar' ? calendarDateFilter.value : undefined,
+    calendarView: workspaceView === 'calendar' ? calendarViewFilter.value : undefined,
+    messageThread: workspaceView === 'messages' ? activeMessageThread : undefined,
     patientId: workspaceView === 'patients' && !localPatientRecord.hidden ? selectedPatientId : undefined,
   };
 };
@@ -27,6 +31,7 @@ const workspaceNav = document.querySelector('#workspace-nav');
 const workspaceTitle = document.querySelector('#workspace-title');
 const workspaceSummary = document.querySelector('#workspace-summary');
 const workspacePanes = [...document.querySelectorAll('[data-pane]')];
+const staffWorkspaceResources = new Set(['messages', 'calendar', 'tasks']);
 let workspaceView = 'home';
 let lastWorkspace = '';
 
@@ -48,7 +53,7 @@ function workspaceEntries(state) {
   if (state.calendarEnabled) entries.push({ id: 'calendar', title: 'Calendrier' });
   if (state.messagesEnabled || state.channelsEnabled) entries.push({ id: 'messages', title: 'Messagerie' });
   if (state.alertsEnabled) entries.push({ id: 'alerts', title: 'Notifications' });
-  if (state.tables?.length || state.stockAvailable || state.bloodRequestsAvailable) entries.push({ id: 'tables', title: state.bloodRequestsAvailable ? 'Banque de sang et listes' : state.stockAvailable ? 'Stocks et listes' : 'Listes téléchargées' });
+  if (state.tables?.length || state.stockAvailable || state.bloodRequestsAvailable || state.pacsSignaturesAvailable) entries.push({ id: 'tables', title: state.bloodRequestsAvailable ? 'Banque de sang et listes' : state.pacsSignaturesAvailable ? 'Imagerie et listes' : state.stockAvailable ? 'Stocks et listes' : 'Listes téléchargées' });
   if (state.drafts?.length) entries.push({ id: 'drafts', title: 'Brouillons' });
   return entries;
 }
@@ -63,6 +68,22 @@ function showWorkspaceView(entry, focus = false) {
   }
   if (focus) workspaceTitle.focus({ preventScroll: true });
 }
+
+window.restoreStaffWorkspace = async (resource, thread, position) => {
+  if (!staffWorkspaceResources.has(resource)) return false;
+  const state = await window.doclynOffline.read();
+  const entry = workspaceEntries(state).find(({ id }) => id === resource);
+  if (!entry) return false;
+  render(state);
+  showWorkspaceView(entry, true);
+  if (resource === 'messages') restoreMessageThread(thread);
+  if (resource === 'calendar' && position) {
+    calendarDateFilter.value = position.date;
+    calendarViewFilter.value = position.view;
+    renderCalendar(state);
+  }
+  return true;
+};
 
 function renderWorkspaceNavigation(state) {
   const entries = workspaceEntries(state);
@@ -708,9 +729,26 @@ const eventStatus = document.querySelector('#event-status');
 const calendarDate = new Intl.DateTimeFormat('fr', { dateStyle: 'medium', timeStyle: 'short' });
 const calendarTaskStates = { pending: 'À transmettre', failed: 'À vérifier', 'done-pending': 'Terminée sur ce poste', DONE: 'Terminée',
   PENDING: 'À faire', IN_PROGRESS: 'En cours', IN_REVIEW: 'À relire' };
+const calendarDateFilter = document.querySelector('#calendar-date-filter');
+const calendarViewFilter = document.querySelector('#calendar-view-filter');
+const calendarClearFilter = document.querySelector('#calendar-clear-filter');
+let calendarState;
+
+function calendarRange(date, view) {
+  const start = new Date(date + 'T00:00:00');
+  if (!Number.isFinite(start.getTime())) return null;
+  if (view === 'month') start.setDate(1);
+  if (view === 'week') start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+  const end = new Date(start);
+  if (view === 'month') end.setMonth(end.getMonth() + 1);
+  else end.setDate(end.getDate() + (view === 'week' ? 7 : 1));
+  return [start, end];
+}
+
 let lastCalendar = '';
 
 function renderCalendar(state) {
+  calendarState = state;
   calendarSection.hidden = !state.calendarEnabled;
   const calendar = state.calendar;
   eventEntry.hidden = !calendar?.cached;
@@ -719,7 +757,9 @@ function renderCalendar(state) {
     eventForm.reset();
     eventStatus.textContent = '';
   }
-  const signature = JSON.stringify(calendar ?? null);
+  const dateFilter = calendarDateFilter.value;
+  const view = calendarViewFilter.value;
+  const signature = JSON.stringify([calendar, dateFilter, view]);
   if (signature === lastCalendar) return;
   lastCalendar = signature;
   calendarStatus.textContent = calendar?.cached
@@ -728,9 +768,12 @@ function renderCalendar(state) {
       : 'Aucun événement ni échéance dans le calendrier téléchargé.'
     : 'Reconnectez-vous pour mettre à jour le calendrier.';
   calendarList.replaceChildren();
+  const range = dateFilter ? calendarRange(dateFilter, view) : null;
+  let count = 0;
   for (const row of calendar?.rows ?? []) {
     const date = new Date(row.scheduledAt);
-    if (!Number.isFinite(date.getTime())) continue;
+    if (!Number.isFinite(date.getTime()) || (range && (date < range[0] || date >= range[1]))) continue;
+    count++;
     const item = document.createElement('li');
     const name = document.createElement('span');
     name.textContent = row.title;
@@ -744,7 +787,17 @@ function renderCalendar(state) {
     item.append(name, time);
     calendarList.append(item);
   }
+  if (range && !count && calendar?.cached) {
+    calendarStatus.textContent = 'Aucune entrée téléchargée pour cette période.' + (calendar.truncated ? ' La copie est partielle.' : '');
+  }
 }
+
+calendarDateFilter.addEventListener('change', () => { if (calendarState) renderCalendar(calendarState); });
+calendarViewFilter.addEventListener('change', () => { if (calendarState) renderCalendar(calendarState); });
+calendarClearFilter.addEventListener('click', () => {
+  calendarDateFilter.value = '';
+  if (calendarState) renderCalendar(calendarState);
+});
 
 eventForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -877,6 +930,23 @@ const historyContact = document.querySelector('#history-contact');
 const historyList = document.querySelector('#history-list');
 let historyRows = [];
 let lastHistory = '';
+let activeMessageThread;
+
+function restoreMessageThread(thread) {
+  if (!thread) return;
+  if (destinations.some(({ value }) => value === thread)) {
+    contactSearch.value = '';
+    renderRecipients();
+    recipient.value = thread;
+    activeMessageThread = thread;
+  }
+  if (historyRows.some(({ threadId }) => threadId === thread)) {
+    historyContact.value = thread;
+    historyPanel.open = true;
+    activeMessageThread = thread;
+    renderConversation();
+  }
+}
 
 function renderConversation() {
   historyList.replaceChildren();
@@ -921,7 +991,11 @@ function renderMessageHistory(state) {
   renderConversation();
 }
 
-historyContact.addEventListener('change', renderConversation);
+historyContact.addEventListener('change', () => {
+  activeMessageThread = historyContact.value;
+  renderConversation();
+});
+recipient.addEventListener('change', () => { activeMessageThread = recipient.value; });
 historyPanel.addEventListener('toggle', () => {
   if (historyPanel.open) historyList.scrollTop = historyList.scrollHeight;
 });

@@ -1282,7 +1282,8 @@ export default function HospitalResourceConsole() {
       <DashboardSidebar />
       <div className={`transition-[margin] duration-300 ease-out ${isCollapsed ? "lg:ml-0" : "lg:ml-[var(--workspace-sidebar-width)]"}`}>
         <DashboardNavbar />
-        <main className="p-5 lg:p-8" data-doclyn-offline-list={offlineListSupported ? "" : undefined}>
+        <main className="p-5 lg:p-8" data-doclyn-offline-list={offlineListSupported ? "" : undefined}
+          data-doclyn-unsaved-input={formOpen || operation ? "" : undefined}>
           {offlineListSupported && desktopOffline && !formOpen && !operation && !viewRow ? (
             <section className="overflow-hidden rounded-lg border border-border bg-card">
               <div className="space-y-3 border-b border-border px-5 py-4">
