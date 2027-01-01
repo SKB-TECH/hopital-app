@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+
 import { Select, SelectOption } from "@/components/ui/select";
 
 import { userErrorMessage } from "@/shared/lib/http/user-error";
@@ -254,7 +256,7 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </> : null}
           {operation.kind === "change-status" ? <>
             {form.preparedBagNumber && <p role="status" className="rounded-md border border-amber-300 bg-muted p-3 text-sm">
-              Délivrance préparée sur ce poste pour la poche {form.preparedBagNumber}. Vérifiez la poche avant de confirmer.
+              {form.preparedTransfusionStatus === "ADMINISTERED" ? "Administration préparée" : "Délivrance préparée"} sur ce poste pour la poche {form.preparedBagNumber}. Vérifiez la poche avant de confirmer.
             </p>}
             <div className="border border-border bg-muted/55 p-4">
               <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Statut actuel</p>
@@ -279,7 +281,28 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             <p className="mt-2 text-sm">{operation.row?.message}</p>
             <p className="mt-3 text-sm text-muted-foreground">Confirmez que vous avez pris connaissance de cette alerte.</p>
           </div> : null}
-          {operation.kind === "sign-imaging-study" ? <TextAreaField label="Compte rendu à signer" value={form.finalReport} onChange={(value) => setForm({ ...form, finalReport: value })} /> : null}
+          {operation.kind === "sign-imaging-study" ? <>
+            {form.rejectedPacsReport && (
+              <details className="space-y-2 rounded-md border border-border p-3 text-sm">
+                <summary className="cursor-pointer font-medium">Comparer avec la saisie locale refusée</summary>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <p className="font-medium">Version actuelle</p>
+                    <p className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{operation.row?.finalReport || "Aucun texte dans la version actuelle."}</p>
+                  </div>
+                  <div>
+                    <p className="font-medium">Saisie locale refusée</p>
+                    <p className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{form.rejectedPacsReport.finalReport}</p>
+                  </div>
+                </div>
+                <Button type="button" variant="outline" size="sm" disabled={posting}
+                  onClick={() => setForm({ ...form, finalReport: form.rejectedPacsReport.finalReport, reusedPacsReportId: form.rejectedPacsReport.id })}>
+                  Reprendre le texte local
+                </Button>
+              </details>
+            )}
+            <TextAreaField label="Compte rendu à signer" value={form.finalReport} onChange={(value) => setForm({ ...form, finalReport: value })} />
+          </> : null}
           {operation.kind === "validate-lab" ? <p className="border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800">Confirmer la validation biologique de ce résultat. Cette action engage le validateur.</p> : null}
           {operation.kind === "receive-purchase-order" && <div className="space-y-3">
             <p className="text-sm text-muted-foreground">Saisissez les quantités livrées aujourd’hui. Laissez les lignes non livrées vides.</p>

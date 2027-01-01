@@ -818,11 +818,17 @@ export default function HospitalResourceConsole() {
             ? { ...current, ...scan, administeredAt: scan.administeredAt || current.administeredAt, resumedScan: true } : current);
         }).catch(() => {});
     }
-    if (kind === "change-status" && selected.endpoint === "/blood-bank/transfusions"
-      && row?.status === "ORDERED" && user?.id && Number.isSafeInteger(row.version)) {
-      void getDesktopDraftBridge()?.readBloodDeliveryDraft?.({ userId: user.id, id: row.id, version: row.version })
+    if (kind === "sign-imaging-study" && user?.id && row?.id && Number.isSafeInteger(row.version)) {
+      void getDesktopDraftBridge()?.readRejectedPacsReport?.({ userId: user.id, studyId: row.id, version: row.version })
         .then((draft) => {
-          if (draft) setOperationForm((current) => current === initial ? { ...current, preparedBagNumber: draft.bagNumber } : current);
+          if (draft) setOperationForm((current) => current === initial ? { ...current, rejectedPacsReport: draft } : current);
+        }).catch(() => {});
+    }
+    if (kind === "change-status" && selected.endpoint === "/blood-bank/transfusions"
+      && ["ORDERED", "ISSUED"].includes(row?.status) && user?.id && Number.isSafeInteger(row.version)) {
+      void getDesktopDraftBridge()?.readBloodTransfusionDraft?.({ userId: user.id, id: row.id, version: row.version })
+        .then((draft) => {
+          if (draft) setOperationForm((current) => current === initial ? { ...current, preparedBagNumber: draft.bagNumber, preparedTransfusionStatus: draft.nextStatus } : current);
         }).catch(() => {});
     }
   };
@@ -931,7 +937,24 @@ export default function HospitalResourceConsole() {
         toast.success("Alerte critique acquittée.");
       }
       if (operation.kind === "sign-imaging-study" && operation.row?.id) {
-        await api.patch(`/diagnostics/imaging-studies/${operation.row.id}/sign`, { finalReport: operationForm.finalReport.trim() });
+        const report = operationForm.finalReport.trim();
+        const previousId = operationForm.reusedPacsReportId;
+        const queued = user?.id && await getDesktopDraftBridge()?.queuePacsSignature?.({
+          userId: user.id, id: operation.row.id, version: operation.row.version, report, previousId,
+        });
+        if (queued) {
+          setOperation(null);
+          toast.success("Compte rendu conservé sur ce poste. La signature attend la confirmation du serveur.");
+          return;
+        }
+        await api.patch(`/diagnostics/imaging-studies/${operation.row.id}/sign`, {
+          finalReport: report, ...(previousId && { version: operation.row.version }),
+        });
+        if (previousId && user?.id) {
+          void getDesktopDraftBridge()?.clearRejectedPacsReport?.({
+            userId: user.id, id: previousId, studyId: operation.row.id,
+          }).catch(() => {});
+        }
         toast.success("Compte rendu d’imagerie signé.");
       }
       if (operation.kind === "validate-lab" && operation.row?.id) {
@@ -1089,15 +1112,17 @@ export default function HospitalResourceConsole() {
         const payload: Record<string, any> = { [statusField]: operationForm.status };
         if (operation.endpoint === "/nursing/medications" && operationForm.administeredAt) payload.administeredAt = operationForm.administeredAt;
         if ((operation.endpoint === "/blood-bank/transfusions" || Object.prototype.hasOwnProperty.call(operation.row, "notes")) && operationForm.notes) payload.notes = operationForm.notes;
-        const delivery = operation.endpoint === "/blood-bank/transfusions" && operationForm.status === "ISSUED"
+        const transfusionDraft = operation.endpoint === "/blood-bank/transfusions"
+          && operationForm.status === operationForm.preparedTransfusionStatus
+          && ["ISSUED", "ADMINISTERED"].includes(operationForm.status)
           && operationForm.preparedBagNumber && user?.id && Number.isSafeInteger(operation.row.version)
           ? { userId: user.id, id: operation.row.id, version: operation.row.version } : undefined;
-        if (delivery) {
-          payload.expectedVersion = delivery.version;
+        if (transfusionDraft) {
+          payload.expectedVersion = transfusionDraft.version;
           payload.preparedBagNumber = operationForm.preparedBagNumber;
         }
         await api.patch(`${operation.endpoint}/${operation.row.id}`, payload);
-        if (delivery) void getDesktopDraftBridge()?.clearBloodDeliveryDraft?.(delivery).catch(() => {});
+        if (transfusionDraft) void getDesktopDraftBridge()?.clearBloodTransfusionDraft?.(transfusionDraft).catch(() => {});
         toast.success("Statut mis à jour.");
       }
       if (operation.kind === "receive-purchase-order" && operation.row?.id) {
@@ -1419,6 +1444,8 @@ export default function HospitalResourceConsole() {
               }} />}
           {selected.endpoint === "/blood-bank/transfusions" && canAccessSelected && user?.id &&
             <OfflineOperationReview resource="blood-transfusions" key={user.id} userId={user.id} />}
+          {selected.endpoint === "/diagnostics/imaging-studies" && canAccessSelected && user?.id &&
+            <OfflineOperationReview resource="pacs-signatures" key={user.id} userId={user.id} />}
           {module.key === "consultations" && canAccessSelected && user?.id && <OfflineConsultationNotice userId={user.id} />}
 
           <div className="space-y-6">
@@ -2846,8 +2873,11 @@ type OfflineDraftTarget = { userId: string; key: string };
 function getDesktopDraftBridge() {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { doclynDesktop?: {
-    readBloodDeliveryDraft?(input: { userId: string; id: string; version: number }): Promise<{ bagNumber: string; savedAt: number } | null>;
-    clearBloodDeliveryDraft?(input: { userId: string; id: string; version: number }): Promise<void>;
+    readRejectedPacsReport?(input: { userId: string; studyId: string; version: number }): Promise<{ id: string; finalReport: string } | null>;
+    clearRejectedPacsReport?(input: { userId: string; studyId: string; id: string }): Promise<void>;
+    queuePacsSignature?(input: { userId: string; id: string; version: number; report: string; previousId?: string }): Promise<boolean>;
+    readBloodTransfusionDraft?(input: { userId: string; id: string; version: number }): Promise<{ bagNumber: string; savedAt: number; nextStatus: "ISSUED" | "ADMINISTERED" } | null>;
+    clearBloodTransfusionDraft?(input: { userId: string; id: string; version: number }): Promise<void>;
     queueBloodCancellation?(input: { userId: string; id: string; version: number; reason: string }): Promise<boolean>;
     saveMedicationScan?(input: MedicationScanTarget & { form: Record<string, unknown> }): Promise<boolean>;
     readMedicationScan?(input: MedicationScanTarget): Promise<Record<string, string> | null>;

@@ -1157,22 +1157,50 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (!state || now() >= state.verifiedUntil) return null;
     const snapshot = state.pacsSignatures;
     const pending = state.pending.filter(({ kind }) => kind === 'pacs-signature')
-      .map(({ id, studyId, version, patientName, requestNumber, status, finalReport }) =>
-        ({ id, studyId, version, patientName, requestNumber, status, finalReport }));
+      .map(({ id, studyId, version, patientName, requestNumber, status, finalReport, reviewReason }) =>
+        ({ id, studyId, version, patientName, requestNumber, status, finalReport, reviewReason }));
     const copy = now() < snapshot?.verifiedUntil ? {
       ...snapshot, rows: snapshot.rows.filter((row) => !pending.some((item) => item.studyId === row.id && (item.status === 'pending' || item.version === row.version))),
     } : null;
     return copy || pending.length ? { copy, pending } : null;
   }
 
-  function queuePacsSignature(studyId, finalReport, version) {
+  function readPacsSignatureOperations(userId) {
+    const state = read();
+    if (!state || state.ownerId !== userId || now() >= state.verifiedUntil) return [];
+    return state.pending.filter(({ kind }) => kind === 'pacs-signature')
+      .map(({ id, kind, requestNumber, status, reviewReason }) => ({ id, kind, requestNumber, status, reviewReason }));
+  }
+
+  function readRejectedPacsReport(studyId, version, userId) {
+    const state = read();
+    const copy = state?.pacsSignatures;
+    if (!state || state.ownerId !== userId || now() >= state.verifiedUntil || !(now() < copy?.verifiedUntil)
+      || !copy.rows.some((row) => row.id === studyId && row.version === version)) return null;
+    const item = state.pending.findLast((row) => row.kind === 'pacs-signature' && row.studyId === studyId
+      && row.version <= version && row.status === 'failed');
+    return item ? { id: item.id, finalReport: item.finalReport } : null;
+  }
+
+  function clearRejectedPacsReport(id, studyId, userId) {
+    const state = read();
+    if (!state || state.ownerId !== userId || now() >= state.verifiedUntil) return;
+    const remaining = state.pending.filter((row) =>
+      row.id !== id || row.studyId !== studyId || row.kind !== 'pacs-signature' || row.status !== 'failed',
+    );
+    if (remaining.length !== state.pending.length) write({ ...state, pending: remaining });
+  }
+
+  function queuePacsSignature(studyId, finalReport, version, userId, previousId) {
     const state = read();
     const study = readLocalPacsSignatures()?.copy?.rows.find(({ id }) => id === studyId);
-    if (!study || version !== study.version || state.pending.length >= 200
+    const previous = previousId && readRejectedPacsReport(studyId, version, userId);
+    if (!study || (userId !== undefined && state.ownerId !== userId) || version !== study.version
+      || (previousId ? previous?.id !== previousId : state.pending.length >= 200)
       || typeof finalReport !== 'string' || !finalReport.trim() || finalReport.length > 50000) {
       throw new Error('Le compte rendu a changé ou n’est plus disponible dans la copie locale.');
     }
-    write({ ...state, pending: [...state.pending, {
+    write({ ...state, pending: [...state.pending.filter(({ id }) => id !== previousId), {
       id: randomUUID(), kind: 'pacs-signature', status: 'pending', studyId, version: study.version,
       patientName: study.patientName, requestNumber: study.requestNumber, finalReport: finalReport.trim(),
     }] });
@@ -1209,7 +1237,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     })).filter((row) => row.bags.length),
     confirmed: (snapshot.confirmed ?? []).map((row) => ({ ...row, cancellationStatus: cancellations.findLast((item) =>
       item.transfusionId === row.id && (item.status === 'pending' || item.version === row.version))?.status,
-      deliveryPrepared: Boolean(readBloodDeliveryDraft(row.id, row.version, state.ownerId, state)),
+      transfusionPrepared: Boolean(readBloodTransfusionDraft(row.id, row.version, state.ownerId, state)),
     })),
     } : null;
     const cancellationReviews = cancellations.filter(({ status }) => status === 'failed')
@@ -1217,36 +1245,38 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return copy || pending.length || cancellations.length ? { copy, pending, cancellationReviews } : null;
   }
 
-  function readBloodDeliveryDraft(id, version, userId, state = read()) {
+  function readBloodTransfusionDraft(id, version, userId, state = read()) {
     const copy = state?.bloodReservations;
     if (!state || state.ownerId !== userId || now() >= state.verifiedUntil || !copy?.canCancel || !(now() < copy.verifiedUntil)
       || !Number.isSafeInteger(version) || version < 1
       || state.pending.some((row) => row.kind === 'blood-reservation-cancellation' && row.transfusionId === id && row.status === 'pending')) return null;
-    const row = copy.confirmed?.find((item) => item.id === id && item.version === version && item.status === 'ORDERED');
+    const row = copy.confirmed?.find((item) => item.id === id && item.version === version && ['ORDERED', 'ISSUED'].includes(item.status));
     if (!row || !(Date.parse(row.expiresAt) > now())) return null;
+    const nextStatus = row.status === 'ORDERED' ? 'ISSUED' : 'ADMINISTERED';
     const draft = (state.bloodDeliveryDrafts ?? []).find((item) => item.id === id && item.version === version
-      && item.bagNumber === row.bagNumber && now() - item.savedAt < lease);
-    return draft ? { bagNumber: draft.bagNumber, savedAt: draft.savedAt } : null;
+      && (item.nextStatus ?? 'ISSUED') === nextStatus && item.bagNumber === row.bagNumber && now() - item.savedAt < lease);
+    return draft ? { bagNumber: draft.bagNumber, savedAt: draft.savedAt, nextStatus } : null;
   }
 
-  function saveBloodDeliveryDraft(id, version, value, userId) {
+  function saveBloodTransfusionDraft(id, version, value, userId) {
     const state = read();
     const copy = readLocalBloodReservations()?.copy;
     const row = copy?.confirmed.find((item) => item.id === id);
     const bagNumber = typeof value === 'string' ? value.trim() : '';
     if (!copy?.canCancel || (userId !== undefined && state.ownerId !== userId)
-      || row?.status !== 'ORDERED' || row.version !== version || !Number.isSafeInteger(version) || version < 1
+      || !['ORDERED', 'ISSUED'].includes(row?.status) || row.version !== version || !Number.isSafeInteger(version) || version < 1
       || row.cancellationStatus || row.needsRefresh || !(Date.parse(row.expiresAt) > now())
       || !bagNumber || bagNumber.length > 200 || row.bagNumber !== bagNumber) {
       throw new Error('Vérifiez le numéro de la poche réservée et sa disponibilité dans la copie locale.');
     }
+    const nextStatus = row.status === 'ORDERED' ? 'ISSUED' : 'ADMINISTERED';
     const savedAt = now();
     const drafts = (state.bloodDeliveryDrafts ?? []).filter((draft) => draft.id !== id && savedAt - draft.savedAt < lease);
-    write({ ...state, bloodDeliveryDrafts: [{ id, version, bagNumber, savedAt }, ...drafts].slice(0, 100) });
+    write({ ...state, bloodDeliveryDrafts: [{ id, version, nextStatus, bagNumber, savedAt }, ...drafts].slice(0, 100) });
     return readLocalBloodReservations();
   }
 
-  function clearBloodDeliveryDraft(id, version, userId) {
+  function clearBloodTransfusionDraft(id, version, userId) {
     const state = read();
     if (state?.ownerId !== userId || !(now() < state.verifiedUntil)) return;
     const drafts = state.bloodDeliveryDrafts ?? [];
@@ -2848,7 +2878,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         }
         continue;
       }
-      if (item.status === 'failed' && (!retry || appointmentChanges.includes(item.kind) || ['stock-movement', 'walk-in-arrival', 'waiting-room-start', 'waiting-room-close', 'nursing-task-completion', 'nursing-handover-draft', 'nursing-handover-signature', 'blood-reservation-cancellation'].includes(item.kind) || specialtyOperations.includes(item.kind))) continue;
+      if (item.status === 'failed' && (!retry || appointmentChanges.includes(item.kind) || ['stock-movement', 'walk-in-arrival', 'waiting-room-start', 'waiting-room-close', 'nursing-task-completion', 'nursing-handover-draft', 'nursing-handover-signature', 'blood-reservation-cancellation', 'pacs-signature'].includes(item.kind) || specialtyOperations.includes(item.kind))) continue;
       const isNursingHandoverSignature = item.kind === 'nursing-handover-signature';
       const isNursingHandover = item.kind === 'nursing-handover-draft';
       const isNursingTask = item.kind === 'nursing-task-completion';
@@ -3360,7 +3390,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             ? 'Votre compte ne dispose plus des droits requis pour cette demande.'
             : 'Vérifiez la demande et son paiement dans Consultations.');
         }
-        const reviewReason = isBloodReservationCancellation
+        const reviewReason = isPacsSignature
+          ? result.status === 403 ? 'Vos droits de signature ont changé.'
+            : result.status === 404 ? 'Cette étude n’est plus disponible.'
+              : result.status === 409 ? 'Le compte rendu a changé depuis la préparation de la signature.'
+                : 'Le serveur a refusé cette signature.'
+          : isBloodReservationCancellation
           ? result.status === 403 ? 'Vos droits d’annulation ont changé.'
             : result.status === 404 ? 'La réservation est devenue indisponible.'
               : 'Vérifiez la réservation, l’état de la poche et la situation de caisse.'
@@ -3506,5 +3541,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodDeliveryDraft, readBloodDeliveryDraft, clearBloodDeliveryDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, clearRejectedPacsReport, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

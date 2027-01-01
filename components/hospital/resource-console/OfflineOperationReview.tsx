@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 
-type Review = { id: string; kind: "waiting-room-start" | "waiting-room-close" | "nursing-task-completion" | "blood-reservation-cancellation"; queueNumber?: string; bagNumber?: string; status?: string; executedAt?: string; reviewReason?: string };
+type Review = { id: string; kind: "waiting-room-start" | "waiting-room-close" | "nursing-task-completion" | "blood-reservation-cancellation" | "pacs-signature"; requestNumber?: string; queueNumber?: string; bagNumber?: string; status?: string; executedAt?: string; reviewReason?: string };
 type ReviewBridge = {
+  pacsSignatureOperations?: (userId: string) => Promise<Review[]>;
   bloodCancellationOperations?: (userId: string) => Promise<Review[]>;
   dismissBloodCancellationReview?: (input: { userId: string; id: string }) => Promise<Review[]>;
   nursingTaskReviews?: (userId: string) => Promise<Review[]>;
@@ -17,7 +18,8 @@ function getBridge() {
   return (window as Window & { doclynDesktop?: ReviewBridge }).doclynDesktop;
 }
 
-export function OfflineOperationReview({ userId, resource }: { userId: string; resource: "waiting-room" | "nursing-tasks" | "blood-transfusions" }) {
+export function OfflineOperationReview({ userId, resource }: { userId: string; resource: "waiting-room" | "nursing-tasks" | "blood-transfusions" | "pacs-signatures" }) {
+  const pacs = resource === "pacs-signatures";
   const blood = resource === "blood-transfusions";
   const nursing = resource === "nursing-tasks";
   const [rows, setRows] = useState<Review[]>([]);
@@ -26,7 +28,7 @@ export function OfflineOperationReview({ userId, resource }: { userId: string; r
 
   useEffect(() => {
     const bridge = getBridge();
-    const read = blood ? bridge?.bloodCancellationOperations : nursing ? bridge?.nursingTaskReviews : bridge?.waitingRoomReview;
+    const read = pacs ? bridge?.pacsSignatureOperations : blood ? bridge?.bloodCancellationOperations : nursing ? bridge?.nursingTaskReviews : bridge?.waitingRoomReview;
     if (!read || busyId) return;
     let active = true;
     async function refresh() {
@@ -36,7 +38,7 @@ export function OfflineOperationReview({ userId, resource }: { userId: string; r
     void refresh();
     const timer = window.setInterval(refresh, 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [userId, busyId, blood, nursing]);
+  }, [userId, busyId, pacs, blood, nursing]);
 
   async function dismiss(id: string) {
     const bridge = getBridge();
@@ -54,22 +56,33 @@ export function OfflineOperationReview({ userId, resource }: { userId: string; r
   }
 
   if (!rows.length) return null;
+  const title = pacs ? "Signatures PACS préparées hors connexion"
+    : blood ? "Annulations préparées hors connexion" : "Actions hors connexion à vérifier";
+  const label = ({ kind, status }: Review) => {
+    if (kind === "pacs-signature") return status === "pending" ? "Signature à synchroniser" : "Signature refusée";
+    if (kind === "blood-reservation-cancellation") return status === "pending" ? "Annulation à synchroniser" : "Annulation refusée";
+    if (kind === "nursing-task-completion") return "Mise à jour refusée";
+    return kind === "waiting-room-start" ? "Prise en charge refusée" : "Clôture refusée";
+  };
   return (
-    <section className="mb-5 rounded-lg border border-amber-300 bg-card p-4" aria-label={blood ? "Annulations préparées hors connexion" : "Actions hors connexion à vérifier"}>
-      <h2 className="font-semibold">{blood ? "Annulations préparées hors connexion" : "Actions hors connexion à vérifier"}</h2>
+    <section className="mb-5 rounded-lg border border-amber-300 bg-card p-4" aria-label={title}>
+      <h2 className="font-semibold">{title}</h2>
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
       <ul className="mt-2 divide-y divide-border text-sm">
-        {rows.map(({ id, kind, queueNumber, bagNumber, status, executedAt, reviewReason }) => (
-          <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <div>
-              <p className="font-medium">{[kind === "blood-reservation-cancellation" ? (status === "pending" ? "Annulation à synchroniser" : "Annulation refusée") : kind === "nursing-task-completion" ? "Mise à jour refusée" : kind === "waiting-room-start" ? "Prise en charge refusée" : "Clôture refusée", queueNumber, bagNumber && `Poche ${bagNumber}`, executedAt && new Date(executedAt).toLocaleString("fr")].filter(Boolean).join(" · ")}</p>
-              <p className="text-muted-foreground">{reviewReason}</p>
-            </div>
-            {status !== "pending" && <Button type="button" variant="outline" size="sm" disabled={Boolean(busyId)} onClick={() => void dismiss(id)}>
-              Marquer comme lu
-            </Button>}
-          </li>
-        ))}
+        {rows.map((row) => {
+          const { id, requestNumber, queueNumber, bagNumber, status, executedAt, reviewReason } = row;
+          return (
+            <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <div>
+                <p className="font-medium">{[label(row), requestNumber && `Demande ${requestNumber}`, queueNumber, bagNumber && `Poche ${bagNumber}`, executedAt && new Date(executedAt).toLocaleString("fr")].filter(Boolean).join(" · ")}</p>
+                <p className="text-muted-foreground">{reviewReason}</p>
+              </div>
+              {!pacs && status !== "pending" && <Button type="button" variant="outline" size="sm" disabled={Boolean(busyId)} onClick={() => void dismiss(id)}>
+                Marquer comme lu
+              </Button>}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

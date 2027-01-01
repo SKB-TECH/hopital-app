@@ -7,7 +7,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 type Bag = { id: string; bagNumber: string; expiresAt: string };
 type Request = { id: string; patientName: string; medicalRecordNumber: string; bags: Bag[] };
 type Confirmed = {
-  id: string; version: number; status: "ORDERED" | "ISSUED"; cancellationStatus?: string; needsRefresh?: boolean; deliveryPrepared?: boolean; patientName: string; medicalRecordNumber: string;
+  id: string; version: number; status: "ORDERED" | "ISSUED"; cancellationStatus?: string; needsRefresh?: boolean; transfusionPrepared?: boolean; patientName: string; medicalRecordNumber: string;
   bagNumber: string; expiresAt: string; issuedAt?: string;
 };
 type Queue = {
@@ -20,7 +20,7 @@ function bridge() {
   return (window as Window & { doclynEmbedded?: {
     readBloodReservations(): Promise<Queue | null>;
     queueBloodReservation(requestId: string, bagId: string): Promise<Queue>;
-    saveBloodDeliveryDraft?(id: string, version: number, bagNumber: string): Promise<Queue>;
+    saveBloodTransfusionDraft?(id: string, version: number, bagNumber: string): Promise<Queue>;
     dismissBloodCancellationReview?(id: string): Promise<Queue | null>;
     queueBloodReservationCancellation?(id: string, version: number, reason: string): Promise<Queue>;
   } }).doclynEmbedded;
@@ -31,7 +31,7 @@ export function EmbeddedBloodReservations() {
   const [selected, setSelected] = useState<{ request: Request; bag: Bag }>();
   const [cancelling, setCancelling] = useState<Confirmed>();
   const [reason, setReason] = useState("");
-  const [delivery, setDelivery] = useState<Confirmed>();
+  const [preparation, setPreparation] = useState<Confirmed>();
   const [bagNumber, setBagNumber] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -92,14 +92,14 @@ export function EmbeddedBloodReservations() {
     }
   }
 
-  async function prepareDelivery() {
-    const saveDraft = bridge()?.saveBloodDeliveryDraft;
-    if (!saveDraft || !delivery || !bagNumber.trim() || saving) return;
+  async function prepareTransfusion() {
+    const saveDraft = bridge()?.saveBloodTransfusionDraft;
+    if (!saveDraft || !preparation || !bagNumber.trim() || saving) return;
     setSaving(true);
     setError("");
     try {
-      setQueue(await saveDraft(delivery.id, delivery.version, bagNumber));
-      setDelivery(undefined);
+      setQueue(await saveDraft(preparation.id, preparation.version, bagNumber));
+      setPreparation(undefined);
     } catch {
       setError("Vérifiez que le numéro saisi correspond à la poche réservée.");
     } finally {
@@ -107,7 +107,7 @@ export function EmbeddedBloodReservations() {
     }
   }
 
-  if (!queue && !selected && !cancelling && !delivery) return null;
+  if (!queue && !selected && !cancelling && !preparation) return null;
   return <section className="space-y-3 rounded-lg border border-border bg-card p-4">
     <h2 className="font-semibold">Banque de sang · Réservations</h2>
     {queue?.copy && <p className="text-sm text-muted-foreground">
@@ -128,7 +128,7 @@ export function EmbeddedBloodReservations() {
     {queue?.copy?.confirmed && <div className="space-y-2 border-t border-border pt-4">
       <h3 className="font-semibold">Réservations confirmées et poches délivrées</h3>
       <p className="text-sm text-muted-foreground">
-        La délivrance et l’administration nécessitent une connexion.
+        La confirmation de la délivrance ou de l’administration nécessite une connexion.
         {queue.copy.confirmedTruncated && " La copie est partielle."}
       </p>
       {queue.copy.confirmed.length ? <ul className="divide-y divide-border">
@@ -145,11 +145,11 @@ export function EmbeddedBloodReservations() {
               {row.cancellationStatus === "pending" ? "Annulation à synchroniser"
                 : row.cancellationStatus === "failed" ? "Annulation refusée" : row.status === "ISSUED" ? "Délivrée" : "Réservée"}
             </span>
-            {row.deliveryPrepared && <span className="text-xs font-medium text-muted-foreground">Délivrance préparée</span>}
-            {queue.copy?.canCancel && row.status === "ORDERED" && !row.deliveryPrepared && !row.cancellationStatus
+            {row.transfusionPrepared && <span className="text-xs font-medium text-muted-foreground">{row.status === "ISSUED" ? "Administration préparée" : "Délivrance préparée"}</span>}
+            {queue.copy?.canCancel && !row.transfusionPrepared && !row.cancellationStatus
               && !row.needsRefresh && Number.isSafeInteger(row.version) && Date.parse(row.expiresAt) > Date.now() &&
-              <Button size="sm" variant="outline" onClick={() => { setError(""); setBagNumber(""); setDelivery(row); }}>
-                Préparer la délivrance
+              <Button size="sm" variant="outline" onClick={() => { setError(""); setBagNumber(""); setPreparation(row); }}>
+                {row.status === "ISSUED" ? "Préparer l’administration" : "Préparer la délivrance"}
               </Button>}
             {queue.copy?.canCancel && row.status === "ORDERED" && !row.cancellationStatus && !row.needsRefresh && Number.isSafeInteger(row.version) &&
               <Button size="sm" variant="outline" onClick={() => { setError(""); setReason(""); setCancelling(row); }}>
@@ -159,17 +159,17 @@ export function EmbeddedBloodReservations() {
         </li>)}
       </ul> : <p className="text-sm text-muted-foreground">Aucune réservation confirmée dans cette copie.</p>}
     </div>}
-    {error && !selected && !cancelling && !delivery && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {error && !selected && !cancelling && !preparation && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {queue?.cancellationReviews?.map((review) => <div key={review.id} className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm text-destructive">Poche {review.bagNumber} · {review.reviewReason}</p>
       <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => void dismissCancellation(review.id)}>Marquer comme lu</Button>
     </div>)}
-    <AlertDialog open={Boolean(delivery)}>
-      <AlertDialogContent data-doclyn-unsaved-input={delivery ? "" : undefined}>
+    <AlertDialog open={Boolean(preparation)}>
+      <AlertDialogContent data-doclyn-unsaved-input={preparation ? "" : undefined}>
         <AlertDialogHeader>
-          <AlertDialogTitle>Préparer la délivrance</AlertDialogTitle>
+          <AlertDialogTitle>{preparation?.status === "ISSUED" ? "Préparer l’administration" : "Préparer la délivrance"}</AlertDialogTitle>
           <AlertDialogDescription>
-            Poche réservée {delivery?.bagNumber}. La délivrance sera confirmée dans Doclyn après reconnexion.
+            Poche {preparation?.bagNumber}. Retrouvez cette préparation dans Doclyn à la reconnexion pour confirmer l’action.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <label className="grid gap-2 text-sm">
@@ -179,8 +179,8 @@ export function EmbeddedBloodReservations() {
         </label>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <AlertDialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => setDelivery(undefined)}>Fermer</Button>
-          <Button type="button" disabled={saving || !bagNumber.trim()} onClick={() => void prepareDelivery()}>Enregistrer sur ce poste</Button>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => setPreparation(undefined)}>Fermer</Button>
+          <Button type="button" disabled={saving || !bagNumber.trim()} onClick={() => void prepareTransfusion()}>Enregistrer sur ce poste</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

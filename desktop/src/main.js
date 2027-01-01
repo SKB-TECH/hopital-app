@@ -194,7 +194,7 @@ function createWindow() {
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
     'read-pacs-signatures': ['lists', () => offline.readLocalPacsSignatures()],
     'queue-pacs-signature': ['lists', (_view, id, report, version) => offline.queuePacsSignature(id, report, version)],
-    'save-blood-delivery-draft': ['lists', (_view, id, version, bagNumber) => offline.saveBloodDeliveryDraft(id, version, bagNumber)],
+    'save-blood-transfusion-draft': ['lists', (_view, id, version, bagNumber) => offline.saveBloodTransfusionDraft(id, version, bagNumber)],
     'dismiss-blood-cancellation-review': ['lists', (_view, id) => offline.dismissBloodCancellationReview(id)],
     'queue-blood-reservation-cancellation': ['lists', (_view, id, version, reason) => offline.queueBloodReservationCancellation(id, version, reason)],
     'read-blood-reservations': ['lists', () => offline.readLocalBloodReservations()],
@@ -334,20 +334,49 @@ function createWindow() {
   ipcMain.handle('doclyn-portal:clear-medication-scan', (event, input) => {
     if (medicationScanTarget(event, input)) offline.clearNursingMedicationScan(input.id, input.version, input.userId);
   });
+  function isPortalPacsStudies(event) {
+    assertPortalSender(event);
+    const { pathname, searchParams } = new URL(event.senderFrame.url);
+    return /^\/(?:fr|en)\/hospital\/technical-platform\/?$/.test(pathname) && searchParams.get('resource') === 'imaging-studies';
+  }
+  ipcMain.handle('doclyn-portal:pacs-signatures', (event, userId) =>
+    isPortalPacsStudies(event) && typeof userId === 'string' ? offline.readPacsSignatureOperations(userId) : []);
+  ipcMain.handle('doclyn-portal:queue-pacs-signature', (event, input) => {
+    if (!isPortalPacsStudies(event) || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) throw new Error('Ouvrez l’étude PACS à signer.');
+    if (portalAvailable && net.isOnline()) return false;
+    if (input.previousId !== undefined && (typeof input.previousId !== 'string' || !patientIdFormat.test(input.previousId))) {
+      throw new Error('Référence du compte rendu local invalide.');
+    }
+    offline.queuePacsSignature(input.id, input.report, input.version, input.userId, input.previousId);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:read-rejected-pacs-report', (event, input) => {
+    if (!isPortalPacsStudies(event) || typeof input?.userId !== 'string' || typeof input.studyId !== 'string'
+      || !patientIdFormat.test(input.studyId) || !Number.isSafeInteger(input.version)) return null;
+    return offline.readRejectedPacsReport(input.studyId, input.version, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:clear-rejected-pacs-report', (event, input) => {
+    if (isPortalPacsStudies(event) && typeof input?.userId === 'string'
+      && typeof input.studyId === 'string' && patientIdFormat.test(input.studyId)
+      && typeof input.id === 'string' && patientIdFormat.test(input.id)) {
+      offline.clearRejectedPacsReport(input.id, input.studyId, input.userId);
+    }
+  });
   function isPortalTransfusions(event) {
     assertPortalSender(event);
     const { pathname, searchParams } = new URL(event.senderFrame.url);
     return /^\/(?:fr|en)\/hospital\/blood-bank\/?$/.test(pathname) && searchParams.get('resource') === 'transfusions';
   }
-  function bloodDeliveryTarget(event, input) {
+  function bloodTransfusionTarget(event, input) {
     return isPortalTransfusions(event) && typeof input?.userId === 'string'
       && typeof input.id === 'string' && patientIdFormat.test(input.id)
       && Number.isSafeInteger(input.version) && input.version > 0;
   }
-  ipcMain.handle('doclyn-portal:read-blood-delivery-draft', (event, input) => bloodDeliveryTarget(event, input)
-    ? offline.readBloodDeliveryDraft(input.id, input.version, input.userId) : null);
-  ipcMain.handle('doclyn-portal:clear-blood-delivery-draft', (event, input) => {
-    if (bloodDeliveryTarget(event, input)) offline.clearBloodDeliveryDraft(input.id, input.version, input.userId);
+  ipcMain.handle('doclyn-portal:read-blood-transfusion-draft', (event, input) => bloodTransfusionTarget(event, input)
+    ? offline.readBloodTransfusionDraft(input.id, input.version, input.userId) : null);
+  ipcMain.handle('doclyn-portal:clear-blood-transfusion-draft', (event, input) => {
+    if (bloodTransfusionTarget(event, input)) offline.clearBloodTransfusionDraft(input.id, input.version, input.userId);
   });
   ipcMain.handle('doclyn-portal:blood-cancellations', (event, userId) =>
     isPortalTransfusions(event) && typeof userId === 'string' ? offline.readBloodCancellationOperations(userId) : []);
@@ -941,12 +970,16 @@ function createWindow() {
     offline.close();
     cookies.removeListener('changed', onCookieChanged);
     ipcMain.removeHandler('doclyn-portal:status');
+    ipcMain.removeHandler('doclyn-portal:pacs-signatures');
+    ipcMain.removeHandler('doclyn-portal:read-rejected-pacs-report');
+    ipcMain.removeHandler('doclyn-portal:clear-rejected-pacs-report');
+    ipcMain.removeHandler('doclyn-portal:queue-pacs-signature');
     ipcMain.removeHandler('doclyn-portal:save-medication-scan');
     ipcMain.removeHandler('doclyn-portal:read-medication-scan');
     ipcMain.removeHandler('doclyn-portal:clear-medication-scan');
     ipcMain.removeHandler('doclyn-portal:blood-cancellations');
-    ipcMain.removeHandler('doclyn-portal:read-blood-delivery-draft');
-    ipcMain.removeHandler('doclyn-portal:clear-blood-delivery-draft');
+    ipcMain.removeHandler('doclyn-portal:read-blood-transfusion-draft');
+    ipcMain.removeHandler('doclyn-portal:clear-blood-transfusion-draft');
     ipcMain.removeHandler('doclyn-portal:dismiss-blood-cancellation-review');
     ipcMain.removeHandler('doclyn-portal:queue-blood-cancellation');
     ipcMain.removeHandler('doclyn-portal:queue-nursing-note');

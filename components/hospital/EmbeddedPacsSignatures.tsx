@@ -15,7 +15,7 @@ type Study = {
 
 type Queue = {
   copy: { rows: Study[]; savedAt: number; truncated: boolean } | null;
-  pending: { id: string; studyId: string; patientName: string; requestNumber: string; finalReport: string; status: string }[];
+  pending: { id: string; studyId: string; patientName: string; requestNumber: string; finalReport: string; status: string; reviewReason?: string }[];
 };
 
 function bridge() {
@@ -80,6 +80,7 @@ export function EmbeddedPacsSignatures() {
       <summary className={item.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
         {item.patientName} · {item.requestNumber} · {item.status === "failed" ? "Signature à vérifier" : "Signature en attente de confirmation"}
       </summary>
+      {item.reviewReason && <p className="mt-1 text-destructive">{item.reviewReason}</p>}
       <p className="whitespace-pre-wrap break-words">{item.finalReport}</p>
     </details>)}
     <AlertDialog open={Boolean(study)}>

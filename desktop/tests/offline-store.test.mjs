@@ -1167,6 +1167,7 @@ test('garde un compte rendu PACS à vérifier si sa version a changé', async (t
   const options = fixture(t);
   let version = 1;
   let submitted;
+  let submissions = 0;
   let connected = true;
   const settings = {
     ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
@@ -1180,6 +1181,7 @@ test('garde un compte rendu PACS à vérifier si sa version a changé', async (t
       });
       if (pathname.endsWith('/imaging-studies/study/sign')) {
         assert.equal(request.method, 'PATCH');
+        submissions++;
         submitted = JSON.parse(request.body);
         if (submitted.version !== version) return new Response(null, { status: 409 });
         return Response.json({ id: submitted.offlineId, studyId: 'study' });
@@ -1192,7 +1194,8 @@ test('garde un compte rendu PACS à vérifier si sa version a changé', async (t
   await offline.synchronize(false);
   connected = false;
   assert.throws(() => offline.queuePacsSignature('study', 'Texte', 0));
-  offline.queuePacsSignature('study', 'Premier compte rendu fictif', 1);
+  assert.throws(() => offline.queuePacsSignature('study', 'Texte', 1, 'another-account'));
+  offline.queuePacsSignature('study', 'Premier compte rendu fictif', 1, 'staff');
   const operationId = offline.readLocalPacsSignatures().pending[0].id;
   offline.close();
   offline = createOfflineTasks(settings);
@@ -1208,9 +1211,26 @@ test('garde un compte rendu PACS à vérifier si sa version a changé', async (t
   const [failed] = offline.readLocalPacsSignatures().pending;
   assert.equal(failed.status, 'failed');
   assert.equal(failed.finalReport, 'Premier compte rendu fictif');
+  const [review] = offline.readPacsSignatureOperations('staff');
+  assert.equal(review.status, 'failed');
+  assert.equal(review.requestNumber, 'PACS-QA');
+  assert.match(review.reviewReason, /compte rendu a changé/);
+  assert.equal(review.finalReport, undefined);
+  assert.deepEqual(offline.readPacsSignatureOperations('another-account'), []);
+  await offline.synchronize(false, true);
+  assert.equal(submissions, 1);
   assert.throws(() => offline.queuePacsSignature('study', 'Copie périmée', 1));
   await offline.synchronize(false);
-  offline.queuePacsSignature('study', 'Compte rendu revu', 2);
+  assert.equal(offline.readRejectedPacsReport('study', 2, 'other'), null);
+  assert.equal(offline.readRejectedPacsReport('study', 3, 'staff'), null);
+  const previous = offline.readRejectedPacsReport('study', 2, 'staff');
+  assert.deepEqual(previous, { id: operationId, finalReport: 'Premier compte rendu fictif' });
+  offline.clearRejectedPacsReport(previous.id, 'study', 'other');
+  assert.ok(offline.readRejectedPacsReport('study', 2, 'staff'));
+  assert.throws(() => offline.queuePacsSignature('study', 'Compte rendu revu', 2, 'staff', 'another-report'));
+  offline.queuePacsSignature('study', 'Compte rendu revu', 2, 'staff', previous.id);
+  assert.equal(offline.readLocalPacsSignatures().pending.length, 1);
+  assert.equal(offline.readRejectedPacsReport('study', 2, 'staff'), null);
   await offline.synchronize(false);
   assert.equal(submitted.finalReport, 'Compte rendu revu');
   assert.deepEqual(offline.readLocalPacsSignatures().pending, []);
@@ -2265,6 +2285,8 @@ test('une délivrance préparée reste un brouillon lié à la version et au num
       if (pathname.endsWith('/transfusions/offline-reservations')) return Response.json({
         ownerId: 'staff', organizationId: 'hospital', rows: [], canCancel: true, confirmed: [
           { id: 'reserved', version: 2, status: 'ORDERED', bagNumber: 'QA-01', expiresAt: new Date(2500).toISOString() },
+          { id: 'issued', version: 3, status: 'ISSUED', bagNumber: 'QA-02', expiresAt: new Date(2500).toISOString() },
+          { id: 'expired', version: 3, status: 'ISSUED', bagNumber: 'QA-03', expiresAt: new Date(1000).toISOString() },
         ],
       });
       return new Response(null, { status: 403 });
@@ -2273,20 +2295,24 @@ test('une délivrance préparée reste un brouillon lié à la version et au num
   const prepared = createOfflineTasks(settings);
   try {
     await prepared.synchronize(false);
-    assert.throws(() => prepared.saveBloodDeliveryDraft('reserved', 2, 'autre-poche', 'staff'));
-    assert.throws(() => prepared.saveBloodDeliveryDraft('reserved', 1, 'QA-01', 'staff'));
-    assert.throws(() => prepared.saveBloodDeliveryDraft('reserved', 2, 'QA-01', 'other'));
-    assert.equal(prepared.saveBloodDeliveryDraft('reserved', 2, 'QA-01', 'staff').copy.confirmed[0].deliveryPrepared, true);
+    assert.throws(() => prepared.saveBloodTransfusionDraft('reserved', 2, 'autre-poche', 'staff'));
+    assert.throws(() => prepared.saveBloodTransfusionDraft('reserved', 1, 'QA-01', 'staff'));
+    assert.throws(() => prepared.saveBloodTransfusionDraft('reserved', 2, 'QA-01', 'other'));
+    assert.equal(prepared.saveBloodTransfusionDraft('reserved', 2, 'QA-01', 'staff').copy.confirmed[0].transfusionPrepared, true);
+    assert.throws(() => prepared.saveBloodTransfusionDraft('expired', 3, 'QA-03', 'staff'));
+    prepared.saveBloodTransfusionDraft('issued', 3, 'QA-02', 'staff');
   } finally {
     prepared.close();
   }
   const reopened = createOfflineTasks(settings);
   t.after(() => reopened.close());
-  assert.deepEqual(reopened.readBloodDeliveryDraft('reserved', 2, 'staff'), { bagNumber: 'QA-01', savedAt: 1500 });
-  assert.equal(reopened.readBloodDeliveryDraft('reserved', 3, 'staff'), null);
-  assert.equal(reopened.readBloodDeliveryDraft('reserved', 2, 'other'), null);
+  assert.deepEqual(reopened.readBloodTransfusionDraft('reserved', 2, 'staff'), { bagNumber: 'QA-01', savedAt: 1500, nextStatus: 'ISSUED' });
+  assert.deepEqual(reopened.readBloodTransfusionDraft('issued', 3, 'staff'),
+    { bagNumber: 'QA-02', savedAt: 1500, nextStatus: 'ADMINISTERED' });
+  assert.equal(reopened.readBloodTransfusionDraft('reserved', 3, 'staff'), null);
+  assert.equal(reopened.readBloodTransfusionDraft('reserved', 2, 'other'), null);
   await reopened.synchronize(false);
   assert.equal(writeRequests, 0);
   reopened.queueBloodReservationCancellation('reserved', 2, 'Motif fictif', 'staff');
-  assert.equal(reopened.readBloodDeliveryDraft('reserved', 2, 'staff'), null);
+  assert.equal(reopened.readBloodTransfusionDraft('reserved', 2, 'staff'), null);
 });
