@@ -818,6 +818,13 @@ export default function HospitalResourceConsole() {
             ? { ...current, ...scan, administeredAt: scan.administeredAt || current.administeredAt, resumedScan: true } : current);
         }).catch(() => {});
     }
+    if (kind === "change-status" && selected.endpoint === "/blood-bank/transfusions"
+      && row?.status === "ORDERED" && user?.id && Number.isSafeInteger(row.version)) {
+      void getDesktopDraftBridge()?.readBloodDeliveryDraft?.({ userId: user.id, id: row.id, version: row.version })
+        .then((draft) => {
+          if (draft) setOperationForm((current) => current === initial ? { ...current, preparedBagNumber: draft.bagNumber } : current);
+        }).catch(() => {});
+    }
   };
 
   const submitOperation = async () => {
@@ -1065,7 +1072,16 @@ export default function HospitalResourceConsole() {
         toast.success("Demande reprise avec son paiement. Retrouvez-la dans Demandes de produits sanguins.");
       }
       if (operation.kind === "cancel-transfusion-reservation" && operation.row?.id) {
-        await api.patch(`/blood-bank/transfusions/${operation.row.id}`, { status: "CANCELLED", notes: String(operationForm.notes).trim() });
+        const reason = String(operationForm.notes).trim();
+        const queued = user?.id && await getDesktopDraftBridge()?.queueBloodCancellation?.({
+          userId: user.id, id: operation.row.id, version: operation.row.version, reason,
+        });
+        if (queued) {
+          setOperation(null);
+          toast.success("Annulation enregistrée sur ce poste. La poche reste réservée jusqu’à confirmation.");
+          return;
+        }
+        await api.patch(`/blood-bank/transfusions/${operation.row.id}`, { status: "CANCELLED", notes: reason });
         toast.success(operation.row.prepaid ? "Réservation annulée. Le paiement reste lié à la demande." : "Réservation annulée et charge retirée des frais à facturer.");
       }
       if (operation.kind === "change-status" && operation.row?.id && operation.endpoint) {
@@ -1073,7 +1089,15 @@ export default function HospitalResourceConsole() {
         const payload: Record<string, any> = { [statusField]: operationForm.status };
         if (operation.endpoint === "/nursing/medications" && operationForm.administeredAt) payload.administeredAt = operationForm.administeredAt;
         if ((operation.endpoint === "/blood-bank/transfusions" || Object.prototype.hasOwnProperty.call(operation.row, "notes")) && operationForm.notes) payload.notes = operationForm.notes;
+        const delivery = operation.endpoint === "/blood-bank/transfusions" && operationForm.status === "ISSUED"
+          && operationForm.preparedBagNumber && user?.id && Number.isSafeInteger(operation.row.version)
+          ? { userId: user.id, id: operation.row.id, version: operation.row.version } : undefined;
+        if (delivery) {
+          payload.expectedVersion = delivery.version;
+          payload.preparedBagNumber = operationForm.preparedBagNumber;
+        }
         await api.patch(`${operation.endpoint}/${operation.row.id}`, payload);
+        if (delivery) void getDesktopDraftBridge()?.clearBloodDeliveryDraft?.(delivery).catch(() => {});
         toast.success("Statut mis à jour.");
       }
       if (operation.kind === "receive-purchase-order" && operation.row?.id) {
@@ -1393,6 +1417,8 @@ export default function HospitalResourceConsole() {
                 setForm({ ...defaultForm(selected.fields), ...values });
                 setHandoverRetryId(id);
               }} />}
+          {selected.endpoint === "/blood-bank/transfusions" && canAccessSelected && user?.id &&
+            <OfflineOperationReview resource="blood-transfusions" key={user.id} userId={user.id} />}
           {module.key === "consultations" && canAccessSelected && user?.id && <OfflineConsultationNotice userId={user.id} />}
 
           <div className="space-y-6">
@@ -2820,6 +2846,9 @@ type OfflineDraftTarget = { userId: string; key: string };
 function getDesktopDraftBridge() {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { doclynDesktop?: {
+    readBloodDeliveryDraft?(input: { userId: string; id: string; version: number }): Promise<{ bagNumber: string; savedAt: number } | null>;
+    clearBloodDeliveryDraft?(input: { userId: string; id: string; version: number }): Promise<void>;
+    queueBloodCancellation?(input: { userId: string; id: string; version: number; reason: string }): Promise<boolean>;
     saveMedicationScan?(input: MedicationScanTarget & { form: Record<string, unknown> }): Promise<boolean>;
     readMedicationScan?(input: MedicationScanTarget): Promise<Record<string, string> | null>;
     clearMedicationScan?(input: MedicationScanTarget): Promise<void>;

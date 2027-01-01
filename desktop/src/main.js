@@ -194,6 +194,9 @@ function createWindow() {
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
     'read-pacs-signatures': ['lists', () => offline.readLocalPacsSignatures()],
     'queue-pacs-signature': ['lists', (_view, id, report, version) => offline.queuePacsSignature(id, report, version)],
+    'save-blood-delivery-draft': ['lists', (_view, id, version, bagNumber) => offline.saveBloodDeliveryDraft(id, version, bagNumber)],
+    'dismiss-blood-cancellation-review': ['lists', (_view, id) => offline.dismissBloodCancellationReview(id)],
+    'queue-blood-reservation-cancellation': ['lists', (_view, id, version, reason) => offline.queueBloodReservationCancellation(id, version, reason)],
     'read-blood-reservations': ['lists', () => offline.readLocalBloodReservations()],
     'queue-blood-reservation': ['lists', (_view, requestId, bagId) => offline.queueBloodReservation(requestId, bagId)],
     'read-blood-requests': ['lists', () => offline.readLocalBloodRequests()],
@@ -330,6 +333,36 @@ function createWindow() {
     ? offline.readNursingMedicationScan(input.id, input.version, input.userId) : null);
   ipcMain.handle('doclyn-portal:clear-medication-scan', (event, input) => {
     if (medicationScanTarget(event, input)) offline.clearNursingMedicationScan(input.id, input.version, input.userId);
+  });
+  function isPortalTransfusions(event) {
+    assertPortalSender(event);
+    const { pathname, searchParams } = new URL(event.senderFrame.url);
+    return /^\/(?:fr|en)\/hospital\/blood-bank\/?$/.test(pathname) && searchParams.get('resource') === 'transfusions';
+  }
+  function bloodDeliveryTarget(event, input) {
+    return isPortalTransfusions(event) && typeof input?.userId === 'string'
+      && typeof input.id === 'string' && patientIdFormat.test(input.id)
+      && Number.isSafeInteger(input.version) && input.version > 0;
+  }
+  ipcMain.handle('doclyn-portal:read-blood-delivery-draft', (event, input) => bloodDeliveryTarget(event, input)
+    ? offline.readBloodDeliveryDraft(input.id, input.version, input.userId) : null);
+  ipcMain.handle('doclyn-portal:clear-blood-delivery-draft', (event, input) => {
+    if (bloodDeliveryTarget(event, input)) offline.clearBloodDeliveryDraft(input.id, input.version, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:blood-cancellations', (event, userId) =>
+    isPortalTransfusions(event) && typeof userId === 'string' ? offline.readBloodCancellationOperations(userId) : []);
+  ipcMain.handle('doclyn-portal:dismiss-blood-cancellation-review', (event, input) => {
+    if (!isPortalTransfusions(event) || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) return [];
+    offline.dismissBloodCancellationReview(input.id, input.userId);
+    return offline.readBloodCancellationOperations(input.userId);
+  });
+  ipcMain.handle('doclyn-portal:queue-blood-cancellation', (event, input) => {
+    if (!isPortalTransfusions(event) || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) throw new Error('Sélectionnez une réservation dans cette rubrique.');
+    if (portalAvailable && net.isOnline()) return false;
+    offline.queueBloodReservationCancellation(input.id, input.version, input.reason, input.userId);
+    return true;
   });
   ipcMain.handle('doclyn-portal:queue-nursing-note', (event, input) => {
     assertPortalSender(event);
@@ -911,6 +944,11 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:save-medication-scan');
     ipcMain.removeHandler('doclyn-portal:read-medication-scan');
     ipcMain.removeHandler('doclyn-portal:clear-medication-scan');
+    ipcMain.removeHandler('doclyn-portal:blood-cancellations');
+    ipcMain.removeHandler('doclyn-portal:read-blood-delivery-draft');
+    ipcMain.removeHandler('doclyn-portal:clear-blood-delivery-draft');
+    ipcMain.removeHandler('doclyn-portal:dismiss-blood-cancellation-review');
+    ipcMain.removeHandler('doclyn-portal:queue-blood-cancellation');
     ipcMain.removeHandler('doclyn-portal:queue-nursing-note');
     ipcMain.removeHandler('doclyn-portal:queue-nursing-handover');
     ipcMain.removeHandler('doclyn-portal:nursing-handover-reviews');

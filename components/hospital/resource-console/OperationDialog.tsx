@@ -253,6 +253,9 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
             {!cancellationBlocked && <TextAreaField label="Motif de l’annulation" value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />}
           </> : null}
           {operation.kind === "change-status" ? <>
+            {form.preparedBagNumber && <p role="status" className="rounded-md border border-amber-300 bg-muted p-3 text-sm">
+              Délivrance préparée sur ce poste pour la poche {form.preparedBagNumber}. Vérifiez la poche avant de confirmer.
+            </p>}
             <div className="border border-border bg-muted/55 p-4">
               <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">Statut actuel</p>
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.status ?? "-"}</p>

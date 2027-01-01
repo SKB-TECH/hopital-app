@@ -7,24 +7,32 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 type Bag = { id: string; bagNumber: string; expiresAt: string };
 type Request = { id: string; patientName: string; medicalRecordNumber: string; bags: Bag[] };
 type Confirmed = {
-  id: string; status: "ORDERED" | "ISSUED"; patientName: string; medicalRecordNumber: string;
+  id: string; version: number; status: "ORDERED" | "ISSUED"; cancellationStatus?: string; needsRefresh?: boolean; deliveryPrepared?: boolean; patientName: string; medicalRecordNumber: string;
   bagNumber: string; expiresAt: string; issuedAt?: string;
 };
 type Queue = {
-  copy: { rows: Request[]; canReserve?: boolean; confirmed?: Confirmed[]; confirmedTruncated?: boolean; truncated: boolean; savedAt: number } | null;
+  copy: { rows: Request[]; canReserve?: boolean; canCancel?: boolean; confirmed?: Confirmed[]; confirmedTruncated?: boolean; truncated: boolean; savedAt: number } | null;
   pending: { id: string; patientName: string; bagNumber: string; status: string }[];
+  cancellationReviews?: { id: string; bagNumber: string; reviewReason: string }[];
 };
 
 function bridge() {
   return (window as Window & { doclynEmbedded?: {
     readBloodReservations(): Promise<Queue | null>;
     queueBloodReservation(requestId: string, bagId: string): Promise<Queue>;
+    saveBloodDeliveryDraft?(id: string, version: number, bagNumber: string): Promise<Queue>;
+    dismissBloodCancellationReview?(id: string): Promise<Queue | null>;
+    queueBloodReservationCancellation?(id: string, version: number, reason: string): Promise<Queue>;
   } }).doclynEmbedded;
 }
 
 export function EmbeddedBloodReservations() {
   const [queue, setQueue] = useState<Queue | null>(null);
   const [selected, setSelected] = useState<{ request: Request; bag: Bag }>();
+  const [cancelling, setCancelling] = useState<Confirmed>();
+  const [reason, setReason] = useState("");
+  const [delivery, setDelivery] = useState<Confirmed>();
+  const [bagNumber, setBagNumber] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -55,7 +63,51 @@ export function EmbeddedBloodReservations() {
     }
   }
 
-  if (!queue && !selected) return null;
+  async function saveCancellation() {
+    const cancel = bridge()?.queueBloodReservationCancellation;
+    if (!cancel || !cancelling || !reason.trim() || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      setQueue(await cancel(cancelling.id, cancelling.version, reason));
+      setCancelling(undefined);
+    } catch {
+      setError("Impossible de préparer l’annulation. Vérifiez la réservation et le motif.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function dismissCancellation(id: string) {
+    const dismiss = bridge()?.dismissBloodCancellationReview;
+    if (!dismiss || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      setQueue(await dismiss(id));
+    } catch {
+      setError("Impossible de marquer cette action comme lue.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function prepareDelivery() {
+    const saveDraft = bridge()?.saveBloodDeliveryDraft;
+    if (!saveDraft || !delivery || !bagNumber.trim() || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      setQueue(await saveDraft(delivery.id, delivery.version, bagNumber));
+      setDelivery(undefined);
+    } catch {
+      setError("Vérifiez que le numéro saisi correspond à la poche réservée.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!queue && !selected && !cancelling && !delivery) return null;
   return <section className="space-y-3 rounded-lg border border-border bg-card p-4">
     <h2 className="font-semibold">Banque de sang · Réservations</h2>
     {queue?.copy && <p className="text-sm text-muted-foreground">
@@ -88,10 +140,70 @@ export function EmbeddedBloodReservations() {
               {row.issuedAt && ` · Délivrée le ${new Date(row.issuedAt).toLocaleString("fr")}`}
             </p>
           </div>
-          <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium">{row.status === "ISSUED" ? "Délivrée" : "Réservée"}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium">
+              {row.cancellationStatus === "pending" ? "Annulation à synchroniser"
+                : row.cancellationStatus === "failed" ? "Annulation refusée" : row.status === "ISSUED" ? "Délivrée" : "Réservée"}
+            </span>
+            {row.deliveryPrepared && <span className="text-xs font-medium text-muted-foreground">Délivrance préparée</span>}
+            {queue.copy?.canCancel && row.status === "ORDERED" && !row.deliveryPrepared && !row.cancellationStatus
+              && !row.needsRefresh && Number.isSafeInteger(row.version) && Date.parse(row.expiresAt) > Date.now() &&
+              <Button size="sm" variant="outline" onClick={() => { setError(""); setBagNumber(""); setDelivery(row); }}>
+                Préparer la délivrance
+              </Button>}
+            {queue.copy?.canCancel && row.status === "ORDERED" && !row.cancellationStatus && !row.needsRefresh && Number.isSafeInteger(row.version) &&
+              <Button size="sm" variant="outline" onClick={() => { setError(""); setReason(""); setCancelling(row); }}>
+                Préparer l’annulation
+              </Button>}
+          </div>
         </li>)}
       </ul> : <p className="text-sm text-muted-foreground">Aucune réservation confirmée dans cette copie.</p>}
     </div>}
+    {error && !selected && !cancelling && !delivery && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {queue?.cancellationReviews?.map((review) => <div key={review.id} className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-destructive">Poche {review.bagNumber} · {review.reviewReason}</p>
+      <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => void dismissCancellation(review.id)}>Marquer comme lu</Button>
+    </div>)}
+    <AlertDialog open={Boolean(delivery)}>
+      <AlertDialogContent data-doclyn-unsaved-input={delivery ? "" : undefined}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Préparer la délivrance</AlertDialogTitle>
+          <AlertDialogDescription>
+            Poche réservée {delivery?.bagNumber}. La délivrance sera confirmée dans Doclyn après reconnexion.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <label className="grid gap-2 text-sm">
+          Numéro de la poche
+          <input className="rounded-md border border-border bg-card p-2" required autoComplete="off" maxLength={200}
+            value={bagNumber} onChange={(event) => setBagNumber(event.target.value)} />
+        </label>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <AlertDialogFooter>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => setDelivery(undefined)}>Fermer</Button>
+          <Button type="button" disabled={saving || !bagNumber.trim()} onClick={() => void prepareDelivery()}>Enregistrer sur ce poste</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <AlertDialog open={Boolean(cancelling)}>
+      <AlertDialogContent data-doclyn-unsaved-input={cancelling ? "" : undefined}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Préparer l’annulation</AlertDialogTitle>
+          <AlertDialogDescription>
+            Poche {cancelling?.bagNumber}. La libération de la poche dépend de la confirmation du serveur.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <label className="grid gap-2 text-sm">
+          Motif de l’annulation
+          <textarea className="min-h-24 rounded-md border border-border bg-card p-2" required maxLength={2000}
+            value={reason} onChange={(event) => setReason(event.target.value)} />
+        </label>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <AlertDialogFooter>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => setCancelling(undefined)}>Fermer</Button>
+          <Button type="button" disabled={saving || !reason.trim()} onClick={() => void saveCancellation()}>Enregistrer sur ce poste</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={Boolean(selected)}>
       <AlertDialogContent data-doclyn-unsaved-input={selected ? "" : undefined}>
         <AlertDialogHeader>
