@@ -351,6 +351,12 @@ function createWindow() {
     offline.queuePacsSignature(input.id, input.report, input.version, input.userId, input.previousId);
     return true;
   });
+  ipcMain.handle('doclyn-portal:open-pacs-signature-review', (event, input) => {
+    if (!isPortalPacsStudies(event) || !portalAvailable || !net.isOnline() || typeof input?.userId !== 'string'
+      || typeof input.studyId !== 'string' || !patientIdFormat.test(input.studyId)
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) return null;
+    return offline.openPacsSignatureReview(input.studyId, input.id, input.userId);
+  });
   ipcMain.handle('doclyn-portal:read-rejected-pacs-report', (event, input) => {
     if (!isPortalPacsStudies(event) || typeof input?.userId !== 'string' || typeof input.studyId !== 'string'
       || !patientIdFormat.test(input.studyId) || !Number.isSafeInteger(input.version)) return null;
@@ -593,6 +599,25 @@ function createWindow() {
     if (!patientId || typeof input?.userId !== 'string') return null;
     return offline.readPortalPatient(input.userId, patientId);
   });
+  function imagingAttachmentTarget(event, input) {
+    assertPortalSender(event);
+    const { pathname, searchParams } = new URL(event.senderFrame.url);
+    const resource = searchParams.get('resource');
+    return /^\/(?:fr|en)\/hospital\/imaging\/?$/.test(pathname) && (!resource || resource === 'orders')
+      && typeof input?.userId === 'string' && typeof input.patientId === 'string' && patientIdFormat.test(input.patientId)
+      && typeof input.orderId === 'string' && patientIdFormat.test(input.orderId);
+  }
+  ipcMain.handle('doclyn-portal:queue-imaging-attachment', (event, input) => {
+    if (!imagingAttachmentTarget(event, input) || !Number.isSafeInteger(input.version) || input.version < 1) {
+      throw new Error('Sélectionnez une demande d’imagerie valide.');
+    }
+    if (portalAvailable && net.isOnline()) return false;
+    return offline.queueImagingImage(input.patientId, input.orderId, input.data, input.userId, input.version);
+  });
+  ipcMain.handle('doclyn-portal:imaging-attachment-status', (event, input) => imagingAttachmentTarget(event, input)
+    ? offline.readImagingAttachmentStatus(input.patientId, input.orderId, input.userId) : null);
+  ipcMain.handle('doclyn-portal:read-imaging-attachment', (event, input) => imagingAttachmentTarget(event, input)
+    ? offline.readExamImage(input.patientId, input.orderId, input.userId) : null);
   ipcMain.handle('doclyn-portal:read-exam-image', (event, input) => {
     assertPortalSender(event);
     const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
@@ -972,6 +997,7 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:status');
     ipcMain.removeHandler('doclyn-portal:pacs-signatures');
     ipcMain.removeHandler('doclyn-portal:read-rejected-pacs-report');
+    ipcMain.removeHandler('doclyn-portal:open-pacs-signature-review');
     ipcMain.removeHandler('doclyn-portal:clear-rejected-pacs-report');
     ipcMain.removeHandler('doclyn-portal:queue-pacs-signature');
     ipcMain.removeHandler('doclyn-portal:save-medication-scan');
@@ -1008,6 +1034,9 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:read-table');
     ipcMain.removeHandler('doclyn-portal:read-patient');
     ipcMain.removeHandler('doclyn-portal:read-exam-image');
+    ipcMain.removeHandler('doclyn-portal:read-imaging-attachment');
+    ipcMain.removeHandler('doclyn-portal:imaging-attachment-status');
+    ipcMain.removeHandler('doclyn-portal:queue-imaging-attachment');
     ipcMain.removeHandler('doclyn-portal:read-invoice-pdf');
     ipcMain.removeHandler('doclyn-portal:read-document-attachment');
     ipcMain.removeHandler('doclyn-portal:register-patient');

@@ -6,17 +6,64 @@ import { api } from "@/shared/lib/http/api";
 import { userErrorMessage } from "@/shared/lib/http/user-error";
 import { Button } from "@/components/ui/button";
 
-export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUserId, embedded, queuedStatus }: { orderId: string; canUpload: boolean; expectedImage?: boolean; offlineUserId?: string; embedded?: boolean; queuedStatus?: string }) {
+type ImagingAttachmentTarget = { userId: string; patientId: string; version: number };
+type AttachmentStatus = { status: string; reviewReason?: string };
+type ImageCopy = { type: string; data: string };
+
+function imagingDesktopBridge() {
+  return (window as Window & { doclynDesktop?: {
+    connectionStatus?: () => Promise<{ online: boolean }>;
+    queueImagingAttachment?: (input: ImagingAttachmentTarget & { orderId: string; data: string }) => Promise<boolean>;
+    imagingAttachmentStatus?: (input: ImagingAttachmentTarget & { orderId: string }) => Promise<AttachmentStatus | null>;
+    readImagingAttachment?: (input: ImagingAttachmentTarget & { orderId: string }) => Promise<ImageCopy | null>;
+  } }).doclynDesktop;
+}
+
+function encodeImage(image: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(image);
+  });
+}
+
+export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUserId, embedded, queuedStatus, portalTarget }: { orderId: string; canUpload: boolean; expectedImage?: boolean; offlineUserId?: string; embedded?: boolean; queuedStatus?: string; portalTarget?: ImagingAttachmentTarget }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [revision, setRevision] = useState(0);
   const [dragOver, setDragOver] = useState(false);
-  const [savedLocally, setSavedLocally] = useState(false);
+  const [savedEmbedded, setSavedEmbedded] = useState(false);
+  const [portalAttachment, setPortalAttachment] = useState<AttachmentStatus | null>(null);
+  const activeStatus = portalAttachment?.status ?? queuedStatus;
+  const savedLocally = savedEmbedded || Boolean(activeStatus);
+  const [retryFile, setRetryFile] = useState<File>();
+  const portalUserId = portalTarget?.userId;
+  const portalPatientId = portalTarget?.patientId;
+  const portalVersion = portalTarget?.version;
   const [loadFailed, setLoadFailed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const endpoint = `/imaging/orders/${orderId}/exam-image`;
+
+  useEffect(() => {
+    const getStatus = imagingDesktopBridge()?.imagingAttachmentStatus;
+    if (!getStatus || !portalUserId || !portalPatientId || !portalVersion || uploading || embedded) return;
+    const target = { userId: portalUserId, patientId: portalPatientId, version: portalVersion, orderId };
+    let active = true;
+    async function refresh() {
+      try {
+        const status = await getStatus?.(target);
+        if (active) setPortalAttachment(status ?? null);
+      } catch {
+        // Keep the last status until Desktop responds again.
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [portalUserId, portalPatientId, portalVersion, orderId, uploading, embedded]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -25,7 +72,7 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
     setLoading(true);
     setLoadFailed(false);
     const readImage = async () => {
-      if (!offlineUserId && !embedded) return (await api.get<Blob>(endpoint, { responseType: "blob", signal: request.signal })).data;
+      if (!offlineUserId && !embedded && !savedLocally) return (await api.get<Blob>(endpoint, { responseType: "blob", signal: request.signal })).data;
       const desktop = (window as Window & { doclynDesktop?: {
         readExamImage?: (input: { userId: string; orderId: string }) => Promise<{ type: string; data: string } | null>;
       } }).doclynDesktop;
@@ -33,7 +80,10 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
         examImage(id: string): Promise<{ type: string; data: string } | null>;
       } }).doclynEmbedded;
       const copy = embedded ? await local?.examImage(orderId)
-        : offlineUserId ? await desktop?.readExamImage?.({ userId: offlineUserId, orderId }) : null;
+        : offlineUserId ? await desktop?.readExamImage?.({ userId: offlineUserId, orderId })
+          : savedLocally && portalUserId && portalPatientId && portalVersion
+            ? await imagingDesktopBridge()?.readImagingAttachment?.({ userId: portalUserId, patientId: portalPatientId, version: portalVersion, orderId })
+            : null;
       if (!copy && canUpload && !expectedImage && !savedLocally) return null;
       if (!copy) throw new Error("Copie locale indisponible.");
       const bytes = Uint8Array.from(atob(copy.data), (character) => character.charCodeAt(0));
@@ -57,11 +107,12 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
       request.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [endpoint, revision, expectedImage, offlineUserId, embedded, canUpload, savedLocally]);
+  }, [endpoint, revision, expectedImage, offlineUserId, embedded, canUpload, savedLocally, portalUserId, portalPatientId, portalVersion, orderId]);
 
   async function upload(image: File) {
     if (!canUpload || uploading || savedLocally) return;
     setError("");
+    setRetryFile(undefined);
     if (!["image/png", "image/jpeg"].includes(image.type) || image.size > 3_000_000) {
       setError("Choisissez une image JPEG ou PNG de 3 Mo maximum.");
       return;
@@ -74,39 +125,41 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
         const desktop = (window as Window & { doclynEmbedded?: {
           attachImagingImage(id: string, data: string): Promise<boolean>;
         } }).doclynEmbedded;
-        const encoded = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(image);
-        });
-        if (!await desktop?.attachImagingImage(orderId, encoded)) throw new Error("Image indisponible pour cet examen.");
-        setSavedLocally(true);
+        if (!await desktop?.attachImagingImage(orderId, await encodeImage(image))) throw new Error("Image indisponible pour cet examen.");
+        setSavedEmbedded(true);
       } else {
-        await api.patch(endpoint, form);
+        const desktop = imagingDesktopBridge();
+        const connection = portalTarget && desktop?.queueImagingAttachment
+          ? await desktop.connectionStatus?.().catch(() => undefined) : undefined;
+        const queued = connection?.online === false && portalTarget && await desktop?.queueImagingAttachment?.({
+          ...portalTarget, orderId, data: await encodeImage(image),
+        });
+        if (queued) setPortalAttachment({ status: "pending" });
+        else await api.patch(endpoint, form);
       }
       setRevision((value) => value + 1);
     } catch (failure) {
+      if (portalTarget && imagingDesktopBridge()?.queueImagingAttachment) setRetryFile(image);
       setError(userErrorMessage(failure, { fallback: "Impossible de joindre l’image de l’examen." }));
     } finally {
       setUploading(false);
     }
   }
 
-  return <section className="overflow-hidden rounded-xl border bg-card">
+  return <section className="overflow-hidden rounded-xl border bg-card" data-doclyn-unsaved-input={uploading || retryFile ? "" : undefined}>
     <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5">
       <div className="flex items-center gap-3">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10"><ImagePlus className="size-5" aria-hidden /></span>
         <h3 className="text-sm font-semibold sm:text-base">Image de l’examen</h3>
       </div>
-      {url && !loadFailed && !offlineUserId && !embedded && <div className="flex flex-wrap gap-2">
+      {url && !loadFailed && !offlineUserId && !embedded && !savedLocally && <div className="flex flex-wrap gap-2">
         {canUpload && <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => input.current?.click()}>{uploading ? "Téléversement…" : "Remplacer"}</Button>}
         <Button size="sm" variant="outline" asChild><a href={url} target="_blank" rel="noopener noreferrer"><Expand className="size-4" />Ouvrir en grand</a></Button>
       </div>}
     </header>
     <div className="space-y-3 p-4 sm:p-5">
-      {(queuedStatus || savedLocally) && <p role="status" className="text-sm text-muted-foreground">
-        {queuedStatus === "failed" ? "Synchronisation de l’image à vérifier." : "Image enregistrée sur ce poste, en attente de transmission."}
+      {savedLocally && <p role="status" className="text-sm text-muted-foreground">
+        {activeStatus === "failed" ? portalAttachment?.reviewReason ?? "Synchronisation de l’image à vérifier." : "Image enregistrée sur ce poste, en attente de transmission."}
       </p>}
       {canUpload && !savedLocally && <input ref={input} type="file" accept="image/png,image/jpeg" disabled={uploading} className="hidden" onChange={(event) => {
         const file = event.currentTarget.files?.[0];
@@ -131,6 +184,10 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
           <p className="text-xs text-muted-foreground">JPEG ou PNG · 3 Mo maximum</p>
           <Button type="button" size="sm" className="mt-1" disabled={uploading} onClick={() => input.current?.click()}>Choisir une image</Button>
         </div> : <p className="rounded-lg bg-muted/30 p-4 text-sm text-muted-foreground">Aucune image jointe.</p>}
+      {retryFile && <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={() => void upload(retryFile)}>Réessayer de joindre l’image</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => { setRetryFile(undefined); setError(""); }}>Retirer le fichier sélectionné</Button>
+      </div>}
       {error && <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
     </div>
   </section>;

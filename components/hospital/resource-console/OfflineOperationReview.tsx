@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 
-type Review = { id: string; kind: "waiting-room-start" | "waiting-room-close" | "nursing-task-completion" | "blood-reservation-cancellation" | "pacs-signature"; requestNumber?: string; queueNumber?: string; bagNumber?: string; status?: string; executedAt?: string; reviewReason?: string };
+type Review = { id: string; kind: "waiting-room-start" | "waiting-room-close" | "nursing-task-completion" | "blood-reservation-cancellation" | "pacs-signature"; studyId?: string; requestNumber?: string; queueNumber?: string; bagNumber?: string; status?: string; executedAt?: string; reviewReason?: string };
 type ReviewBridge = {
   pacsSignatureOperations?: (userId: string) => Promise<Review[]>;
   bloodCancellationOperations?: (userId: string) => Promise<Review[]>;
@@ -18,7 +18,11 @@ function getBridge() {
   return (window as Window & { doclynDesktop?: ReviewBridge }).doclynDesktop;
 }
 
-export function OfflineOperationReview({ userId, resource }: { userId: string; resource: "waiting-room" | "nursing-tasks" | "blood-transfusions" | "pacs-signatures" }) {
+export function OfflineOperationReview({ userId, resource, onPacsReview }: {
+  userId: string;
+  resource: "waiting-room" | "nursing-tasks" | "blood-transfusions" | "pacs-signatures";
+  onPacsReview?: (studyId: string, id: string) => Promise<void>;
+}) {
   const pacs = resource === "pacs-signatures";
   const blood = resource === "blood-transfusions";
   const nursing = resource === "nursing-tasks";
@@ -55,6 +59,19 @@ export function OfflineOperationReview({ userId, resource }: { userId: string; r
     }
   }
 
+  async function openPacsReview(id: string, studyId: string) {
+    if (!onPacsReview) return;
+    setBusyId(id);
+    setError("");
+    try {
+      await onPacsReview(studyId, id);
+    } catch {
+      setError("Cette étude n’est plus disponible pour signature, ou votre accès a changé.");
+    } finally {
+      setBusyId("");
+    }
+  }
+
   if (!rows.length) return null;
   const title = pacs ? "Signatures PACS préparées hors connexion"
     : blood ? "Annulations préparées hors connexion" : "Actions hors connexion à vérifier";
@@ -70,13 +87,17 @@ export function OfflineOperationReview({ userId, resource }: { userId: string; r
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
       <ul className="mt-2 divide-y divide-border text-sm">
         {rows.map((row) => {
-          const { id, requestNumber, queueNumber, bagNumber, status, executedAt, reviewReason } = row;
+          const { id, studyId, requestNumber, queueNumber, bagNumber, status, executedAt, reviewReason } = row;
           return (
             <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <div>
                 <p className="font-medium">{[label(row), requestNumber && `Demande ${requestNumber}`, queueNumber, bagNumber && `Poche ${bagNumber}`, executedAt && new Date(executedAt).toLocaleString("fr")].filter(Boolean).join(" · ")}</p>
                 <p className="text-muted-foreground">{reviewReason}</p>
               </div>
+              {pacs && status === "failed" && studyId && onPacsReview &&
+                <Button type="button" variant="outline" size="sm" disabled={Boolean(busyId)} onClick={() => void openPacsReview(id, studyId)}>
+                  Ouvrir l’étude
+                </Button>}
               {!pacs && status !== "pending" && <Button type="button" variant="outline" size="sm" disabled={Boolean(busyId)} onClick={() => void dismiss(id)}>
                 Marquer comme lu
               </Button>}

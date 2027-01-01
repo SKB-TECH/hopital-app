@@ -803,14 +803,14 @@ export default function HospitalResourceConsole() {
       setPosting(false);
     }
   };
-  const openOperation = (kind: OperationKind, row?: any) => {
+  const openOperation = (kind: OperationKind, row?: any, reviewedPacsReport?: { id: string; finalReport: string }) => {
     if (kind === "close-cash-session"
       ? !canCloseCashSession(row)
       : kind === "start-paid-blood-request" ? !canCreateBloodRequest
         : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)) return;
     setOperation({ kind, row, endpoint: selected.endpoint });
     const initial = defaultOperationForm(kind, row, selected.endpoint);
-    setOperationForm(initial);
+    setOperationForm(reviewedPacsReport ? { ...initial, rejectedPacsReport: reviewedPacsReport } : initial);
     if (kind === "administer-medication" && user?.id && row?.id && Number.isSafeInteger(row.version)) {
       void getDesktopDraftBridge()?.readMedicationScan?.({ userId: user.id, id: row.id, version: row.version })
         .then((scan) => {
@@ -818,7 +818,7 @@ export default function HospitalResourceConsole() {
             ? { ...current, ...scan, administeredAt: scan.administeredAt || current.administeredAt, resumedScan: true } : current);
         }).catch(() => {});
     }
-    if (kind === "sign-imaging-study" && user?.id && row?.id && Number.isSafeInteger(row.version)) {
+    if (kind === "sign-imaging-study" && !reviewedPacsReport && user?.id && row?.id && Number.isSafeInteger(row.version)) {
       void getDesktopDraftBridge()?.readRejectedPacsReport?.({ userId: user.id, studyId: row.id, version: row.version })
         .then((draft) => {
           if (draft) setOperationForm((current) => current === initial ? { ...current, rejectedPacsReport: draft } : current);
@@ -1445,7 +1445,12 @@ export default function HospitalResourceConsole() {
           {selected.endpoint === "/blood-bank/transfusions" && canAccessSelected && user?.id &&
             <OfflineOperationReview resource="blood-transfusions" key={user.id} userId={user.id} />}
           {selected.endpoint === "/diagnostics/imaging-studies" && canAccessSelected && user?.id &&
-            <OfflineOperationReview resource="pacs-signatures" key={user.id} userId={user.id} />}
+            <OfflineOperationReview resource="pacs-signatures" key={user.id} userId={user.id}
+              onPacsReview={canValidateSelected && !operation ? async (studyId, id) => {
+                const review = await getDesktopDraftBridge()?.openPacsSignatureReview?.({ userId: user.id, studyId, id });
+                if (!review) throw new Error();
+                openOperation("sign-imaging-study", review.study, review.draft);
+              } : undefined} />}
           {module.key === "consultations" && canAccessSelected && user?.id && <OfflineConsultationNotice userId={user.id} />}
 
           <div className="space-y-6">
@@ -1759,7 +1764,9 @@ export default function HospitalResourceConsole() {
                     setFormOpen(true);
                   } : undefined} />
               ) : selected.endpoint === "/imaging/orders" ? (
-                <ImagingImagePanel key={viewRow.id} orderId={viewRow.id} expectedImage={viewRow.hasExamImage === true} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
+                <ImagingImagePanel key={viewRow.id} orderId={viewRow.id}
+                  portalTarget={user?.id && viewRow.patientId && Number.isSafeInteger(viewRow.version)
+                    ? { userId: user.id, patientId: viewRow.patientId, version: viewRow.version } : undefined} expectedImage={viewRow.hasExamImage === true} canUpload={canUpdateSelected && !["VALIDATED", "CANCELLED"].includes(viewRow.status)} />
               ) : selected.endpoint === "/diagnostics/imaging-studies" ? (
                 <PacsViewerLink value={viewRow.pacsViewerUrl} />
               ) : laboratoryTreatment && ["PAID", "PAYE", "PAYÉ"].includes(String(viewRow.billingStatus ?? "").toUpperCase()) ? (
@@ -1853,7 +1860,10 @@ export default function HospitalResourceConsole() {
                   </div>}
                   {editingRow?.id && imagingTreatment && <div className="mb-5">
                     <p className="mb-3 text-sm font-semibold">{editingRow.patientName || editingRow.medicalRecordNumber || "Demande sélectionnée"}</p>
-                    <ImagingImagePanel key={editingRow.id} orderId={editingRow.id} canUpload={canTreat || canUpdateSelected} />
+                    <ImagingImagePanel key={editingRow.id} orderId={editingRow.id}
+                      portalTarget={user?.id && editingRow.patientId && Number.isSafeInteger(editingRow.version)
+                        ? { userId: user.id, patientId: editingRow.patientId, version: editingRow.version } : undefined}
+                      expectedImage={editingRow.hasExamImage === true} canUpload={canTreat || canUpdateSelected} />
                   </div>}
                   {selected.endpoint === "/billing/cash-sessions" && currentCashSession ? (
                     <div className="space-y-5">
@@ -2873,6 +2883,10 @@ type OfflineDraftTarget = { userId: string; key: string };
 function getDesktopDraftBridge() {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { doclynDesktop?: {
+    openPacsSignatureReview?(input: { userId: string; studyId: string; id: string }): Promise<{
+      study: { id: string; version: number; finalReport: string | null; signatureStatus: string };
+      draft: { id: string; finalReport: string };
+    } | null>;
     readRejectedPacsReport?(input: { userId: string; studyId: string; version: number }): Promise<{ id: string; finalReport: string } | null>;
     clearRejectedPacsReport?(input: { userId: string; studyId: string; id: string }): Promise<void>;
     queuePacsSignature?(input: { userId: string; id: string; version: number; report: string; previousId?: string }): Promise<boolean>;

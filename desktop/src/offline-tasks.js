@@ -468,6 +468,14 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     }
   }
 
+  function readImagingAttachmentStatus(patientId, orderId, userId) {
+    const state = read();
+    if (!state || state.ownerId !== userId
+      || !readPreparedPatient(state, patientId)?.history.imaging?.rows.some(({ id }) => id === orderId)) return null;
+    const pending = state.pending.find((item) => item.kind === 'imaging-image' && item.patientId === patientId && item.orderId === orderId);
+    return pending ? { status: pending.status, reviewReason: pending.reviewReason } : null;
+  }
+
   function readExamImage(patientId, orderId, userId) {
     const state = read();
     if (userId !== undefined && state?.ownerId !== userId) return null;
@@ -633,10 +641,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return id;
   }
 
-  function queueImagingImage(patientId, orderId, data) {
+  function queueImagingImage(patientId, orderId, data, userId, version) {
     const state = read();
     const order = readPreparedPatient(state, patientId)?.history.imaging?.rows.find(({ id }) => id === orderId);
-    if (order?.canAttachOfflineImage !== true || order.hasExamImage || order.status !== 'IN_PROGRESS'
+    if ((userId !== undefined && state?.ownerId !== userId) || (version !== undefined && version !== order?.version)
+      || order?.canAttachOfflineImage !== true || order.hasExamImage || order.status !== 'IN_PROGRESS'
       || !Number.isSafeInteger(order.version) || !/^[a-f0-9-]{36}$/i.test(orderId)
       || state.pending.length >= 200 || typeof data !== 'string' || data.length > 4_000_000
       || state.pending.some((item) => item.kind === 'imaging-image' && item.orderId === orderId)) {
@@ -1169,17 +1178,61 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const state = read();
     if (!state || state.ownerId !== userId || now() >= state.verifiedUntil) return [];
     return state.pending.filter(({ kind }) => kind === 'pacs-signature')
-      .map(({ id, kind, requestNumber, status, reviewReason }) => ({ id, kind, requestNumber, status, reviewReason }));
+      .map(({ id, kind, studyId, requestNumber, status, reviewReason }) => ({ id, kind, studyId, requestNumber, status, reviewReason }));
   }
 
-  function readRejectedPacsReport(studyId, version, userId) {
+  function rejectedPacsReport(state, studyId, version, id) {
+    const item = state.pending.findLast((row) => row.kind === 'pacs-signature' && row.studyId === studyId
+      && row.version <= version && row.status === 'failed' && (id === undefined || row.id === id));
+    return item ? { id: item.id, finalReport: item.finalReport } : null;
+  }
+
+  function readRejectedPacsReport(studyId, version, userId, id) {
     const state = read();
     const copy = state?.pacsSignatures;
     if (!state || state.ownerId !== userId || now() >= state.verifiedUntil || !(now() < copy?.verifiedUntil)
       || !copy.rows.some((row) => row.id === studyId && row.version === version)) return null;
-    const item = state.pending.findLast((row) => row.kind === 'pacs-signature' && row.studyId === studyId
-      && row.version <= version && row.status === 'failed');
-    return item ? { id: item.id, finalReport: item.finalReport } : null;
+    return rejectedPacsReport(state, studyId, version, id);
+  }
+
+  async function openPacsSignatureReview(studyId, id, userId) {
+    const state = read();
+    if (!state || state.ownerId !== userId || now() >= state.verifiedUntil
+      || !rejectedPacsReport(state, studyId, Number.MAX_SAFE_INTEGER, id)) return null;
+    const revision = sessionRevision;
+    const response = await request(`/diagnostics/imaging-studies/${encodeURIComponent(studyId)}/signature-review`);
+    if (!response.ok) {
+      const current = read();
+      const copy = current?.pacsSignatures;
+      if ([403, 404].includes(response.status) && revision === sessionRevision && current
+        && matches(current, { id: userId, organizationId: state.organizationId })
+        && copy?.rows.some((row) => row.id === studyId)) {
+        write({ ...current, pacsSignatures: { ...copy, rows: copy.rows.filter((row) => row.id !== studyId) } });
+      }
+      return null;
+    }
+    const study = await response.json();
+    const current = read();
+    if (revision !== sessionRevision || !current || !matches(current, { id: userId, organizationId: state.organizationId })
+      || now() >= current.verifiedUntil || study?.id !== studyId
+      || !matches(state, { id: study.ownerId, organizationId: study.organizationId })
+      || !Number.isSafeInteger(study.version) || study.version < 1) return null;
+    const draft = rejectedPacsReport(current, studyId, study.version, id);
+    if (!draft) return null;
+    const timestamp = now();
+    const copy = timestamp < current.pacsSignatures?.verifiedUntil ? current.pacsSignatures : null;
+    const rows = copy?.rows ?? [];
+    const previous = rows.find((row) => row.id === studyId);
+    if (previous?.version > study.version) return null;
+    const { version, modality, finalReport, requestNumber, patientName, medicalRecordNumber } = study;
+    const updated = { id: studyId, version, modality, finalReport, requestNumber, patientName, medicalRecordNumber };
+    write({ ...current, pacsSignatures: {
+      rows: [updated, ...rows.filter((row) => row.id !== studyId)].slice(0, 100),
+      truncated: copy?.truncated === true || (rows.length >= 100 && !previous),
+      savedAt: copy?.savedAt ?? timestamp,
+      verifiedUntil: copy?.verifiedUntil ?? Math.min(timestamp + lease, current.verifiedUntil),
+    } });
+    return { study, draft };
   }
 
   function clearRejectedPacsReport(id, studyId, userId) {
@@ -1194,7 +1247,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   function queuePacsSignature(studyId, finalReport, version, userId, previousId) {
     const state = read();
     const study = readLocalPacsSignatures()?.copy?.rows.find(({ id }) => id === studyId);
-    const previous = previousId && readRejectedPacsReport(studyId, version, userId);
+    const previous = previousId && readRejectedPacsReport(studyId, version, userId, previousId);
     if (!study || (userId !== undefined && state.ownerId !== userId) || version !== study.version
       || (previousId ? previous?.id !== previousId : state.pending.length >= 200)
       || typeof finalReport !== 'string' || !finalReport.trim() || finalReport.length > 50000) {
@@ -3390,7 +3443,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             ? 'Votre compte ne dispose plus des droits requis pour cette demande.'
             : 'Vérifiez la demande et son paiement dans Consultations.');
         }
-        const reviewReason = isPacsSignature
+        const reviewReason = isImagingImage
+          ? result.status === 403 ? 'Vos droits sur cet examen ont changé.'
+            : result.status === 409 ? 'L’examen ou son image a changé depuis la saisie.'
+              : result.status === 404 ? 'Cet examen est devenu indisponible.'
+                : 'Le serveur a refusé l’image.'
+          : isPacsSignature
           ? result.status === 403 ? 'Vos droits de signature ont changé.'
             : result.status === 404 ? 'Cette étude n’est plus disponible.'
               : result.status === 409 ? 'Le compte rendu a changé depuis la préparation de la signature.'
@@ -3541,5 +3599,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, clearRejectedPacsReport, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, openPacsSignatureReview, clearRejectedPacsReport, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readImagingAttachmentStatus, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

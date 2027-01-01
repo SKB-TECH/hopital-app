@@ -467,9 +467,14 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
       assert.equal(connected.readLocalPatient('first').history.imaging.rows.find(({ id }) => id === imagingValidationId).localValidation, 'pending');
       assert.throws(() => connected.queueImagingImage('first', reportOrderId, 'aW52YWxpZA=='));
       assert.throws(() => connected.queueImagingImage('second', reportOrderId, image.toString('base64')));
-      assert.equal(connected.queueImagingImage('first', reportOrderId, image.toString('base64')), true);
+      assert.throws(() => connected.queueImagingImage('first', reportOrderId, image.toString('base64'), 'other', 4));
+      assert.throws(() => connected.queueImagingImage('first', reportOrderId, image.toString('base64'), 'staff', 3));
+      assert.equal(connected.queueImagingImage('first', reportOrderId, image.toString('base64'), 'staff', 4), true);
       assert.throws(() => connected.queueImagingImage('first', reportOrderId, image.toString('base64')));
       assert.deepEqual(connected.readExamImage('first', reportOrderId, 'staff'), { type: 'image/png', data: image.toString('base64') });
+      assert.equal(connected.readImagingAttachmentStatus('first', reportOrderId, 'staff').status, 'pending');
+      assert.equal(connected.readImagingAttachmentStatus('first', reportOrderId, 'other'), null);
+      assert.equal(connected.readImagingAttachmentStatus('second', reportOrderId, 'staff'), null);
       const labResult = { testCode: 'HGB', value: '8', unit: 'g/L', text: '', referenceRange: 'Intervalle fictif' };
       assert.throws(() => connected.queueLabResult('second', resultOrderId, labResult));
       assert.throws(() => connected.queueLabResult('first', resultOrderId, { ...labResult, testCode: 'OTHER' }));
@@ -570,6 +575,7 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
   assert.equal(reportOrder.status, 'IN_PROGRESS');
   assert.equal(reportOrder.localFileStatus, 'available');
   assert.equal(reportOrder.localExamImage, undefined);
+  assert.equal(offline.readImagingAttachmentStatus('first', reportOrderId, 'staff'), null);
   assert.deepEqual(offline.readExamImage('first', reportOrderId, 'staff'), { type: 'image/png', data: image.toString('base64') });
   assert.equal(firstRecord.history.billing.rows.find(({ id }) => id === invoiceId).localFileStatus, 'available');
   assert.equal(firstRecord.history.documents.rows[0].localFileStatus, 'available');
@@ -2315,4 +2321,57 @@ test('une délivrance préparée reste un brouillon lié à la version et au num
   assert.equal(writeRequests, 0);
   reopened.queueBloodReservationCancellation('reserved', 2, 'Motif fictif', 'staff');
   assert.equal(reopened.readBloodTransfusionDraft('reserved', 2, 'staff'), null);
+});
+
+test('la comparaison PACS ouvre le refus sélectionné et utilise la version actuelle du serveur', async (t) => {
+  const options = fixture(t);
+  const store = createOfflineStore(options);
+  store.write({
+    ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000, tasks: [],
+    pacsSignatures: { verifiedUntil: 2000, rows: [{ id: 'study', version: 2 }] },
+    pending: [
+      { id: 'first', kind: 'pacs-signature', studyId: 'study', version: 1, status: 'failed', finalReport: 'Première saisie' },
+      { id: 'second', kind: 'pacs-signature', studyId: 'study', version: 2, status: 'failed', finalReport: 'Deuxième saisie' },
+    ],
+  });
+  store.close();
+
+  let requestCount = 0;
+  let connectedOwner = 'staff';
+  let allowed = true;
+  const settings = { ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
+    fetch: async (url) => {
+      assert.match(new URL(url).pathname, /\/imaging-studies\/study\/signature-review$/);
+      requestCount++;
+      return allowed ? Response.json({ id: 'study', version: 3, finalReport: 'Version du serveur', ownerId: connectedOwner,
+        organizationId: 'hospital' }) : new Response(null, { status: 403 });
+    },
+  };
+  let offline = createOfflineTasks(settings);
+  t.after(() => offline.close());
+  assert.equal(offline.readRejectedPacsReport('study', 3, 'staff'), null);
+  assert.equal(await offline.openPacsSignatureReview('study', 'first', 'other'), null);
+  assert.equal(requestCount, 0);
+  const first = await offline.openPacsSignatureReview('study', 'first', 'staff');
+  assert.equal(first.study.version, 3);
+  assert.equal(first.study.finalReport, 'Version du serveur');
+  assert.deepEqual(first.draft, { id: 'first', finalReport: 'Première saisie' });
+  const second = await offline.openPacsSignatureReview('study', 'second', 'staff');
+  assert.deepEqual(second.draft, { id: 'second', finalReport: 'Deuxième saisie' });
+  connectedOwner = 'other';
+  assert.equal(await offline.openPacsSignatureReview('study', 'first', 'staff'), null);
+  connectedOwner = 'staff';
+  allowed = false;
+  assert.equal(await offline.openPacsSignatureReview('study', 'first', 'staff'), null);
+  assert.equal(offline.readRejectedPacsReport('study', 3, 'staff'), null);
+  allowed = true;
+  await offline.openPacsSignatureReview('study', 'first', 'staff');
+  offline.close();
+  offline = createOfflineTasks({ ...settings, fetch: async () => { throw new Error('Réseau coupé'); } });
+  assert.equal(offline.readLocalPacsSignatures().copy.verifiedUntil, 2000);
+  assert.equal(offline.readRejectedPacsReport('study', 3, 'staff', 'first').finalReport, 'Première saisie');
+  offline.queuePacsSignature('study', 'Correction pendant une coupure', 3, 'staff', 'first');
+  const pending = offline.readLocalPacsSignatures().pending;
+  assert.equal(pending.find(({ status }) => status === 'pending').finalReport, 'Correction pendant une coupure');
+  assert.equal(pending.find(({ status }) => status === 'failed').id, 'second');
 });
