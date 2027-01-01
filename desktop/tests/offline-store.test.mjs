@@ -220,6 +220,8 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
   const options = fixture(t);
   const seenPatients = new Set();
   const examId = 'e004e142-e4bc-4512-b174-fe89be636c46';
+  const priorExamIds = Array.from({ length: 12 }, (_, index) =>
+    `e004e142-e4bc-4512-b174-${String(index).padStart(12, '0')}`);
   const image = Buffer.from('89504e470d0a1a0a00000000', 'hex');
   const invoiceId = 'c446577e-96fb-4bbc-9f5b-195101c58dea';
   const pdf = Buffer.from('%PDF-1.7\n', 'ascii');
@@ -259,9 +261,12 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
   const dicom = Buffer.alloc(132);
   dicom.write('DICM', 128);
   let now = 1500;
+  let networkAvailable = true;
+  let messageUnavailable = true;
   const connected = createOfflineTasks({
     ...options, file: options.legacyFile, origin: 'https://example.test', now: () => now,
     fetch: async (url, options) => {
+      if (!networkAvailable) throw new Error('Réseau indisponible');
       if (url === deliveryUrl) {
         documentDownloads++;
         assert.equal(options.credentials, 'omit');
@@ -270,6 +275,13 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
       if (url === dicomUrl) return new Response(dicom, { headers: { 'Content-Type': 'application/octet-stream' } });
       const { pathname, searchParams } = new URL(url);
       if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/contacts/offline')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', rows: [{ id: 'contact', name: 'Collègue fictif' }],
+      });
+      if (pathname.endsWith('/messages/offline')) {
+        if (messageUnavailable) return new Response(null, { status: 503 });
+        return Response.json({ id: JSON.parse(options.body).offlineId, createdAt: new Date(now).toISOString() });
+      }
       if (pathname.endsWith('/patients/offline-index')) return Response.json({
         ownerId: 'staff', organizationId: 'hospital',
         patients: searchParams.get('after') ? [{ id: 'second', name: 'Second' }] : [{ id: 'first', name: 'Premier' }],
@@ -375,13 +387,13 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
         imagingSubmission = JSON.parse(options.body);
         return Response.json({ id: imagingSubmission.offlineId });
       }
-      if (pathname.endsWith(`/${examId}/exam-image`)) return new Response(image, { headers: { 'Content-Type': 'image/png' } });
+      if ([examId, ...priorExamIds].some((id) => pathname.endsWith(`/${id}/exam-image`))) return new Response(image, { headers: { 'Content-Type': 'image/png' } });
       const patientId = searchParams.get('patientId');
       if (!patientId) return new Response(null, { status: 403 });
       seenPatients.add(patientId);
       if (pathname.endsWith('/imaging/orders') && patientId === 'first') {
         return Response.json({ data: [
-          ...Array.from({ length: 12 }, (_, index) => ({ id: `order-${index}`, patientId, hasExamImage: false })),
+          ...priorExamIds.map((id) => ({ id, patientId, hasExamImage: true })),
           { id: examId, patientId, hasExamImage: true, canStartOffline: true, status: 'ORDERED', version: 2 },
           { id: reportOrderId, patientId, canReportOffline: true, canAttachOfflineImage: true, status: 'IN_PROGRESS', version: 4 },
           { id: imagingValidationId, patientId, canValidateOffline: true, report: 'Compte rendu déjà reçu', status: 'IN_PROGRESS', version: 6 },
@@ -403,6 +415,9 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
           status: patientId === 'first' ? 'COLLECTED' : 'ORDERED', canStartOffline: patientId === 'first', version: 3 },
       };
       const endpoint = Object.keys(sections).find((key) => pathname.endsWith(key));
+      if (endpoint === '/appointments' && patientId === 'second' && now > 1500) {
+        return new Response(null, { status: 503 });
+      }
       if (endpoint === '/laboratory/orders' && patientId === 'first') return Response.json({ data: [
         { ...sections[endpoint], patientId },
         { id: collectionOrderId, patientId, status: 'ORDERED', canCollectOffline: true, version: 3 },
@@ -435,14 +450,38 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
       const readInvoice = () => prepared.readPatientFile(oldState, 'first', `invoice:${invoiceId}`, now);
       assert.equal(invoiceDownloads, 1);
       assert.equal(readInvoice(), null);
-      now += 15 * 60 * 1000;
+      connected.enqueueMessage({ recipientId: 'contact', body: 'Message en attente' });
+      networkAvailable = false;
+      await connected.synchronize(false);
+      assert.equal(invoiceDownloads, 1);
+
+      networkAvailable = true;
+      now += 5000;
       await connected.synchronize(false);
       await waitForCopy(() => readInvoice()
         && prepared.readPatientFile(oldState, 'first', `document:${dicomId}:${dicomFileId}`, now + 1)?.data
         && prepared.readPatientHistory(oldState, 'second')?.labResults?.savedAt === now
         && documentDownloads === 2,
-      'La facture doit être préparée automatiquement après une erreur temporaire');
+      'La facture doit être préparée dès la reconnexion');
       assert.equal(invoiceDownloads, 2);
+      assert.equal(connected.snapshot().pendingMessages.length, 1);
+      messageUnavailable = false;
+      await connected.synchronize(false);
+      assert.deepEqual(connected.snapshot().pendingMessages, []);
+      assert.equal(prepared.readPatientHistory(oldState, 'second').appointments.savedAt, 1500);
+      const restarted = createOfflineTasks({
+        ...options, file: options.legacyFile, origin: 'https://example.test', now: () => now,
+        fetch: () => assert.fail('Le dossier préparé doit se lire sans réseau'),
+      });
+      try {
+        assert.equal(restarted.readLocalPatient('second').history.appointments.rows[0].reason, 'Suivi');
+        for (const id of [...priorExamIds, examId]) {
+          assert.deepEqual(restarted.readExamImage('first', id, 'staff'), { type: 'image/png', data: image.toString('base64') });
+        }
+        assert.deepEqual(restarted.readInvoicePdf('first', invoiceId, 'staff'), { type: 'application/pdf', data: pdf.toString('base64') });
+      } finally {
+        restarted.close();
+      }
       assert.throws(() => connected.queueExamOperation('second', examId, 'imaging'));
       assert.equal(connected.queueExamOperation('first', examId, 'imaging'), true);
       assert.throws(() => connected.queueExamOperation('first', examId, 'imaging'));
@@ -1488,31 +1527,75 @@ test('conserve les conversations au-delà des cent premiers messages et les reli
   assert.equal(messageHistory.rows.find(({ contactId }) => contactId === 'other-contact').id, 'message-200');
 });
 
-test('un message confirmé est lisible après une nouvelle coupure sans attendre le prochain téléchargement', async (t) => {
+test('un message dont la réponse a été perdue est renvoyé avec la même référence après redémarrage', async (t) => {
   const options = fixture(t);
   const createdAt = '2026-12-31T11:58:00.000Z';
   const settings = { ...options, file: options.legacyFile, origin: 'https://example.test', now: () => Date.parse('2026-12-31T12:00:00Z') };
-  const connected = createOfflineTasks({
-    ...settings,
-    fetch: async (url, request) => {
-      const { pathname } = new URL(url);
-      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
-      const owner = { ownerId: 'staff', organizationId: 'hospital' };
-      if (pathname.endsWith('/contacts/offline')) return Response.json({ ...owner, rows: [{ id: 'contact', name: 'Collègue fictif' }] });
-      if (pathname.endsWith('/channels/offline')) return Response.json({ ...owner, rows: [{ id: 'channel', name: 'Canal fictif' }] });
-      if (pathname.endsWith('/offline-history')) return Response.json({ ...owner, rows: [] });
-      if (pathname.endsWith('/messages/offline')) return Response.json({ id: JSON.parse(request.body).offlineId, createdAt });
-      return new Response(null, { status: 403 });
-    },
-  });
+  const submissions = [];
+  let sessionExpired = false;
+  let signedInUser = 'staff';
+  let refreshAttempts = 0;
+  const acknowledged = new Map();
+  const server = async (url, request) => {
+    const { pathname } = new URL(url);
+    if (pathname.endsWith('/auth/me')) {
+      if (sessionExpired) return new Response(null, { status: 401 });
+      return Response.json({ id: signedInUser, organizationId: 'hospital' });
+    }
+    if (pathname.endsWith('/auth/refresh')) {
+      if (++refreshAttempts === 1) return new Response(null, { status: 503 });
+      sessionExpired = false;
+      return Response.json({ refreshed: true });
+    }
+    const owner = { ownerId: signedInUser, organizationId: 'hospital' };
+    if (pathname.endsWith('/contacts/offline')) return Response.json({ ...owner, rows: [{ id: 'contact', name: 'Collègue fictif' }] });
+    if (pathname.endsWith('/channels/offline')) return Response.json({ ...owner, rows: [{ id: 'channel', name: 'Canal fictif' }] });
+    if (pathname.endsWith('/offline-history')) return Response.json({ ...owner, rows: [] });
+    if (pathname.endsWith('/messages/offline')) {
+      const { offlineId, body } = JSON.parse(request.body);
+      submissions.push(offlineId);
+      if (!acknowledged.has(offlineId)) acknowledged.set(offlineId, body);
+      assert.equal(acknowledged.get(offlineId), body);
+      if (submissions.length === 1) throw new Error('Réponse perdue après enregistrement');
+      return Response.json({ id: offlineId, createdAt });
+    }
+    return new Response(null, { status: 403 });
+  };
+  const connected = createOfflineTasks({ ...settings, fetch: server });
   try {
     await connected.synchronize(false);
     connected.enqueueMessage({ recipientId: 'contact', body: 'Message direct fictif' });
     connected.enqueueMessage({ channelId: 'channel', body: 'Message de canal fictif' });
     await connected.synchronize(false);
-    assert.deepEqual(connected.snapshot().pendingMessages, []);
+    assert.equal(connected.snapshot().pendingMessages.length, 2);
   } finally {
     connected.close();
+  }
+  signedInUser = 'other-staff';
+  const blocked = createOfflineTasks({ ...settings, fetch: server });
+  try {
+    await blocked.synchronize(false);
+    assert.equal(blocked.snapshot().available, false);
+    assert.deepEqual(blocked.snapshot().pendingMessages, []);
+    assert.equal(submissions.length, 1);
+  } finally {
+    blocked.close();
+  }
+  signedInUser = 'staff';
+  sessionExpired = true;
+  const reconnected = createOfflineTasks({ ...settings, fetch: server });
+  try {
+    await reconnected.synchronize(false);
+    assert.equal(reconnected.snapshot().available, false);
+    assert.equal(submissions.length, 1);
+    await reconnected.synchronize(false);
+    assert.equal(refreshAttempts, 2);
+    assert.deepEqual(reconnected.snapshot().pendingMessages, []);
+    assert.equal(submissions.length, 3);
+    assert.equal(submissions[0], submissions[1]);
+    assert.equal(acknowledged.size, 2);
+  } finally {
+    reconnected.close();
   }
   const restarted = createOfflineTasks({ ...settings, fetch: async () => { throw new Error('Poste hors connexion'); } });
   t.after(() => restarted.close());
@@ -1521,6 +1604,70 @@ test('un message confirmé est lisible après une nouvelle coupure sans attendre
   assert.equal(messageHistory.rows[0].createdAt, createdAt);
   assert.equal(channelHistory.rows[0].body, 'Message de canal fictif');
   assert.equal(channelHistory.rows[0].createdAt, createdAt);
+  restarted.close();
+  signedInUser = 'other-staff';
+  const shared = createOfflineTasks({ ...settings, fetch: server });
+  try {
+    await shared.synchronize(false);
+    assert.equal(shared.snapshot().available, true);
+    assert.equal(shared.snapshot().contacts.rows[0].name, 'Collègue fictif');
+    assert.deepEqual(shared.snapshot().messageHistory.rows, []);
+    assert.equal(submissions.length, 3);
+  } finally {
+    shared.close();
+  }
+});
+
+test('une conversation temporairement indisponible ne bloque pas les autres conversations', async (t) => {
+  const options = fixture(t);
+  const time = Date.parse('2026-12-31T12:00:00Z');
+  const attempts = [];
+  let directAvailable = false;
+  let tasksAvailable = false;
+  const offline = createOfflineTasks({
+    ...options, file: options.legacyFile, origin: 'https://example.test', now: () => time,
+    fetch: async (url, request) => {
+      const { pathname } = new URL(url);
+      const owner = { ownerId: 'staff', organizationId: 'hospital' };
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: owner.ownerId, organizationId: owner.organizationId });
+      if (pathname.endsWith('/workspace/tasks')) {
+        if (!request?.body) return Response.json([]);
+        const task = JSON.parse(request.body);
+        attempts.push(task.title);
+        if (!tasksAvailable) return new Response(null, { status: 503 });
+        return Response.json({ id: task.offlineId });
+      }
+      if (pathname.endsWith('/contacts/offline')) return Response.json({ ...owner, rows: [{ id: 'contact', name: 'Collègue fictif' }] });
+      if (pathname.endsWith('/channels/offline')) return Response.json({ ...owner, rows: [{ id: 'channel', name: 'Canal fictif' }] });
+      if (pathname.endsWith('/offline-history')) return Response.json({ ...owner, rows: [] });
+      if (pathname.endsWith('/messages/offline')) {
+        const { body, offlineId } = JSON.parse(request.body);
+        attempts.push(body);
+        if (pathname === '/api/proxy/api/v1/workspace/messages/offline' && !directAvailable) {
+          return new Response(null, { status: 503 });
+        }
+        return Response.json({ id: offlineId, createdAt: new Date(time).toISOString() });
+      }
+      return new Response(null, { status: 403 });
+    },
+  });
+  t.after(() => offline.close());
+  await offline.synchronize(false);
+  offline.enqueue('Première tâche', 'tasks', 'staff');
+  offline.enqueue('Deuxième tâche', 'tasks', 'staff');
+  offline.enqueueMessage({ recipientId: 'contact', body: 'Premier message direct' });
+  offline.enqueueMessage({ recipientId: 'contact', body: 'Deuxième message direct' });
+  offline.enqueueMessage({ channelId: 'channel', body: 'Message de canal' });
+  await offline.synchronize(false);
+  assert.deepEqual(attempts, ['Première tâche', 'Premier message direct', 'Message de canal']);
+  assert.equal(offline.snapshot().pendingMessages.length, 2);
+  assert.equal(offline.snapshot().channelHistory.rows[0].body, 'Message de canal');
+
+  directAvailable = true;
+  tasksAvailable = true;
+  await offline.synchronize(false);
+  assert.deepEqual(attempts.slice(3), ['Première tâche', 'Deuxième tâche', 'Premier message direct', 'Deuxième message direct']);
+  assert.deepEqual(offline.snapshot().pendingMessages, []);
 });
 
 test('les tâches attribuées, les modifications et les canaux restent en file après redémarrage', async (t) => {

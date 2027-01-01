@@ -28,7 +28,6 @@ const patientHistoryEndpoints = {
 };
 
 const unavailableInvoiceStatuses = ['DRAFT', 'CANCELLED', 'VOID'];
-const patientFileLimit = 12;
 
 const documentAttachmentTypes = new Set([
   'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain', 'application/dicom',
@@ -95,8 +94,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
 
   async function account(refresh = false) {
     let response = await request('/auth/me');
-    if (response.status === 401 && refresh && (await request('/auth/refresh', {})).ok) {
-      response = await request('/auth/me');
+    if (response.status === 401 && refresh) {
+      const renewed = await request('/auth/refresh', {});
+      if (renewed.status === 429 || renewed.status >= 500) {
+        throw new Error('Renouvellement de la session temporairement indisponible.');
+      }
+      if (renewed.ok) response = await request('/auth/me');
     }
     if (!response.ok) return { status: response.status };
     return { status: response.status, user: await response.json() };
@@ -558,6 +561,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
         for (let item = queue.shift(); item && revision === sessionRevision; item = queue.shift()) {
           const history = {};
+          const previousHistory = store.readPatientHistory(state, item.id);
           for (const [section, [endpoint, fields]] of Object.entries(patientHistoryEndpoints)) {
             if (revision !== sessionRevision) return;
             try {
@@ -569,6 +573,10 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
               }
             } catch {
               incomplete++;
+              const previousSection = previousHistory?.[section];
+              if (previousSection && now() - previousSection.savedAt < lease) {
+                history[section] = previousSection;
+              }
             }
           }
           if (revision !== sessionRevision) return;
@@ -578,16 +586,16 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             if (order.hasExamImage === false) store.removePatientFile(state, order.id);
           }
           const imagingWithFiles = imaging.filter(({ hasExamImage }) => hasExamImage === true);
-          for (const order of imagingWithFiles.slice(0, patientFileLimit)) {
+          for (const order of imagingWithFiles) {
             if (revision !== sessionRevision) return;
             try { await prepareExamImage(state, item.id, order, revision); } catch { incomplete++; }
           }
           const issuedInvoices = history.billing?.rows.filter(({ status }) => !unavailableInvoiceStatuses.includes(status)) ?? [];
-          for (const invoice of issuedInvoices.slice(0, patientFileLimit)) {
+          for (const invoice of issuedInvoices) {
             if (revision !== sessionRevision) return;
             try { await prepareInvoicePdf(state, item.id, invoice, revision); } catch { incomplete++; }
           }
-          for (const document of history.documents?.rows.filter(({ fileId }) => fileId).slice(0, patientFileLimit) ?? []) {
+          for (const document of history.documents?.rows.filter(({ fileId }) => fileId) ?? []) {
             if (revision !== sessionRevision) return;
             try { await prepareDocumentAttachment(state, item.id, document, revision); } catch { incomplete++; }
           }
@@ -2719,19 +2727,24 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
 
   async function send(refresh = false, retry = false) {
     if (!secureStorageAvailable()) return;
-    const revision = sessionRevision;
-    const { user, status } = await account(refresh);
+    let revision = sessionRevision;
+    const shouldRefresh = refresh || read()?.pending.some(({ status }) => status === 'pending');
+    const { user, status } = await account(shouldRefresh);
     if (revision !== sessionRevision) return;
+    const reconnected = !online && Boolean(user?.id && user.organizationId);
     online = status < 500;
     let initial = read();
     if (!user?.id || !user.organizationId) {
-      if (initial?.verifiedUntil && (status === 403 || status === 401 && refresh)) lock();
+      if (initial?.verifiedUntil && (status === 403 || status === 401 && shouldRefresh)) lock();
       issue = 'Connectez-vous pour préparer les données de ce poste.';
       return;
     }
     const sameAccount = initial && matches(initial, user);
     if (initial && !sameAccount) {
-      if (initial.verifiedUntil) lock();
+      if (initial.verifiedUntil) {
+        lock();
+        revision = sessionRevision;
+      }
       if (initial.pending.length || recentDrafts(initial).length) {
         issue = 'Reconnectez le compte propriétaire des éléments en attente sur ce poste.';
         return;
@@ -2755,6 +2768,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       nextHistoryRefresh = 0;
       historyOffset = 0;
       historyNeedsRetry = false;
+    }
+
+    if (reconnected) {
+      nextDirectoryRefresh = 0;
+      nextHistoryRefresh = 0;
     }
 
     let supportsVitals = initial.nursingIndex?.supportsVitals === true;
@@ -2995,11 +3013,14 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       nextDirectoryRefresh = now() + 120000;
     }
     issue = '';
+    const deferredMessageThreads = new Set();
+    let deferOtherOperations = false;
     for (const { id } of read().pending) {
       if (revision !== sessionRevision) return;
       const current = read();
       const item = current.pending.find((row) => row.id === id);
-      if (!item || item.waitingRoomStartId || item.handoverDraftId) continue;
+      if (!item || item.waitingRoomStartId || item.handoverDraftId
+        || (deferOtherOperations && item.kind !== 'message')) continue;
       if (item.registrationLink && ['appointment-booking', 'service-request'].includes(item.kind)) {
         const linked = current.pending.some((row) => row.kind === 'patient-registration'
           && (row.registrationLink ?? row.id) === item.registrationLink);
@@ -3032,6 +3053,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const isTaskUpdate = item.kind === 'task-update';
       const isChannelCreate = item.kind === 'channel-create';
       const isMessage = item.kind === 'message';
+      const messageThread = item.channelId ? `channel:${item.channelId}` : `direct:${item.recipientId}`;
+      if (isMessage && deferredMessageThreads.has(messageThread)) continue;
       const isAlertRead = item.kind === 'alert-read';
       const isRegistration = item.kind === 'patient-registration';
       const isWaitingRoomClose = item.kind === 'waiting-room-close';
@@ -3649,17 +3672,29 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
 
       } else {
         issue = 'Envoi en attente. Doclyn réessaiera automatiquement.';
+        if (result.status === 401) return;
+        if (result.status === 429 || result.status >= 500) {
+          if (isMessage) {
+            deferredMessageThreads.add(messageThread);
+            continue;
+          }
+          if (item.kind === 'tasks' || isTaskUpdate || isCompletion) {
+            deferOtherOperations = true;
+            continue;
+          }
+        }
         break;
       }
     }
+    return true;
   }
 
   function synchronize(refresh, retry) {
     if (busy) return busy;
-    busy = send(refresh, retry).then(() => {
-      if (!online || preparingPatientHistory || now() < nextHistoryRefresh) return;
+    busy = send(refresh, retry).then((accountVerified) => {
+      if (!accountVerified || !online || preparingPatientHistory || now() < nextHistoryRefresh) return;
       const state = read();
-      if (issue || !state?.automaticSetup || !(now() < state.verifiedUntil) || !state.patientIndex?.rows.length) return;
+      if (!state?.automaticSetup || !(now() < state.verifiedUntil) || !state.patientIndex?.rows.length) return;
       nextHistoryRefresh = now() + 4 * 60 * 60 * 1000;
       const revision = sessionRevision;
       void preparePatientHistories({ offset: historyOffset, limit: 40 }).then(({ incomplete, nextOffset }) => {
