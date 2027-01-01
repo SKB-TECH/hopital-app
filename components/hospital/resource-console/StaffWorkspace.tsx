@@ -21,7 +21,21 @@ const priorities: Record<string, string> = { NORMAL: "Normale", HIGH: "Haute", U
 const messageEmojis = ["😀", "😊", "😂", "🙂", "😉", "🙏", "👍", "👏", "🙌", "💪", "❤️", "💙", "✅", "🎉", "👀", "💬", "📌", "📅", "⏰", "💡", "🩺", "🏥", "🚑", "✨"];
 
 type LocalMessage = { id: string; body: string; status: "pending" | "failed" };
-type LocalTaskCompletion = { taskId: string; status: "pending" | "failed"; title?: string };
+type PendingChannel = { id: string; name: string; status: "pending" | "failed" };
+type LocalTaskCompletion = { taskId: string; status: "pending" | "failed"; title?: string; update?: boolean };
+type WorkspaceTaskChanges = {
+  title?: string; description?: string; priority?: string; scheduledAt?: string | null; assigneeId?: string; status?: string;
+};
+type WorkspaceTaskUpdate = { userId: string; id: string; revision: string; changes: WorkspaceTaskChanges };
+
+function workspaceWriteBridge() {
+  return (window as Window & { doclynDesktop?: {
+    connectionStatus(): Promise<{ online: boolean }>;
+    updateWorkspaceTask?(input: WorkspaceTaskUpdate): Promise<boolean>;
+    pendingWorkspaceChannels?(userId: string): Promise<PendingChannel[]>;
+    queueWorkspaceChannel?(input: { userId: string; name: string; memberIds: FormDataEntryValue[] }): Promise<boolean>;
+  } }).doclynDesktop;
+}
 
 function taskReviewBridge() {
   return (window as Window & { doclynDesktop?: {
@@ -47,6 +61,9 @@ export function StaffWorkspace({ section }: { section: string }) {
   const [channels, setChannels] = useState<Array<{ id: string; name: string }>>([]);
   const [channel, setChannel] = useState("");
   const [newChannel, setNewChannel] = useState(false);
+  const [channelQueue, setChannelQueue] = useState<{ userId: string; items: PendingChannel[] }>();
+  const [channelQueueRefresh, setChannelQueueRefresh] = useState(0);
+  const pendingChannels = channelQueue?.userId === user?.id ? channelQueue?.items ?? [] : [];
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -157,6 +174,26 @@ export function StaffWorkspace({ section }: { section: string }) {
       .catch((err) => { if (!request.signal.aborted) setError(readError(err)); });
     return () => request.abort();
   }, [messages, refresh]);
+
+  useEffect(() => {
+    const desktop = workspaceWriteBridge();
+    const userId = user?.id;
+    if (!messages || !userId || !desktop?.pendingWorkspaceChannels) return;
+    let active = true;
+    let previous: PendingChannel[] = [];
+    const read = async () => {
+      const items = await desktop.pendingWorkspaceChannels?.(userId).catch(() => undefined);
+      if (!active || !items) return;
+      if (previous.some((item) => item.status === "pending" && !items.some(({ id }) => id === item.id))) {
+        setRefresh((value) => value + 1);
+      }
+      previous = items;
+      setChannelQueue({ userId, items });
+    };
+    void read();
+    const timer = window.setInterval(read, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [messages, user?.id, channelQueueRefresh]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -339,9 +376,25 @@ export function StaffWorkspace({ section }: { section: string }) {
         return;
       }
       if (!messages && desktop?.queueWorkspaceItem && offline) {
-        if (!user?.id || editingTask) throw new Error("Cette modification demande une connexion. La saisie reste dans le formulaire.");
+        if (!user?.id) throw new Error("Le compte local est indisponible.");
         const assigneeId = String(data.assigneeId ?? "");
-        if (assigneeId && assigneeId !== user.id) throw new Error("Hors connexion, attribuez la tâche à votre compte. La saisie reste dans le formulaire.");
+        if (editingTask) {
+          const bridge = workspaceWriteBridge();
+          if (!editingTask.revision || !bridge?.updateWorkspaceTask) throw new Error("La copie locale de cette tâche est indisponible.");
+          await bridge.updateWorkspaceTask({
+            userId: user.id, id: editingTask.id, revision: editingTask.revision,
+            changes: {
+              title: String(data.title ?? ""), description: String(data.description ?? ""),
+              priority: String(data.priority ?? "NORMAL"), status: String(data.status),
+              ...(assigneeId !== (editingTask.assigneeId ?? "") && { assigneeId }),
+              scheduledAt: data.scheduledAt ? new Date(String(data.scheduledAt)).toISOString() : null,
+            },
+          });
+          form.reset();
+          setCompose(false);
+          setSubmitFeedback("Modification de la tâche en attente de synchronisation.");
+          return;
+        }
         await desktop.queueWorkspaceItem({
           userId: user.id, resource: section, title: String(data.title ?? ""),
           scheduledAt: data.scheduledAt ? new Date(String(data.scheduledAt)).toISOString() : null,
@@ -375,6 +428,15 @@ export function StaffWorkspace({ section }: { section: string }) {
     setPending(true);
     setError("");
     try {
+      const bridge = workspaceWriteBridge();
+      if (bridge?.queueWorkspaceChannel && !(await bridge.connectionStatus()).online) {
+        if (!user?.id) throw new Error("Le compte local est indisponible.");
+        await bridge.queueWorkspaceChannel({ userId: user.id, name: String(data.get("name") ?? ""), memberIds: data.getAll("memberIds") });
+        setNewChannel(false);
+        setChannelQueueRefresh((value) => value + 1);
+        setSubmitFeedback("Canal en attente de confirmation. Il sera accessible après synchronisation.");
+        return;
+      }
       const { data: [created] } = await api.post("/workspace/channels", { name: data.get("name"), memberIds: data.getAll("memberIds") });
       setChannels((items) => [...items, created]);
       selectThread("channel", created.id);
@@ -397,9 +459,15 @@ export function StaffWorkspace({ section }: { section: string }) {
         completeWorkspaceTask(input: { userId: string; id: string; revision: string }): Promise<boolean>;
       } }).doclynDesktop;
       if (section === "tasks" && desktop?.completeWorkspaceTask && !(await desktop.connectionStatus()).online) {
-        if (status !== "DONE") throw new Error("Seule la clôture est disponible hors connexion.");
         const task = rows.find((row) => row.id === id);
         if (!user?.id || !task?.editable || !task.revision) throw new Error("Cette tâche ne dispose pas d’une copie locale à jour.");
+        if (status !== "DONE") {
+          const bridge = workspaceWriteBridge();
+          if (!bridge?.updateWorkspaceTask || !status) throw new Error("Ce changement de statut est indisponible.");
+          await bridge.updateWorkspaceTask({ userId: user.id, id, revision: task.revision, changes: { status } });
+          setSubmitFeedback("Changement de statut en attente de synchronisation.");
+          return;
+        }
         await desktop.completeWorkspaceTask({ userId: user.id, id, revision: task.revision });
         setRows((items) => items.map((row) => row.id === id ? { ...row, status: "DONE", editable: false } : row));
         setSubmitFeedback("Clôture enregistrée sur ce poste, en attente de synchronisation.");
@@ -462,7 +530,7 @@ export function StaffWorkspace({ section }: { section: string }) {
         <Button variant="outline" aria-label="Actualiser" onClick={() => { setError(""); setRefresh((n) => n + 1); }}><RefreshCcw className="size-4" /></Button>
       </div>
     </header>}
-    {!messages && submitFeedback && <p role="status" className="text-sm text-muted-foreground">{submitFeedback}</p>}
+    {(!messages || !selectedThread) && submitFeedback && <p role="status" className="text-sm text-muted-foreground">{submitFeedback}</p>}
     {section === "tasks" && taskCompletions.length > 0 && (
       <section aria-label="Synchronisation des clôtures" className="divide-y rounded-lg border bg-card px-4">
         {taskCompletions.map((item) => (
@@ -470,14 +538,25 @@ export function StaffWorkspace({ section }: { section: string }) {
             <div>
               <p className="font-medium">{rows.find(({ id }) => id === item.taskId)?.title ?? item.title ?? "Tâche indisponible"}</p>
               <p className={item.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
-                {item.status === "failed" ? "Clôture à vérifier" : "Clôture en attente de confirmation"}
+                {item.update
+                  ? item.status === "failed" ? "Modification à vérifier" : "Modification en attente de confirmation"
+                  : item.status === "failed" ? "Clôture à vérifier" : "Clôture en attente de confirmation"}
               </p>
             </div>
             {item.status === "failed" && <Button variant="outline" size="sm" disabled={Boolean(discardingCompletion)}
-              onClick={() => void discardCompletion(item.taskId)}>Retirer la clôture locale</Button>}
+              onClick={() => void discardCompletion(item.taskId)}>{item.update ? "Retirer la modification locale" : "Retirer la clôture locale"}</Button>}
           </div>
         ))}
       </section>
+    )}
+    {messages && pendingChannels.length > 0 && (
+      <ul aria-label="Canaux à synchroniser" className="divide-y rounded-lg border bg-card px-4">
+        {pendingChannels.map((item) => <li key={item.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+          <span>{item.name}</span><span className={item.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+            {item.status === "failed" ? "Création à vérifier" : "En attente de confirmation"}
+          </span>
+        </li>)}
+      </ul>
     )}
     {error && <ProfessionalError message={error} />}
     <dialog ref={dialog} aria-labelledby="workspace-compose-title" onCancel={(event) => { event.preventDefault(); if (!pending) { setCompose(false); setNewChannel(false); } }} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-xl border border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/45">
@@ -503,7 +582,8 @@ export function StaffWorkspace({ section }: { section: string }) {
           <label className="grid gap-2 text-sm font-medium sm:col-span-2">Titre<input name="title" defaultValue={editingTask?.title} className={`${inputClass} h-11`} placeholder={calendar ? "Ex. Réunion de service" : "Ex. Vérifier le stock du service"} required maxLength={180} /></label>
           {!calendar && <>
             <label className="grid gap-2 text-sm font-medium sm:col-span-2">Description<textarea name="description" rows={4} maxLength={6000} defaultValue={editingTask?.description} className={inputClass} /></label>
-            <label className="grid gap-2 text-sm font-medium">Responsable<select name="assigneeId" defaultValue={contacts.some((person) => person.id === editingTask?.assigneeId) ? editingTask?.assigneeId : ""} className={`${inputClass} h-11`}><option value="">Moi</option>{contacts.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+            <label className="grid gap-2 text-sm font-medium">Responsable<select name="assigneeId" defaultValue={editingTask?.assigneeId ?? ""} className={`${inputClass} h-11`}><option value="">Moi</option>{editingTask?.assigneeId && !contacts.some((person) => person.id === editingTask.assigneeId) &&
+              <option value={editingTask.assigneeId}>{editingTask.assignee || "Responsable actuel"}</option>}{contacts.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
             <label className="grid gap-2 text-sm font-medium">Priorité<select name="priority" defaultValue={editingTask?.priority ?? "NORMAL"} className={`${inputClass} h-11`}>{Object.entries(priorities).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             {editingTask && <label className="grid gap-2 text-sm font-medium">Statut<select name="status" defaultValue={editingTask.status} className={`${inputClass} h-11`}>{Object.entries(statuses).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
           </>}

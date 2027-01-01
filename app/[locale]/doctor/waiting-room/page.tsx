@@ -8,6 +8,8 @@ import { useEffect, useState } from "react";
 import { ArrowRight, BellRing, CheckCircle2, RefreshCw, Stethoscope } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/shared/lib/http/api";
+import { useMe } from "@/shared/hooks/auth.hooks";
+import { OfflineOperationReview } from "@/components/hospital/resource-console/OfflineOperationReview";
 
 type WaitingPatient = {
   id: string;
@@ -21,6 +23,7 @@ type WaitingPatient = {
 type Option = { id: string; label: string; description?: string };
 
 export default function DoctorWaitingRoomPage() {
+  const { data: user } = useMe();
   const [queueMode, setQueueMode] = useState<"practitioner" | "service">("practitioner");
   const [practitionerId, setPractitionerId] = useState("");
   const [service, setService] = useState("");
@@ -129,6 +132,12 @@ export default function DoctorWaitingRoomPage() {
           </button>
         </div>
       </header>
+
+      {user?.id && (
+        <div className="mx-auto max-w-7xl px-8 [&:has(>section)]:pt-6">
+          <OfflineOperationReview resource="waiting-room" key={user.id} userId={user.id} />
+        </div>
+      )}
 
       <div className="mx-auto grid max-w-7xl gap-6 p-8 lg:grid-cols-[420px_1fr]">
         <aside className="grid content-start gap-6">

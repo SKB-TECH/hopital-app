@@ -29,7 +29,7 @@ export function EmbeddedResourceLists() {
   const [section, setSection] = useState("");
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("section");
-    if (requested && ["pacs", "blood-reservations", "blood-requests"].includes(requested)) setSection(requested);
+    if (requested && ["pacs", "blood-reservations", "blood-requests", "stock"].includes(requested)) setSection(requested);
   }, []);
 
   const [pages, setPages] = useState<PageIndex[]>();
@@ -80,13 +80,13 @@ export function EmbeddedResourceLists() {
           onClick={() => void bridge()?.back().catch(() => {})}><ArrowLeft aria-hidden /></Button>
         <div>
           <h1 className="text-xl font-semibold">{section === "pacs" ? "Études imagerie PACS"
-            : section === "blood-reservations" ? "Transfusions" : section === "blood-requests" ? "Demandes de produits sanguins" : "Listes téléchargées"}</h1>
+            : section === "blood-reservations" ? "Transfusions" : section === "blood-requests" ? "Demandes de produits sanguins" : section === "stock" ? "Articles et mouvements de stock" : "Listes téléchargées"}</h1>
           <p role="status" className="text-sm text-muted-foreground">Mode hors connexion</p>
         </div>
       </header>
       {(!section || section === "blood-requests") && <EmbeddedBloodRequests />}
       {(!section || section === "blood-reservations") && <EmbeddedBloodReservations />}
-      {!section && <EmbeddedStockMovements />}
+      {(!section || section === "stock") && <EmbeddedStockMovements standalone={section === "stock"} />}
       {(!section || section === "pacs") && <EmbeddedPacsSignatures />}
       {!section && <section className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-wrap items-end gap-3 border-b border-border p-4">

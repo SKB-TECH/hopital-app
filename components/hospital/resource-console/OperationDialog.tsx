@@ -160,6 +160,9 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
           </> : null}
           {operation.kind === "validate-material-count" ? <p className="border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-900">Confirmer le comptage opératoire. Si une compresse, aiguille ou instrument manque, le système bloquera la clôture.</p> : null}
           {operation.kind === "administer-medication" ? <>
+            {form.resumedScan && <p role="status" className="rounded-md border border-amber-300 bg-muted p-3 text-sm">
+              Scan repris depuis ce poste. Vérifiez les informations et validez le lot en ligne.
+            </p>}
             <div className="border border-border bg-slate-950 p-4 text-white">
               <p className="text-xs font-black uppercase tracking-wide text-blue-200">Validation au lit du patient</p>
               <p className="mt-1 text-lg font-black">{operation.row?.medicine ?? "Médicament"}</p>

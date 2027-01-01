@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { createOfflineTasks } from './offline-tasks.js';
 import { createLocalFrontend } from './local-frontend.js';
+import { receptionTicketHtml } from './reception-ticket.js';
 
 const portalUrl = 'https://doclyn.app/';
 const portalOrigins = new Set(['https://doclyn.app', 'https://www.doclyn.app']);
@@ -79,6 +80,21 @@ function securePortalWindow(window, navigate, isLocal = () => false) {
   });
 }
 
+async function printReceptionTicket(parent, ticket) {
+  const printWindow = new BrowserWindow({ show: false, parent, webPreferences });
+  try {
+    await printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(receptionTicketHtml(ticket)));
+    return await new Promise((resolve, reject) => {
+      printWindow.webContents.print({ silent: false, printBackground: false }, (success, reason) => {
+        if (success || reason === 'Print job canceled') resolve(success);
+        else reject(new Error('Impression du ticket indisponible.'));
+      });
+    });
+  } finally {
+    if (!printWindow.isDestroyed()) printWindow.destroy();
+  }
+}
+
 function createWindow() {
   const window = new BrowserWindow({
     title: 'Doclyn',
@@ -145,12 +161,26 @@ function createWindow() {
   }
 
   const embeddedHandlers = {
+    'reschedule-appointment': ['patient', (view, id, date) => offline.queueAppointmentChange(view.patientId, id, date)],
+    'discard-appointment-change': ['patient', (view, id) => offline.discardAppointmentChange(view.patientId, id)],
+    'print-reception-ticket': ['patient', (_view, appointmentId) => {
+      const ticket = offline.readReceptionTicket(_view.patientId, appointmentId);
+      if (!ticket) throw new Error('Aucun ticket confirmé dans cette copie locale.');
+      return printReceptionTicket(window, ticket);
+    }],
+    'queue-walk-in-arrival': ['patient', (view, site) => offline.queueWalkInArrival(view.patientId, site)],
+    'discard-walk-in-arrival': ['patient', (view) => offline.discardWalkInArrival(view.patientId)],
+    'check-in-appointment': ['patient', (view, id) => offline.queueAppointmentCheckIn(view.patientId, id)],
+    'cancel-appointment': ['patient', (view, id) => offline.queueAppointmentChange(view.patientId, id)],
     'read-patient': ['patient', (view) => offline.readLocalPatient(view.patientId)],
     'start-exam': ['patient', (view, id, section) => offline.queueExamOperation(view.patientId, id, section)],
     'validate-imaging-exam': ['patient', (view, id) => offline.queueImagingValidation(view.patientId, id)],
     'validate-lab-result': ['patient', (view, id) => offline.queueLabValidation(view.patientId, id)],
     'create-specialty-encounter': ['patient', (view, input) => offline.queueSpecialtyCreate(view.patientId, input)],
-    'change-specialty-status': ['patient', (view, id, status) => offline.queueSpecialtyStatus(view.patientId, id, status)],
+    'reschedule-specialty': ['patient', (view, id, input) => offline.queueSpecialtySchedule(view.patientId, id, input)],
+    'change-specialty-status': ['patient', (view, id, status, note) => offline.queueSpecialtyStatus(view.patientId, id, status, note)],
+    'discard-specialty-operation': ['patient', (view, id) => offline.discardSpecialtyOperation(view.patientId, id)],
+    'link-specialty-document': ['patient', (view, id, documentId) => offline.queueSpecialtyDocument(view.patientId, id, documentId)],
     'save-specialty-step': ['patient', (view, id, step, note) => offline.queueSpecialtyStep(view.patientId, id, step, note)],
     'prepare-admission': ['patient', (view, input) => offline.queuePatientAdmission(view.patientId, input)],
     'prepare-admission-discharge': ['patient', (view, id, input) => offline.queueAdmissionDischarge(view.patientId, id, input)],
@@ -169,6 +199,7 @@ function createWindow() {
     'read-blood-requests': ['lists', () => offline.readLocalBloodRequests()],
     'queue-blood-request': ['lists', (_view, id, input) => offline.queueBloodRequest(id, input)],
     'read-stock': ['lists', () => offline.readLocalStock()],
+    'discard-stock-movement': ['lists', (_view, id) => offline.discardStockMovement(id)],
     'queue-stock-movement': ['lists', (_view, input) => offline.queueStockMovement(input)],
     'list-tables': ['lists', () => offline.readEmbeddedTables()],
     'read-table': ['lists', (_view, key) => offline.readEmbeddedTable(key)],
@@ -224,6 +255,8 @@ function createWindow() {
   }
 
   const handlers = {
+    dismissWaitingRoomReview: (id) => offline.dismissWaitingRoomReview(id),
+    startWaitingRoomTicket: (id, close) => offline.queueWaitingRoomStart(id, close),
     read: () => offline.snapshot(),
     openPatient: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId)
       ? openEmbeddedView(`patients/${patientId}`, patientId) : false,
@@ -246,7 +279,9 @@ function createWindow() {
     invoicePdf: (patientId, invoiceId) => typeof patientId === 'string' && typeof invoiceId === 'string'
       && patientIdFormat.test(patientId) && patientIdFormat.test(invoiceId) ? offline.readInvoicePdf(patientId, invoiceId) : null,
     patientHistory: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId) ? offline.readLocalPatientHistory(patientId) : {},
-    add: (title) => offline.enqueue(title),
+    add: (input) => offline.enqueue(input),
+    updateTask: (input) => offline.queueTaskUpdate(input.id, undefined, input.revision, input.changes),
+    createChannel: (input) => offline.queueChannel(undefined, input),
     event: (input) => offline.enqueue(input, 'calendar'),
     complete: (id) => offline.completeTask(id),
     discardCompletion: (id) => offline.discardTaskCompletion(id),
@@ -254,6 +289,12 @@ function createWindow() {
     discardMessage: (id) => offline.discardFailedMessage(id),
     markAlertRead: (id) => offline.markAlertRead(id),
     note: (input) => offline.enqueueNursing(input),
+    saveNursingMedicationScan: (id, version, form) => offline.saveNursingMedicationScan(id, version, form),
+    queueNursingHandoverSignature: (id, version) => offline.queueNursingHandoverSignature(id, version),
+    dismissNursingHandoverSignature: (id) => offline.dismissNursingHandoverSignature(id),
+    queueNursingHandover: (input) => offline.queueNursingHandover(input),
+    queueNursingTask: (id, details) => offline.queueNursingTask(id, details),
+    dismissNursingTaskReview: (id) => offline.dismissNursingTaskReview(id),
     retry: async () => { await offline.synchronize(true, true); return offline.snapshot(); },
   };
   for (const [name, handler] of Object.entries(handlers)) {
@@ -273,6 +314,97 @@ function createWindow() {
   ipcMain.handle('doclyn-portal:status', (event) => {
     assertPortalSender(event);
     return { online: portalAvailable && net.isOnline() };
+  });
+  function medicationScanTarget(event, input) {
+    assertPortalSender(event);
+    return isNursingResource(event.senderFrame.url, 'medications') && typeof input?.userId === 'string'
+      && typeof input.id === 'string' && patientIdFormat.test(input.id) && Number.isSafeInteger(input.version) && input.version > 0;
+  }
+  ipcMain.handle('doclyn-portal:save-medication-scan', (event, input) => {
+    if (!medicationScanTarget(event, input)) throw new Error('Sélectionnez une administration dans cette rubrique.');
+    if (portalAvailable && net.isOnline()) return false;
+    offline.saveNursingMedicationScan(input.id, input.version, input.form, input.userId);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:read-medication-scan', (event, input) => medicationScanTarget(event, input)
+    ? offline.readNursingMedicationScan(input.id, input.version, input.userId) : null);
+  ipcMain.handle('doclyn-portal:clear-medication-scan', (event, input) => {
+    if (medicationScanTarget(event, input)) offline.clearNursingMedicationScan(input.id, input.version, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:queue-nursing-note', (event, input) => {
+    assertPortalSender(event);
+    if (!isNursingResource(event.senderFrame.url, 'notes') || typeof input?.userId !== 'string') {
+      throw new Error('Ouvrez les notes infirmières pour enregistrer cette saisie.');
+    }
+    if (portalAvailable && net.isOnline()) return false;
+    offline.enqueueNursing(input.note, input.userId);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:queue-nursing-handover', (event, input) => {
+    assertPortalSender(event);
+    if (!isNursingResource(event.senderFrame.url, 'handovers') || typeof input?.userId !== 'string') {
+      throw new Error('Ouvrez les transmissions de garde pour enregistrer ce brouillon.');
+    }
+    const retryId = input.retryId;
+    if (retryId !== undefined && (typeof retryId !== 'string' || !patientIdFormat.test(retryId))) {
+      throw new Error('La référence du brouillon est invalide.');
+    }
+    const online = portalAvailable && net.isOnline();
+    if (online && !retryId) return false;
+    offline.queueNursingHandover(input.handover, input.userId, retryId);
+    if (online) void offline.synchronize(false);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:nursing-handover-reviews', (event, userId) => {
+    assertPortalSender(event);
+    return isNursingResource(event.senderFrame.url, 'handovers') && typeof userId === 'string'
+      ? offline.readNursingHandoverReviews(userId) : [];
+  });
+  ipcMain.handle('doclyn-portal:dismiss-nursing-handover-signature', (event, input) => {
+    assertPortalSender(event);
+    if (!isNursingResource(event.senderFrame.url, 'handovers') || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) return [];
+    offline.dismissNursingHandoverSignature(input.id, input.userId);
+    return offline.readNursingHandoverReviews(input.userId);
+  });
+  ipcMain.handle('doclyn-portal:recover-nursing-handover', (event, input) => {
+    assertPortalSender(event);
+    if (!isNursingResource(event.senderFrame.url, 'handovers') || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) return null;
+    return offline.recoverNursingHandover(input.id, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:queue-nursing-task', (event, input) => {
+    assertPortalSender(event);
+    if (!isNursingResource(event.senderFrame.url, 'tasks') || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id) || !input.details) {
+      throw new Error('Sélectionnez une tâche infirmière dans cette rubrique.');
+    }
+    if (portalAvailable && net.isOnline()) return false;
+    offline.queueNursingTask(input.id, input.details, input.userId);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:nursing-task-reviews', (event, userId) => {
+    assertPortalSender(event);
+    return isNursingResource(event.senderFrame.url, 'tasks') && typeof userId === 'string'
+      ? offline.readNursingTaskReviews(userId) : [];
+  });
+  ipcMain.handle('doclyn-portal:dismiss-nursing-task-review', (event, input) => {
+    assertPortalSender(event);
+    if (!isNursingResource(event.senderFrame.url, 'tasks') || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) return [];
+    offline.dismissNursingTaskReview(input.id, input.userId);
+    return offline.readNursingTaskReviews(input.userId);
+  });
+  ipcMain.handle('doclyn-portal:waiting-room-review', (event, userId) => {
+    assertPortalSender(event);
+    return isWaitingRoom(event.senderFrame.url) && typeof userId === 'string' ? offline.readWaitingRoomReview(userId) : [];
+  });
+  ipcMain.handle('doclyn-portal:dismiss-waiting-room-review', (event, input) => {
+    assertPortalSender(event);
+    if (!isWaitingRoom(event.senderFrame.url) || typeof input?.userId !== 'string'
+      || typeof input.id !== 'string' || !patientIdFormat.test(input.id)) return [];
+    offline.dismissWaitingRoomReview(input.id, input.userId);
+    return offline.readWaitingRoomReview(input.userId);
   });
   function portalMessageThread(event) {
     assertPortalSender(event);
@@ -323,6 +455,27 @@ function createWindow() {
       throw new Error('Cette action est réservée aux tâches préparées hors connexion.');
     }
     offline.completeTask(input.id, input.userId, input.revision);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:update-workspace-task', (event, input) => {
+    assertPortalSender(event);
+    if (staffWorkspaceResource(event.senderFrame.url) !== 'tasks' || (portalAvailable && net.isOnline())
+      || typeof input?.userId !== 'string' || !patientIdFormat.test(input.id ?? '')) {
+      throw new Error('Ouvrez le tableau des tâches pour modifier une tâche hors connexion.');
+    }
+    offline.queueTaskUpdate(input.id, input.userId, input.revision, input.changes);
+    return true;
+  });
+  ipcMain.handle('doclyn-portal:pending-workspace-channels', (event, userId) => {
+    assertPortalSender(event);
+    return staffWorkspaceResource(event.senderFrame.url) === 'messages' && typeof userId === 'string'
+      ? offline.readPendingChannels(userId) : [];
+  });
+  ipcMain.handle('doclyn-portal:queue-workspace-channel', (event, input) => {
+    assertPortalSender(event);
+    if (staffWorkspaceResource(event.senderFrame.url) !== 'messages' || (portalAvailable && net.isOnline())
+      || typeof input?.userId !== 'string') throw new Error('Ouvrez la messagerie pour préparer un canal.');
+    offline.queueChannel(input.userId, input);
     return true;
   });
   ipcMain.handle('doclyn-portal:workspace-task-completions', (event, userId) => {
@@ -455,6 +608,7 @@ function createWindow() {
     if (module === 'blood-bank' && resource === 'payment-requests' && offline.readLocalBloodRequests()) {
       return 'lists?section=blood-requests';
     }
+    if (module === 'inventory' && (!resource || resource === 'items') && offline.readLocalStock()) return 'lists?section=stock';
     if (module === 'patients' && resource === 'patients' && offline.readLocalPatientDirectory()) return 'patients';
     if (module === 'consultations' && resource === 'consultations' && offline.readLocalConsultationQueue()) return 'consultations';
     if (module === 'billing' && resource === 'cashier' && offline.readLocalCashier()) return 'cashier';
@@ -483,6 +637,22 @@ function createWindow() {
     return { date, view: ['day', 'week', 'month'].includes(view) ? view : 'week' };
   }
 
+  function waitingRoomOrigin(url) {
+    const { pathname, searchParams } = new URL(url);
+    if (/^\/(?:fr|en)\/doctor\/waiting-room\/?$/.test(pathname)) return 'doctor';
+    if (/^\/(?:fr|en)\/hospital\/reception\/?$/.test(pathname) && searchParams.get('resource') === 'waiting-room') return 'reception';
+    return null;
+  }
+
+  function isWaitingRoom(url) {
+    return Boolean(waitingRoomOrigin(url));
+  }
+
+  function isNursingResource(url, resource) {
+    const { pathname, searchParams } = new URL(url);
+    return /^\/(?:fr|en)\/hospital\/nursing\/?$/.test(pathname) && searchParams.get('resource') === resource;
+  }
+
   function showDisconnected(restorePatientId, registerPatient = false) {
     if (window.isDestroyed()) return;
     void localFrontend?.start();
@@ -490,6 +660,22 @@ function createWindow() {
       const currentUrl = contents.getURL();
       const fromPortal = portalLoaded && isPortal(currentUrl);
       if (fromPortal) lastPortalUrl = currentUrl;
+      const rememberedRoom = !fromPortal && lastPortalUrl === portalUrl ? offline.readWaitingRoomOrigin() : null;
+      const room = fromPortal ? waitingRoomOrigin(currentUrl) : rememberedRoom;
+      const restoreWaitingRoom = !registerPatient && room && offline.hasLocalWaitingRoom();
+      if (restoreWaitingRoom) {
+        offline.rememberWaitingRoom(room);
+        if (rememberedRoom) {
+          const destination = new URL(lastPortalUrl);
+          const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+          const path = room === 'doctor' ? 'doctor/waiting-room' : 'hospital/reception?resource=waiting-room';
+          lastPortalUrl = new URL(`/${locale}/${path}`, destination.origin).href;
+        }
+      }
+      const restoreNursing = fromPortal && !registerPatient && isNursingResource(currentUrl, 'notes') && offline.hasLocalNursingNotes();
+      const restoreNursingTasks = fromPortal && !registerPatient && isNursingResource(currentUrl, 'tasks') && offline.readNursingTasks();
+      const restoreHandovers = fromPortal && !registerPatient && isNursingResource(currentUrl, 'handovers') && offline.readNursingHandovers();
+      const restoreMedications = fromPortal && !registerPatient && isNursingResource(currentUrl, 'medications') && offline.readNursingMedicationSchedule();
       const staffResource = fromPortal && !registerPatient ? staffWorkspaceResource(currentUrl) : null;
       const preparedView = fromPortal && localFrontend && !registerPatient ? preparedPortalView(currentUrl) : undefined;
       portalLoaded = false;
@@ -498,6 +684,11 @@ function createWindow() {
       void window.loadFile(disconnectedPage).then(async () => {
         if (contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
         if (registerPatient) return contents.executeJavaScript('window.openLocalRegistration?.()');
+        if (restoreWaitingRoom) return contents.executeJavaScript('window.restoreLocalWaitingRoom?.()');
+        if (restoreNursing) return contents.executeJavaScript('window.restoreLocalNursing?.()');
+        if (restoreNursingTasks) return contents.executeJavaScript("window.restoreLocalNursing?.('nursing-tasks')");
+        if (restoreHandovers) return contents.executeJavaScript("window.restoreLocalNursing?.('nursing-handovers')");
+        if (restoreMedications) return contents.executeJavaScript("window.restoreLocalNursing?.('nursing-medications')");
         if (staffResource) {
           const thread = staffResource === 'messages' ? messageThread(new URL(currentUrl).searchParams.get('thread')) : null;
           const params = new URL(currentUrl).searchParams;
@@ -552,7 +743,11 @@ function createWindow() {
 
   async function switchToLocalWhenReady() {
     const currentUrl = contents.getURL();
-    const selector = localFrontend && preparedPortalView(currentUrl)
+    const selector = (isWaitingRoom(currentUrl) && offline.hasLocalWaitingRoom())
+      || (isNursingResource(currentUrl, 'notes') && offline.hasLocalNursingNotes())
+      || (isNursingResource(currentUrl, 'tasks') && offline.readNursingTasks())
+      || (isNursingResource(currentUrl, 'handovers') && offline.readNursingHandovers())
+      || (isNursingResource(currentUrl, 'medications') && offline.readNursingMedicationSchedule()) || (localFrontend && preparedPortalView(currentUrl))
       ? '[data-doclyn-unsaved-input]'
       : '[data-doclyn-unsaved-input], [data-doclyn-offline-list]';
     const editing = await contents.executeJavaScript(
@@ -619,6 +814,18 @@ function createWindow() {
       portalAvailable ? 'window.updateWorkspaceConnection?.(true)' : 'window.updateWorkspaceConnection?.(false)',
     ).catch(() => undefined);
     if (!portalAvailable || localView?.pending !== false || contents.getURL() !== pathToFileURL(disconnectedPage).href) return;
+    if (localView.waitingRoom && !isWaitingRoom(lastPortalUrl)) {
+      const destination = new URL(lastPortalUrl);
+      const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+      lastPortalUrl = new URL(`/${locale}/hospital/reception?resource=waiting-room`, destination.origin).href;
+    }
+    const nursingResource = localView.nursingMedications ? 'medications' : localView.nursingHandovers ? 'handovers'
+      : localView.nursingTasks ? 'tasks' : localView.nursing ? 'notes' : null;
+    if (nursingResource && !isNursingResource(lastPortalUrl, nursingResource)) {
+      const destination = new URL(lastPortalUrl);
+      const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
+      lastPortalUrl = new URL(`/${locale}/hospital/nursing?resource=${nursingResource}`, destination.origin).href;
+    }
     if (staffWorkspaceResources.has(localView.staffResource) && staffWorkspaceResource(lastPortalUrl) !== localView.staffResource) {
       const destination = new URL(lastPortalUrl);
       const locale = destination.pathname.match(/^\/(fr|en)(?:\/|$)/)?.[1] ?? 'fr';
@@ -671,12 +878,29 @@ function createWindow() {
     }
   });
 
+  function rememberPortalWaitingRoom() {
+    if (!portalLoaded || window.isDestroyed()) return;
+    const url = contents.getURL();
+    if (!isPortal(url)) return;
+    const room = waitingRoomOrigin(url);
+    if (room) offline.rememberWaitingRoom(room);
+    else offline.clearWaitingRoomOrigin();
+  }
+
   const timer = setInterval(async () => {
     await checkConnection();
-    if (!window.isDestroyed() && portalAvailable) void offline.synchronize(!portalLoaded);
+    if (!window.isDestroyed() && portalAvailable) {
+      void offline.synchronize(!portalLoaded).then(rememberPortalWaitingRoom);
+    }
   }, 5000);
+  contents.on('did-navigate-in-page', (_event, _url, mainFrame) => {
+    if (mainFrame) rememberPortalWaitingRoom();
+  });
   contents.on('did-finish-load', () => {
-    if (portalLoaded) void offline.synchronize(false);
+    if (portalLoaded) {
+      rememberPortalWaitingRoom();
+      void offline.synchronize(false).then(rememberPortalWaitingRoom);
+    }
   });
   window.on('closed', () => {
     clearInterval(timer);
@@ -684,6 +908,19 @@ function createWindow() {
     offline.close();
     cookies.removeListener('changed', onCookieChanged);
     ipcMain.removeHandler('doclyn-portal:status');
+    ipcMain.removeHandler('doclyn-portal:save-medication-scan');
+    ipcMain.removeHandler('doclyn-portal:read-medication-scan');
+    ipcMain.removeHandler('doclyn-portal:clear-medication-scan');
+    ipcMain.removeHandler('doclyn-portal:queue-nursing-note');
+    ipcMain.removeHandler('doclyn-portal:queue-nursing-handover');
+    ipcMain.removeHandler('doclyn-portal:nursing-handover-reviews');
+    ipcMain.removeHandler('doclyn-portal:dismiss-nursing-handover-signature');
+    ipcMain.removeHandler('doclyn-portal:recover-nursing-handover');
+    ipcMain.removeHandler('doclyn-portal:queue-nursing-task');
+    ipcMain.removeHandler('doclyn-portal:nursing-task-reviews');
+    ipcMain.removeHandler('doclyn-portal:dismiss-nursing-task-review');
+    ipcMain.removeHandler('doclyn-portal:waiting-room-review');
+    ipcMain.removeHandler('doclyn-portal:dismiss-waiting-room-review');
     ipcMain.removeHandler('doclyn-portal:pending-cash-payments');
     ipcMain.removeHandler('doclyn-portal:pending-consultations');
     ipcMain.removeHandler('doclyn-portal:queue-workspace-message');
@@ -691,6 +928,9 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:discard-workspace-message');
     ipcMain.removeHandler('doclyn-portal:queue-workspace-item');
     ipcMain.removeHandler('doclyn-portal:complete-workspace-task');
+    ipcMain.removeHandler('doclyn-portal:update-workspace-task');
+    ipcMain.removeHandler('doclyn-portal:queue-workspace-channel');
+    ipcMain.removeHandler('doclyn-portal:pending-workspace-channels');
     ipcMain.removeHandler('doclyn-portal:workspace-task-completions');
     ipcMain.removeHandler('doclyn-portal:discard-workspace-task-completion');
     ipcMain.removeHandler('doclyn-portal:save-table');

@@ -8,12 +8,48 @@ import { hospitalValueLabel } from "@/shared/config/hospital-i18n";
 import { formatPatientValue, labelPatientColumn, readablePatientColumns } from "./helpers";
 import { ImagingImagePanel } from "@/components/hospital/resource-console/ImagingImagePanel";
 import { ResizableTable } from "@/components/ui/resizable-table";
+import { PrintReceptionTicket } from "./PrintReceptionTicket";
 import { OfflineLabCollection } from "./OfflineLabCollection";
 import { OfflineLabResult } from "./OfflineLabResult";
 import { isStatusField, StatusIndicator } from "@/components/ui/status-indicator";
 
-export function PatientRecordTable({ title, rows, billing, imaging, laboratory, labValidation, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; imaging?: boolean; laboratory?: boolean; labValidation?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
-  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType" && !["localFileStatus", "localExamStart", "canStartOffline", "canReportOffline", "localExamReport", "canEnterOfflineResult", "canCollectOffline", "localLabCollection", "recordedTestCodes", "localLabResults", "canValidateOffline", "localValidation", "canAttachOfflineImage", "localExamImage", "storage", "localDocumentStatus"].includes(column));
+export function PatientRecordTable({ title, rows, billing, appointments, imaging, laboratory, labValidation, unavailable, offlineUserId, documentAttachments, embedded, locale = "fr" }: { title: string; rows: any[]; billing?: boolean; appointments?: boolean; imaging?: boolean; laboratory?: boolean; labValidation?: boolean; unavailable?: boolean; offlineUserId?: string; documentAttachments?: boolean; embedded?: boolean; locale?: string }) {
+  const columns = readablePatientColumns(rows).filter((column) => column !== "hasExamImage" && column !== "contentType" && !["localFileStatus", "localExamStart", "canStartOffline", "canReportOffline", "localExamReport", "canEnterOfflineResult", "canCollectOffline", "localLabCollection", "recordedTestCodes", "localLabResults", "canValidateOffline", "localValidation", "canAttachOfflineImage", "localExamImage", "storage", "localDocumentStatus", "revision", "canCancelOffline", "canCheckInOffline", "localCheckIn", "queueNumber", "checkedInAt", "localCancellation", "localReschedule", "localChangeReason"].includes(column));
+  const [appointmentId, setAppointmentId] = useState<string>();
+  const [appointmentAction, setAppointmentAction] = useState<"cancel" | "reschedule" | "check-in" | "discard">();
+  const [newDate, setNewDate] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const selectedAppointment = appointments ? rows.find((row) => row.id === appointmentId) : undefined;
+
+  async function saveAppointmentChange() {
+    const desktop = (window as Window & { doclynEmbedded?: {
+      discardAppointmentChange(id: string): Promise<boolean>;
+      checkInAppointment(id: string): Promise<boolean>;
+      cancelAppointment(id: string): Promise<boolean>;
+      rescheduleAppointment(id: string, date: string): Promise<boolean>;
+    } }).doclynEmbedded;
+    if (!desktop || !appointmentId || !appointmentAction || cancelling) return;
+    setCancelling(true);
+    try {
+      const date = new Date(newDate);
+      if (appointmentAction === "reschedule" && !(date.getTime() > Date.now())) {
+        toast.error("Choisissez un nouveau créneau à venir.");
+        return;
+      }
+      const saved = appointmentAction === "reschedule" ? await desktop.rescheduleAppointment(appointmentId, date.toISOString())
+        : appointmentAction === "discard" ? await desktop.discardAppointmentChange(appointmentId)
+        : appointmentAction === "check-in" ? await desktop.checkInAppointment(appointmentId) : await desktop.cancelAppointment(appointmentId);
+      if (!saved) throw new Error();
+      setAppointmentAction(undefined);
+      setAppointmentId(undefined);
+      window.dispatchEvent(new Event("doclyn:patient-copy-updated"));
+    } catch {
+      toast.error(appointmentAction === "discard" ? "Cette demande peut avoir déjà été retirée." : "Ce rendez-vous ne peut plus être modifié depuis sa copie locale.");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   const [examsQueued, setExamsQueued] = useState<string[]>([]);
   const [examSaving, setExamSaving] = useState<string>();
   async function startExam(id: string) {
@@ -149,9 +185,30 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
               </button>}
             <button type="button" onClick={() => setInvoiceSelection(null)} className="ml-auto rounded-md px-2 py-1 hover:bg-muted">{locale === "en" ? "Clear selection" : "Désélectionner"}</button>
           </div>}
+          {selectedAppointment && <div className="flex items-center gap-3 border-b px-4 py-2 text-sm">
+            <span>1 rendez-vous sélectionné</span>
+            {selectedAppointment.localCheckIn === "failed" || selectedAppointment.localCancellation === "failed" || selectedAppointment.localReschedule?.status === "failed"
+              ? <button type="button" className="rounded-md border px-3 py-1.5" onClick={() => setAppointmentAction("discard")}>
+                Retirer la demande refusée
+              </button>
+              : <>
+            {selectedAppointment.canCheckInOffline && <button type="button" className="rounded-md border px-3 py-1.5"
+              onClick={() => setAppointmentAction("check-in")}>Pointer l’arrivée</button>}
+            {selectedAppointment.canCancelOffline && Date.parse(selectedAppointment.scheduledAt) > Date.now() && <>
+            <button type="button" className="rounded-md border px-3 py-1.5" onClick={() => setAppointmentAction("cancel")}>
+              Préparer l’annulation
+            </button>
+            <button type="button" className="rounded-md border px-3 py-1.5" onClick={() => { setNewDate(""); setAppointmentAction("reschedule"); }}>
+              Reporter le rendez-vous
+            </button>
+            </>}
+              </>}
+            <button type="button" className="ml-auto" onClick={() => setAppointmentId(undefined)}>Désélectionner</button>
+          </div>}
           <ResizableTable storageKey={`patient-record:${billing ? "selection:" : ""}${title}`} className="w-full min-w-[900px]">
             <thead className="border-b border-border bg-muted">
               <tr>
+                {appointments && <th scope="col">Suivi local</th>}
                 {billing && <th scope="col" className="w-12"><span className="sr-only">{locale === "en" ? "Selection" : "Sélection"}</span></th>}
                 {imaging && <th scope="col">Image de l’examen</th>}
                 {(imaging || laboratory) && embedded && <th scope="col">Prise en charge</th>}
@@ -171,6 +228,27 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
             <tbody>
               {displayedRows.map((row, index) => (
                 <tr key={row.id} className={invoice === row || exam === row ? "bg-primary/10" : undefined}>
+                  {appointments && <td>
+                    {(row.localCheckIn === "failed" || row.localCancellation === "failed" || row.localReschedule?.status === "failed") &&
+                      <input type="checkbox" checked={selectedAppointment === row} className="mr-2 size-4 accent-primary"
+                        aria-label={`Sélectionner la demande à vérifier du rendez-vous ${index + 1}`}
+                        onChange={(event) => setAppointmentId(event.target.checked ? row.id : undefined)} />}
+                    {row.localCheckIn ? <span className={row.localCheckIn === "failed" ? "text-destructive" : "text-muted-foreground"}>
+                      {row.localCheckIn === "failed" ? "Pointage à vérifier" : "Pointage en attente"}
+                    </span> : row.localReschedule ? <span className={row.localReschedule.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+                      {row.localReschedule.status === "failed" ? "Report à vérifier" : "Report en attente"}
+                      {" · "}{new Date(row.localReschedule.scheduledAt).toLocaleString("fr")}
+                    </span> : row.localCancellation ? <span className={row.localCancellation === "failed" ? "text-destructive" : "text-muted-foreground"}>
+                      {row.localCancellation === "failed" ? "Annulation à vérifier" : "Annulation en attente"}
+                    </span> : (row.canCheckInOffline === true || (row.canCancelOffline === true && row.status !== "CANCELLED" && Date.parse(row.scheduledAt) > Date.now())) &&
+                      <input type="checkbox" checked={selectedAppointment === row} className="size-4 accent-primary"
+                        aria-label={`Sélectionner le rendez-vous ${index + 1}`} onChange={(event) => setAppointmentId(event.target.checked ? row.id : undefined)} />}
+                    {row.queueNumber && <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm">Ticket {row.queueNumber}</p>
+                      {["CHECKED_IN", "IN_PROGRESS"].includes(row.status) && row.checkedInAt && <PrintReceptionTicket appointmentId={row.id} />}
+                    </div>}
+                    {row.localChangeReason && <p className="mt-1 text-sm text-muted-foreground">{row.localChangeReason}</p>}
+                  </td>}
                   {billing && <td className="text-center"><input type="checkbox" className="size-4 cursor-pointer accent-primary" aria-label={locale === "en" ? `Select invoice ${index + 1}` : `Sélectionner la facture ${index + 1}`} checked={invoice === row} onChange={(event) => setInvoiceSelection(event.target.checked ? { row, title } : null)} /></td>}
                   {imaging && <td>
                     {(row.localExamImage || (embedded && row.canAttachOfflineImage === true)) ? (
@@ -242,6 +320,24 @@ export function PatientRecordTable({ title, rows, billing, imaging, laboratory, 
       ) : (
         <p className="border border-border bg-muted/55 p-8 text-center text-sm font-semibold text-muted-foreground">{unavailable ? (locale === "en" ? "This section is unavailable." : "Cette section est indisponible.") : (locale === "en" ? "No data." : "Aucune donnée.")}</p>
       )}
+      <AlertDialog open={Boolean(appointmentAction)}>
+        <AlertDialogContent data-doclyn-unsaved-input={appointmentAction ? "" : undefined}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{appointmentAction === "discard" ? "Retirer la demande locale ?" : appointmentAction === "reschedule" ? "Reporter le rendez-vous" : appointmentAction === "check-in" ? "Pointer l’arrivée du patient" : "Préparer l’annulation du rendez-vous"}</AlertDialogTitle>
+            <AlertDialogDescription>{appointmentAction === "discard"
+              ? "La demande refusée sera supprimée de la file de ce poste."
+              : appointmentAction === "check-in" ? "Le ticket et l’inscription dans la file seront confirmés à la reconnexion." : "Le créneau actuel reste en vigueur jusqu’à la confirmation du serveur."}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {appointmentAction === "reschedule" && <label className="grid gap-1 text-sm">Nouveau créneau
+            <input type="datetime-local" className="rounded-md border border-input bg-background p-2" value={newDate}
+              disabled={cancelling} onChange={(event) => setNewDate(event.target.value)} />
+          </label>}
+          <AlertDialogFooter>
+            <button type="button" disabled={cancelling} className="rounded-md border px-3 py-2" onClick={() => setAppointmentAction(undefined)}>Conserver</button>
+            <button type="button" disabled={cancelling || (appointmentAction === "reschedule" && !newDate)} className="rounded-md border px-3 py-2" onClick={() => void saveAppointmentChange()}>{appointmentAction === "discard" ? "Retirer de la file" : "Enregistrer sur ce poste"}</button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={Boolean(validationId)}>
         <AlertDialogContent data-doclyn-unsaved-input={validationId ? "" : undefined}>
           <AlertDialogHeader>

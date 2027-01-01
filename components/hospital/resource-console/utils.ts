@@ -331,8 +331,14 @@ export function defaultOperationForm(kind: OperationKind, row?: any, endpoint = 
   }
   if (kind === "surgery-status") return { status: nextSurgeryStatuses(row?.status)[0] ?? "INDUCTION" };
   if (kind === "validate-oms-step") return { step: row?.beforeInductionValidated ? row?.beforeIncisionValidated ? "before-exit" : "before-incision" : "before-induction" };
-  if (kind === "administer-medication") return { scannedBarcode: "", administeredAt: new Date().toISOString().slice(0, 16), notes: "" };
-  if (kind === "complete-nursing-task") return { status: "DONE", executedAt: new Date().toISOString().slice(0, 16), notes: "" };
+  if (kind === "complete-nursing-task" || kind === "administer-medication") {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+    const dateTime = local.toISOString().slice(0, 16);
+    return kind === "complete-nursing-task"
+      ? { status: "DONE", executedAt: dateTime, notes: "" }
+      : { scannedBarcode: "", administeredAt: dateTime, notes: "" };
+  }
   if (kind === "stock-movement") return { stockItemId: row?.id ?? "", type: "RECEIPT", quantity: 1, reference: "" };
   if (kind === "receive-purchase-order") return {
     receiptQuantities: Array.isArray(row?.items) ? row.items.map(() => "") : [],

@@ -27,6 +27,13 @@
       <h2>Activité sur ce poste</h2>
       <p id="workspace-summary" role="status"></p>
     </section>
+    <section data-pane="waiting-room" class="inactive-pane">
+      <p id="waiting-room-copy-status" role="status"></p>
+      <label for="waiting-room-search">Rechercher par nom ou par ticket</label>
+      <input id="waiting-room-search" type="search" autocomplete="off">
+      <ul id="waiting-room-review" aria-label="Actions refusées en salle d’attente"></ul>
+      <ul id="waiting-room-tickets" aria-label="Dernière file de réception téléchargée"></ul>
+    </section>
     <section data-pane="consultations" class="inactive-pane">
       <p id="consultations-workspace-status" role="status"></p>
     </section>
@@ -162,13 +169,45 @@
       <ul id="draft-list" aria-label="Brouillons locaux"></ul>
     </section>
     <section class="inactive-pane" data-pane="tasks" aria-label="Tâches">
-    <form id="task-form" hidden>
-      <label for="task-title">Nouvelle tâche personnelle</label>
-      <input id="task-title" required maxlength="180" autocomplete="off">
-      <label for="task-due">Échéance (facultative, heure de ce poste)</label>
-      <div class="entry"><input type="datetime-local" id="task-due"><button type="submit">Ajouter</button></div>
-    </form>
+    <details id="task-entry">
+      <summary id="task-entry-title">Nouvelle tâche</summary>
+      <form id="task-form" hidden>
+        <label for="task-title">Titre</label>
+        <input id="task-title" required maxlength="180" autocomplete="off">
+        <label for="task-description">Description</label>
+        <textarea id="task-description" maxlength="6000" rows="3"></textarea>
+        <label for="task-assignee">Responsable</label>
+        <select id="task-assignee"><option value="">Moi</option></select>
+        <label for="task-priority">Priorité</label>
+        <select id="task-priority"><option value="NORMAL">Normale</option><option value="HIGH">Haute</option><option value="URGENT">Urgente</option></select>
+        <label for="task-edit-status">Statut</label>
+        <select id="task-edit-status"><option value="PENDING">À faire</option><option value="IN_PROGRESS">En cours</option><option value="IN_REVIEW">À relire</option><option value="DONE">Terminée</option></select>
+        <label for="task-due">Échéance (facultative, heure de ce poste)</label>
+        <div class="entry"><input type="datetime-local" id="task-due">
+          <button id="task-save" type="submit">Ajouter</button>
+          <button id="task-cancel" type="button">Annuler</button>
+        </div>
+      </form>
+      <p id="task-form-status" role="status"></p>
+    </details>
+    <div class="entry" role="group" aria-label="Filtrer les tâches">
+      <label>Rechercher <input id="task-search" type="search" autocomplete="off"></label>
+      <label>Statut <select id="task-status-filter">
+        <option value="">Tous</option>
+        <option value="PENDING">À faire</option>
+        <option value="IN_PROGRESS">En cours</option>
+        <option value="IN_REVIEW">À relire</option>
+        <option value="DONE">Terminées</option>
+        <option value="pending">À transmettre</option>
+        <option value="failed">À vérifier</option>
+      </select></label>
+    </div>
+    <p id="task-copy-status" role="status"></p>
     <ul id="task-list" aria-label="Tâches"></ul>
+    <div id="task-pagination" class="entry" hidden>
+      <button id="task-previous" type="button">Précédent</button>
+      <button id="task-next" type="button">Suivant</button>
+    </div>
     </section>
     <section id="calendar" data-pane="calendar" hidden>
       <h2>Calendrier</h2>
@@ -198,6 +237,18 @@
     <section id="messages" data-pane="messages" hidden>
       <h2>Messagerie</h2>
       <p id="messages-status" role="status"></p>
+      <details id="channel-entry" hidden>
+        <summary>Nouveau canal</summary>
+        <form id="channel-form">
+          <label for="channel-name">Nom du canal</label>
+          <input id="channel-name" name="name" required maxlength="80">
+          <label for="channel-members">Membres</label>
+          <select id="channel-members" name="memberId" multiple required size="5"></select>
+          <button type="submit">Préparer le canal</button>
+        </form>
+        <p id="channel-status" role="status"></p>
+      </details>
+      <ul id="pending-channels" aria-label="Canaux en attente"></ul>
       <form id="message-form" hidden>
         <label for="message-search">Rechercher un collègue ou un canal</label>
         <input id="message-search" type="search" autocomplete="off">
@@ -257,6 +308,41 @@
         <div id="local-patient-fields"></div>
       </section>
     </section>
+    <section data-pane="nursing-medications" class="inactive-pane">
+      <p id="nursing-medication-status" role="status"></p>
+      <label for="nursing-medication-search">Rechercher un patient ou un médicament</label>
+      <input id="nursing-medication-search" type="search" autocomplete="off">
+      <ul id="nursing-medication-list" aria-label="Administrations planifiées"></ul>
+    </section>
+
+    <section data-pane="nursing-handovers" class="inactive-pane">
+      <p id="handover-status" role="status"></p>
+      <form id="handover-form" hidden>
+        <label for="handover-recipient">Soignant entrant</label>
+        <select id="handover-recipient" name="toNurseId" required></select>
+        <label for="handover-site">Site (facultatif)</label>
+        <select id="handover-site" name="facilityId"></select>
+        <label for="handover-date">Date de la garde</label>
+        <input id="handover-date" name="shiftDate" type="date" required>
+        <label for="handover-shift">Garde</label>
+        <select id="handover-shift" name="shift" required>
+          <option value="">Sélectionner une garde</option>
+          <option value="DAY">Jour</option>
+          <option value="EVENING">Soir</option>
+          <option value="NIGHT">Nuit</option>
+        </select>
+        <label for="handover-summary">Résumé de la transmission</label>
+        <textarea id="handover-summary" name="summary" rows="5" maxlength="8000" required></textarea>
+        <button type="submit">Enregistrer le brouillon</button>
+      </form>
+      <div id="handover-pending" aria-label="Brouillons de transmission sur ce poste"></div>
+    </section>
+
+    <section data-pane="nursing-tasks" class="inactive-pane">
+      <p id="nursing-tasks-status" role="status"></p>
+      <ul id="nursing-tasks-list" aria-label="Tâches infirmières affectées"></ul>
+    </section>
+
     <section id="nursing" data-pane="nursing" hidden>
       <h2>Notes infirmières</h2>
       <p id="nursing-status" role="status"></p>
@@ -274,6 +360,11 @@
             <label>Tension diastolique (mmHg)<input name="diastolicBloodPressure" type="number" min="0" step="any"></label>
             <label>Douleur (sur 10)<input name="painScale" type="number" min="0" max="10" step="any"></label>
           </div>
+        </fieldset>
+        <fieldset id="note-care-fields" hidden disabled>
+          <label for="note-care">Soins réalisés (facultatif)</label>
+          <textarea id="note-care" rows="3" maxlength="5020" aria-describedby="note-care-help"></textarea>
+          <small id="note-care-help">Un soin par ligne, jusqu’à 20 soins de 250 caractères chacun.</small>
         </fieldset>
         <label for="note-text">Note infirmière</label>
         <textarea id="note-text" rows="4" required maxlength="8000"></textarea>

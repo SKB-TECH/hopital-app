@@ -22,6 +22,8 @@ import { SpecialtyDashboard } from "./resource-console/SpecialtyDashboard";
 import { SpecialtyWorkflowPanel } from "./resource-console/SpecialtyWorkflowPanel";
 import { ImagingImagePanel } from "./resource-console/ImagingImagePanel";
 import { OdontogramSummary } from "./resource-console/Odontogram";
+import { OfflineHandoverReview } from "./resource-console/OfflineHandoverReview";
+import { OfflineOperationReview } from "./resource-console/OfflineOperationReview";
 import { OfflineConsultationNotice } from "./resource-console/OfflineConsultationNotice";
 import { StaffWorkspace } from "./resource-console/StaffWorkspace";
 import { isDoclynDesktop, printService } from "@/shared/services/print.service";
@@ -126,6 +128,7 @@ export default function HospitalResourceConsole() {
   const [error, setError] = useState("");
   const [form, setForm] = useState<Record<string, any>>({});
   const [formOpen, setFormOpen] = useState(false);
+  const [handoverRetryId, setHandoverRetryId] = useState<string>();
   const [editingRow, setEditingRow] = useState<any | null>(null);
   const [rowSelection, setRowSelection] = useState<{ endpoint: string; page: number; row: any } | null>(null);
   const [viewRow, setViewRow] = useState<any | null>(null);
@@ -474,6 +477,7 @@ export default function HospitalResourceConsole() {
   }
 
   const openCreate = () => {
+    setHandoverRetryId(undefined);
     if (!canCreateSelected) return;
     setDraft(null);
     setAttemptedQueuedSubmission(false);
@@ -483,6 +487,7 @@ export default function HospitalResourceConsole() {
   };
 
   const openEdit = async (row: any) => {
+    setHandoverRetryId(undefined);
     if (!canEditSelected || !allowsResourceEdit(selected.endpoint, row.status)) return;
     if (selected.endpoint === "/pricing/price-lists") {
       try {
@@ -685,6 +690,27 @@ export default function HospitalResourceConsole() {
         delete payload.email;
         delete payload.password;
       }
+      if (!editingRow?.id && selected.endpoint === "/nursing/notes" && user?.id) {
+        const queued = await getDesktopDraftBridge()?.queueNursingNote?.({ userId: user.id, note: payload });
+        if (queued) {
+          setForm(defaultForm(selected.fields));
+          setFormOpen(false);
+          setEditingRow(null);
+          toast.success("Note enregistrée sur ce poste. Elle sera synchronisée automatiquement.");
+          return;
+        }
+      }
+      if (!editingRow?.id && selected.endpoint === "/nursing/handovers" && user?.id) {
+        const queued = await getDesktopDraftBridge()?.queueNursingHandover?.({ userId: user.id, handover: payload, retryId: handoverRetryId });
+        if (queued) {
+          setForm(defaultForm(selected.fields));
+          setFormOpen(false);
+          setEditingRow(null);
+          setHandoverRetryId(undefined);
+          toast.success("Brouillon enregistré sur ce poste. Il sera synchronisé automatiquement.");
+          return;
+        }
+      }
       let savedRow: any = null;
       if (editingRow?.id && canEditSelected) {
         const response = await api.patch(`${selected.endpoint}/${editingRow.id}`, payload);
@@ -783,7 +809,15 @@ export default function HospitalResourceConsole() {
       : kind === "start-paid-blood-request" ? !canCreateBloodRequest
         : !canRunOperation(kind, canCreateSelected, canUpdateSelected, canPrintSelected, canValidateSelected, canUseBillingActions)) return;
     setOperation({ kind, row, endpoint: selected.endpoint });
-    setOperationForm(defaultOperationForm(kind, row, selected.endpoint));
+    const initial = defaultOperationForm(kind, row, selected.endpoint);
+    setOperationForm(initial);
+    if (kind === "administer-medication" && user?.id && row?.id && Number.isSafeInteger(row.version)) {
+      void getDesktopDraftBridge()?.readMedicationScan?.({ userId: user.id, id: row.id, version: row.version })
+        .then((scan) => {
+          if (scan) setOperationForm((current) => current === initial
+            ? { ...current, ...scan, administeredAt: scan.administeredAt || current.administeredAt, resumedScan: true } : current);
+        }).catch(() => {});
+    }
   };
 
   const submitOperation = async () => {
@@ -979,11 +1013,42 @@ export default function HospitalResourceConsole() {
         toast.success("Étape OMS validée.");
       }
       if (operation.kind === "administer-medication" && operation.row?.id) {
-        await api.patch(`/nursing/medications/${operation.row.id}/administer`, cleanObject(operationForm));
+        const desktop = getDesktopDraftBridge();
+        const target = user?.id && Number.isSafeInteger(operation.row.version)
+          ? { userId: user.id, id: operation.row.id, version: operation.row.version } : undefined;
+        const { resumedScan, ...fields } = operationForm;
+        if (target && await desktop?.saveMedicationScan?.({ ...target, form: fields })) {
+          setOperation(null);
+          toast.success("Scan enregistré sur ce poste. Reprenez la validation à la reconnexion.");
+          return;
+        }
+        if (fields.administeredAt) {
+          const date = new Date(fields.administeredAt);
+          if (!Number.isFinite(date.getTime())) throw new Error("Renseignez une date d’administration valide.");
+          fields.administeredAt = date.toISOString();
+        }
+        await api.patch(`/nursing/medications/${operation.row.id}/administer`,
+          cleanObject({ ...fields, ...(resumedScan && target && { expectedVersion: target.version }) }));
+        if (target) void desktop?.clearMedicationScan?.(target).catch(() => {});
         toast.success("Médicament administré et stock mis à jour.");
       }
       if (operation.kind === "complete-nursing-task" && operation.row?.id) {
-        await api.patch(`/nursing/tasks/${operation.row.id}/status`, cleanObject(operationForm));
+        const payload = cleanObject(operationForm);
+        if (payload.executedAt) {
+          const executedAt = new Date(payload.executedAt);
+          if (!Number.isFinite(executedAt.getTime())) throw new Error("Renseignez une date d’exécution valide.");
+          payload.executedAt = executedAt.toISOString();
+        }
+        const desktop = getDesktopDraftBridge();
+        const queued = user?.id && await desktop?.queueNursingTask?.({
+          userId: user.id, id: operation.row.id, details: { ...payload, version: operation.row.version },
+        });
+        if (queued) {
+          setOperation(null);
+          toast.success("Statut enregistré sur ce poste. Il sera synchronisé automatiquement.");
+          return;
+        }
+        await api.patch(`/nursing/tasks/${operation.row.id}/status`, payload);
         toast.success("Soin infirmier mis à jour.");
       }
       if (operation.kind === "resend-user-invitation" && operation.row?.id) {
@@ -1319,6 +1384,15 @@ export default function HospitalResourceConsole() {
             </section>
           ) : <>
           {error && <ProfessionalError message={error} />}
+          {module.key === "reception" && selected.key === "waiting-room" && canAccessSelected && user?.id && <OfflineOperationReview resource="waiting-room" key={user.id} userId={user.id} />}
+          {module.key === "nursing" && selected.key === "tasks" && canAccessSelected && user?.id && <OfflineOperationReview resource="nursing-tasks" key={user.id} userId={user.id} />}
+          {module.key === "nursing" && selected.key === "handovers" && canAccessSelected && user?.id &&
+            <OfflineHandoverReview key={user.id} userId={user.id} canCorrect={canCreateSelected && !formOpen}
+              onCorrect={(id, values) => {
+                openCreate();
+                setForm({ ...defaultForm(selected.fields), ...values });
+                setHandoverRetryId(id);
+              }} />}
           {module.key === "consultations" && canAccessSelected && user?.id && <OfflineConsultationNotice userId={user.id} />}
 
           <div className="space-y-6">
@@ -2740,11 +2814,18 @@ function cleanMissingDescription(description: string, code: string) {
 
 type OfflineDraftValue = string | number | boolean | string[];
 type OfflineDraft = { key: string; id: string; fields: Record<string, OfflineDraftValue> };
+type MedicationScanTarget = { userId: string; id: string; version: number };
 type OfflineDraftTarget = { userId: string; key: string };
 
 function getDesktopDraftBridge() {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { doclynDesktop?: {
+    saveMedicationScan?(input: MedicationScanTarget & { form: Record<string, unknown> }): Promise<boolean>;
+    readMedicationScan?(input: MedicationScanTarget): Promise<Record<string, string> | null>;
+    clearMedicationScan?(input: MedicationScanTarget): Promise<void>;
+    queueNursingTask?(input: { userId: string; id: string; details: Record<string, unknown> }): Promise<boolean>;
+    queueNursingHandover?(input: { userId: string; handover: Record<string, unknown>; retryId?: string }): Promise<boolean>;
+    queueNursingNote?(input: { userId: string; note: Record<string, unknown> }): Promise<boolean>;
     queueBooking?(input: { userId: string; booking: Record<string, unknown>; draftId?: string }): Promise<void>;
     registerPatient?(input: { userId: string; patient: Record<string, unknown>; draftId?: string }): Promise<void>;
     saveDraft(input: OfflineDraftTarget & { previousDraftId?: string; title: string; fields: Record<string, OfflineDraftValue>; preserveExisting?: boolean }): Promise<OfflineDraft>;

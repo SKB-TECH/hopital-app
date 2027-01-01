@@ -14,6 +14,11 @@ window.updateWorkspaceConnection = (online) => {
     : 'Mode hors connexion';
   return {
     pending: pendingForms.size > 0,
+    waitingRoom: workspaceView === 'waiting-room',
+    nursing: workspaceView === 'nursing',
+    nursingTasks: workspaceView === 'nursing-tasks',
+    nursingHandovers: workspaceView === 'nursing-handovers',
+    nursingMedications: workspaceView === 'nursing-medications',
     staffResource: staffWorkspaceResources.has(workspaceView) ? workspaceView : undefined,
     calendarDate: workspaceView === 'calendar' ? calendarDateFilter.value : undefined,
     calendarView: workspaceView === 'calendar' ? calendarViewFilter.value : undefined,
@@ -24,6 +29,16 @@ window.updateWorkspaceConnection = (online) => {
 
 const status = document.querySelector('#status');
 const form = document.querySelector('#task-form');
+const taskSearch = document.querySelector('#task-search');
+const taskStatusFilter = document.querySelector('#task-status-filter');
+const taskCopyStatus = document.querySelector('#task-copy-status');
+const taskPagination = document.querySelector('#task-pagination');
+const taskPrevious = document.querySelector('#task-previous');
+const taskNext = document.querySelector('#task-next');
+let taskPage = 1;
+let taskState;
+let lastTaskRender;
+const taskPageSize = 50;
 const taskList = document.querySelector('#task-list');
 const retry = document.querySelector('#sync');
 const input = document.querySelector('#task-title');
@@ -40,6 +55,9 @@ function workspaceEntries(state) {
   if (state.patientsEnabled || state.registrationEnabled || state.registrations?.length || state.registrationReceipts?.length) {
     entries.push({ id: 'patients', title: 'Patients' });
   }
+  if (state.nursingMedicationSchedule) entries.push({ id: 'nursing-medications', title: 'Administration médicaments' });
+  if (state.nursingHandovers) entries.push({ id: 'nursing-handovers', title: 'Transmissions de garde' });
+  if (state.nursingTasks) entries.push({ id: 'nursing-tasks', title: 'Tâches infirmières' });
   if (state.nursingEnabled) entries.push({ id: 'nursing', title: 'Soins infirmiers' });
   if (state.bookingEnabled || state.bookings?.length || state.bookingReceipts?.length) {
     entries.push({ id: 'appointments', title: 'Rendez-vous' });
@@ -47,6 +65,7 @@ function workspaceEntries(state) {
   if (state.serviceRequestsEnabled || state.serviceRequests?.length || state.serviceRequestReceipts?.length) {
     entries.push({ id: 'services', title: 'Demandes à la caisse' });
   }
+  if (state.waitingRoom || state.waitingRoomReview?.length) entries.push({ id: 'waiting-room', title: 'Salle d’attente' });
   if (state.consultationQueueAvailable) entries.push({ id: 'consultations', title: 'Consultations' });
   if (state.cashierAvailable) entries.push({ id: 'cashier', title: 'Ma caisse' });
   if (state.tasksEnabled) entries.push({ id: 'tasks', title: 'Tâches' });
@@ -68,6 +87,23 @@ function showWorkspaceView(entry, focus = false) {
   }
   if (focus) workspaceTitle.focus({ preventScroll: true });
 }
+
+window.restoreLocalWaitingRoom = async () => {
+  const state = await window.doclynOffline.read();
+  if (!state.waitingRoom && !state.waitingRoomReview?.length) return false;
+  render(state);
+  showWorkspaceView({ id: 'waiting-room', title: 'Salle d’attente' }, true);
+  return true;
+};
+
+window.restoreLocalNursing = async (resource = 'nursing') => {
+  const state = await window.doclynOffline.read();
+  const entry = workspaceEntries(state).find(({ id }) => id === resource);
+  if (!entry) return false;
+  render(state);
+  showWorkspaceView(entry, true);
+  return true;
+};
 
 window.restoreStaffWorkspace = async (resource, thread, position) => {
   if (!staffWorkspaceResources.has(resource)) return false;
@@ -717,6 +753,58 @@ for (const button of [tablePrevious, tableNext]) {
     void renderSelectedTable();
   });
 }
+const taskEntry = document.querySelector('#task-entry');
+const taskEntryTitle = document.querySelector('#task-entry-title');
+const taskDescription = document.querySelector('#task-description');
+const taskAssignee = document.querySelector('#task-assignee');
+const taskPriority = document.querySelector('#task-priority');
+const taskEditStatus = document.querySelector('#task-edit-status');
+const taskSave = document.querySelector('#task-save');
+const taskFormStatus = document.querySelector('#task-form-status');
+let editingTask;
+
+function updateTaskAssignees(contacts, selected) {
+  taskAssignee.replaceChildren(new Option('Moi', ''));
+  for (const contact of contacts) taskAssignee.add(new Option(contact.name, contact.id));
+  if (selected && !contacts.some(({ id }) => id === selected)) {
+    taskAssignee.add(new Option(editingTask?.assignee || 'Responsable actuel', selected));
+  }
+  taskAssignee.value = selected;
+}
+
+function editLocalTask(row) {
+  editingTask = row;
+  taskEntryTitle.textContent = 'Modifier la tâche';
+  taskSave.textContent = 'Mettre en attente';
+  taskEntry.open = true;
+  input.value = row.title;
+  taskDescription.value = row.description ?? '';
+  taskPriority.value = row.priority ?? 'NORMAL';
+  taskEditStatus.value = row.status;
+  taskEditStatus.querySelector('[value="DONE"]').disabled = false;
+  const date = new Date(row.scheduledAt ?? NaN);
+  taskDue.value = Number.isFinite(date.getTime())
+    ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  updateTaskAssignees(taskState?.contacts?.rows ?? [], row.assigneeId ?? '');
+  taskFormStatus.textContent = '';
+  input.focus();
+}
+
+function resetTaskForm() {
+  form.reset();
+  editingTask = undefined;
+  taskEntryTitle.textContent = 'Nouvelle tâche';
+  taskSave.textContent = 'Ajouter';
+  taskEditStatus.querySelector('[value="DONE"]').disabled = true;
+  taskFormStatus.textContent = '';
+  updateTaskAssignees(taskState?.contacts?.rows ?? [], '');
+}
+
+document.querySelector('#task-cancel').addEventListener('click', () => {
+  resetTaskForm();
+  taskEntry.open = false;
+});
+
 const taskDue = document.querySelector('#task-due');
 const calendarSection = document.querySelector('#calendar');
 const calendarStatus = document.querySelector('#calendar-status');
@@ -762,13 +850,23 @@ function renderCalendar(state) {
   const signature = JSON.stringify([calendar, dateFilter, view]);
   if (signature === lastCalendar) return;
   lastCalendar = signature;
-  calendarStatus.textContent = calendar?.cached
-    ? calendar.rows.length
-      ? calendar.truncated ? 'Le calendrier affiche les 200 premières entrées téléchargées.' : ''
-      : 'Aucun événement ni échéance dans le calendrier téléchargé.'
-    : 'Reconnectez-vous pour mettre à jour le calendrier.';
-  calendarList.replaceChildren();
   const range = dateFilter ? calendarRange(dateFilter, view) : null;
+  const from = Date.parse(calendar?.from);
+  const to = Date.parse(calendar?.to);
+  const hasCoverage = Number.isFinite(from) && Number.isFinite(to) && from < to;
+  const coverage = hasCoverage ? `Copie du ${calendarDate.format(from)} au ${calendarDate.format(to)}.` : '';
+  const notices = [];
+  if (calendar?.cached) {
+    if (range && hasCoverage) {
+      if (range[1].getTime() <= from || range[0].getTime() >= to) notices.push('Cette période est en dehors des dates téléchargées.');
+      else if (range[0].getTime() < from || range[1].getTime() > to) notices.push('Une partie de cette période est disponible hors connexion.');
+    }
+    if (coverage) notices.push(coverage);
+    if (calendar.truncated) notices.push('La copie est partielle.');
+  } else {
+    notices.push('Reconnectez-vous pour mettre à jour le calendrier.');
+  }
+  calendarList.replaceChildren();
   let count = 0;
   for (const row of calendar?.rows ?? []) {
     const date = new Date(row.scheduledAt);
@@ -787,9 +885,10 @@ function renderCalendar(state) {
     item.append(name, time);
     calendarList.append(item);
   }
-  if (range && !count && calendar?.cached) {
-    calendarStatus.textContent = 'Aucune entrée téléchargée pour cette période.' + (calendar.truncated ? ' La copie est partielle.' : '');
+  if (!count && calendar?.cached) {
+    notices.push(range ? 'Aucune entrée disponible pour cette période.' : 'Aucun événement ni échéance dans la copie.');
   }
+  calendarStatus.textContent = notices.join(' ');
 }
 
 calendarDateFilter.addEventListener('change', () => { if (calendarState) renderCalendar(calendarState); });
@@ -824,6 +923,47 @@ const contactSearch = document.querySelector('#message-search');
 const recipient = document.querySelector('#message-recipient');
 const messageBody = document.querySelector('#message-body');
 const messageList = document.querySelector('#pending-messages');
+const channelEntry = document.querySelector('#channel-entry');
+const channelForm = document.querySelector('#channel-form');
+const channelMembers = document.querySelector('#channel-members');
+const channelStatus = document.querySelector('#channel-status');
+const pendingChannels = document.querySelector('#pending-channels');
+let lastColleagues;
+
+function renderChannelCreation(state) {
+  const contacts = state.contacts?.rows ?? [];
+  channelEntry.hidden = !state.channelsEnabled || !contacts.length;
+  const signature = JSON.stringify(contacts);
+  if (lastColleagues !== signature) {
+    lastColleagues = signature;
+    const previousMembers = new Set(Array.from(channelMembers.selectedOptions, (option) => option.value));
+    channelMembers.replaceChildren(...contacts.map(({ id, name }) => new Option(name, id, false, previousMembers.has(id))));
+    updateTaskAssignees(contacts, taskAssignee.value);
+  }
+  pendingChannels.replaceChildren(...(state.pendingChannels ?? []).map(({ name, status }) => {
+    const row = document.createElement('li');
+    row.textContent = name + (status === 'failed' ? ' · Création à vérifier' : ' · En attente de confirmation');
+    return row;
+  }));
+}
+
+channelForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submit = channelForm.querySelector('button');
+  submit.disabled = true;
+  try {
+    const data = new FormData(channelForm);
+    const state = await window.doclynOffline.createChannel({ name: data.get('name'), memberIds: data.getAll('memberId') });
+    channelForm.reset();
+    channelStatus.textContent = 'Canal enregistré. Il sera accessible après confirmation.';
+    render(state);
+  } catch {
+    channelStatus.textContent = 'Vérifiez le nom et les membres du canal.';
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 let destinations = [];
 let lastContacts = '';
 let lastOutbox = '';
@@ -983,7 +1123,7 @@ function renderMessageHistory(state) {
   historyContent.hidden = !historyRows.length;
   historyStatus.textContent = unavailable ? 'Reconnectez-vous pour mettre à jour les conversations indisponibles.'
     : !historyRows.length ? 'Aucune conversation récente téléchargée.'
-      : history?.truncated || channels?.truncated ? 'Seuls les messages les plus récents ont été téléchargés.' : '';
+      : history?.truncated || channels?.truncated ? 'Historique partiel des sept derniers jours.' : 'Historique téléchargé des sept derniers jours.';
   const selected = historyContact.value;
   const conversations = new Map(historyRows.map(({ threadId, title }) => [threadId, title]));
   historyContact.replaceChildren(...Array.from(conversations, ([id, name]) => new Option(name, id)));
@@ -1073,6 +1213,8 @@ const nursingStatus = document.querySelector('#nursing-status');
 const noteForm = document.querySelector('#note-form');
 const notePatient = document.querySelector('#note-patient');
 const noteText = document.querySelector('#note-text');
+const noteCare = document.querySelector('#note-care');
+const noteCareFields = document.querySelector('#note-care-fields');
 const vitalsFields = document.querySelector('#note-vitals');
 const vitalInputs = [...vitalsFields.querySelectorAll('input')];
 const pendingNotes = document.querySelector('#pending-notes');
@@ -1084,6 +1226,8 @@ function renderNursing(state) {
   nursing.hidden = !state.nursingEnabled;
   const patients = state.nursingPatients ?? [];
   noteForm.hidden = !patients.length;
+  noteCareFields.hidden = !state.nursingCareEnabled;
+  noteCareFields.disabled = !state.nursingCareEnabled;
   vitalsFields.hidden = !state.nursingVitalsEnabled;
   vitalsFields.disabled = !state.nursingVitalsEnabled;
   nursingStatus.textContent = nursingMessage || (state.nursingPatients
@@ -1109,6 +1253,7 @@ function renderNursing(state) {
       notePatient.value = selected;
     } else if (selected) {
       noteText.value = '';
+      noteCare.value = '';
       for (const field of vitalInputs) field.value = '';
     }
   }
@@ -1134,6 +1279,17 @@ function renderNursing(state) {
     const body = document.createElement('p');
     body.textContent = row.note;
     details.append(summary, body);
+    if (row.administeredCare?.length) {
+      const heading = document.createElement('strong');
+      heading.textContent = 'Soins réalisés';
+      const list = document.createElement('ul');
+      for (const care of row.administeredCare) {
+        const entry = document.createElement('li');
+        entry.textContent = care;
+        list.append(entry);
+      }
+      details.append(heading, list);
+    }
     const measures = vitalInputs.filter(({ name }) => row.vitals?.[name] !== undefined);
     if (measures.length) {
       const list = document.createElement('dl');
@@ -1146,6 +1302,14 @@ function renderNursing(state) {
         list.append(label, value);
       }
       details.append(list);
+    }
+    if (row.vitals?.weight !== undefined || row.vitals?.bloodPressure !== undefined) {
+      const additional = document.createElement('p');
+      additional.textContent = [
+        row.vitals.weight === undefined ? '' : `Poids · ${row.vitals.weight.toLocaleString('fr')} kg`,
+        row.vitals.bloodPressure === undefined ? '' : `Tension artérielle · ${row.vitals.bloodPressure} mmHg`,
+      ].filter(Boolean).join(' · ');
+      details.append(additional);
     }
     pendingNotes.append(details);
   }
@@ -1160,10 +1324,12 @@ noteForm.addEventListener('submit', async (event) => {
       patientId: notePatient.value,
       admissionId: notePatient.selectedOptions[0]?.dataset.admissionId || null,
       note: noteText.value,
+      administeredCare: noteCareFields.disabled ? [] : noteCare.value.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean),
       vitals: Object.fromEntries(vitalInputs.filter((field) => !vitalsFields.disabled && field.value !== '')
         .map((field) => [field.name, field.valueAsNumber])),
     });
     noteText.value = '';
+    noteCare.value = '';
     pendingForms.delete(noteForm);
     for (const field of vitalInputs) field.value = '';
     nursingMessage = '';
@@ -1522,8 +1688,347 @@ patientPrevious.addEventListener('click', () => { patientPage--; renderPatients(
 patientNext.addEventListener('click', () => { patientPage++; renderPatients(); });
 let message = '';
 
+const waitingRoomStatus = document.querySelector('#waiting-room-copy-status');
+const waitingRoomSearch = document.querySelector('#waiting-room-search');
+const waitingRoomTickets = document.querySelector('#waiting-room-tickets');
+const waitingRoomLabels = { WAITING: 'En attente', CALLED: 'Appelé', IN_PROGRESS: 'En cours' };
+const waitingRoomScopes = { hospital: 'Établissement', orientation: 'Orientation', practitioner: 'Ma file' };
+const waitingRoomReviewList = document.querySelector('#waiting-room-review');
+let waitingRoomCopy;
+let lastWaitingRoomReview;
+
+function renderWaitingRoomReview(entries) {
+  const signature = JSON.stringify(entries);
+  if (signature === lastWaitingRoomReview) return;
+  lastWaitingRoomReview = signature;
+  waitingRoomReviewList.hidden = !entries.length;
+  waitingRoomReviewList.replaceChildren(...entries.map((entry) => {
+    const item = document.createElement('li');
+    const text = document.createElement('span');
+    const label = entry.kind === 'waiting-room-close' ? 'Clôture refusée' : 'Prise en charge refusée';
+    text.textContent = [label, entry.queueNumber, entry.reviewReason].filter(Boolean).join(' · ');
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.textContent = 'Marquer comme lu';
+    dismiss.addEventListener('click', async () => {
+      dismiss.disabled = true;
+      try {
+        render(await window.doclynOffline.dismissWaitingRoomReview(entry.id));
+      } catch {
+        waitingRoomStatus.textContent = 'Impossible de marquer cette action comme lue.';
+        dismiss.disabled = false;
+      }
+    });
+    item.append(text, dismiss);
+    return item;
+  }));
+}
+let lastWaitingRoom;
+
+function renderWaitingRoom(copy) {
+  waitingRoomCopy = copy;
+  const query = waitingRoomSearch.value.trim().toLocaleLowerCase('fr');
+  const signature = JSON.stringify([copy, query]);
+  if (signature === lastWaitingRoom) return;
+  lastWaitingRoom = signature;
+  waitingRoomTickets.replaceChildren();
+  if (!copy) {
+    waitingRoomStatus.textContent = 'La copie de la salle d’attente est indisponible.';
+    return;
+  }
+  const rows = copy.rows.filter((row) => [row.queueNumber, row.patientName].join(' ').toLocaleLowerCase('fr').includes(query));
+  const label = waitingRoomScopes[copy.scope];
+  waitingRoomStatus.textContent = `${label} · Copie du ${calendarDate.format(copy.savedAt)}`
+    + (copy.truncated ? ' · Copie partielle' : '') + (rows.length ? '' : ' · Aucun ticket dans cette sélection');
+  for (const row of rows) {
+    const item = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = [row.queueNumber, row.patientName].filter(Boolean).join(' · ');
+    const detail = document.createElement('small');
+    detail.textContent = [row.facilityName, row.practitionerName].filter(Boolean).join(' · ');
+    if (detail.textContent) name.append(document.createElement('br'), detail);
+    const badge = document.createElement('span');
+    badge.textContent = waitingRoomLabels[row.status] ?? row.status;
+    const canCloseAfterStart = row.status === 'CALLED' && row.localStart === 'pending' && !row.closingLocally;
+    const closing = row.status === 'IN_PROGRESS' || canCloseAfterStart;
+    const operationLabel = row.closingLocally ? 'Clôture' : 'Prise en charge';
+    badge.textContent = row.localStart === 'failed' ? `${operationLabel} refusée`
+      : row.localStart ? `${operationLabel} à synchroniser` : badge.textContent;
+    if (copy.canStart && (row.status === 'CALLED' || closing) && row.version > 0 && (!row.localStart || canCloseAfterStart) && !row.needsRefresh) {
+      const actions = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.append(name);
+      const start = document.createElement('button');
+      start.type = 'button';
+      start.textContent = closing ? 'Clôturer le passage' : 'Prendre en charge';
+      start.addEventListener('click', async () => {
+        start.disabled = true;
+        try {
+          render(await window.doclynOffline.startWaitingRoomTicket(row.id, closing));
+        } catch {
+          waitingRoomStatus.textContent = 'Impossible d’enregistrer cette action sur le ticket hors connexion.';
+          start.disabled = false;
+        }
+      });
+      actions.append(summary, start);
+      item.append(actions, badge);
+    } else {
+      item.append(name, badge);
+    }
+    waitingRoomTickets.append(item);
+  }
+}
+waitingRoomSearch.addEventListener('input', () => renderWaitingRoom(waitingRoomCopy));
+
+const nursingTasksStatus = document.querySelector('#nursing-tasks-status');
+const nursingTasksList = document.querySelector('#nursing-tasks-list');
+let lastNursingTasks;
+
+function renderNursingTasks(copy) {
+  const signature = JSON.stringify(copy);
+  if (signature === lastNursingTasks) return;
+  lastNursingTasks = signature;
+  nursingTasksList.replaceChildren();
+  nursingTasksStatus.textContent = !copy ? 'Les tâches infirmières sont indisponibles hors connexion.'
+    : copy.truncated ? 'Copie partielle des tâches affectées.'
+      : copy.rows.length ? 'Tâches qui vous sont affectées.' : 'Aucune tâche affectée dans la copie locale.';
+  async function submit(button, method, id, details) {
+    button.disabled = true;
+    try {
+      render(await window.doclynOffline[method](id, details));
+    } catch {
+      nursingTasksStatus.textContent = 'Impossible d’enregistrer cette action.';
+      button.disabled = false;
+    }
+  }
+  const statuses = { PENDING: 'À faire', DONE: 'Réalisée', MISSED: 'Non réalisée', CANCELLED: 'Annulée',
+    IN_PROGRESS: 'En cours', POSTPONED: 'Reportée' };
+  for (const row of copy?.rows ?? []) {
+    const item = document.createElement('li');
+    const summary = document.createElement('summary');
+    const pendingLabel = `${statuses[row.pendingStatus] ?? 'Mise à jour'} à synchroniser`;
+    summary.textContent = [row.patientName, row.pending ? pendingLabel : statuses[row.status ?? 'PENDING'],
+      row.dueAt && calendarDate.format(new Date(row.dueAt))]
+      .filter(Boolean).join(' · ');
+    const details = document.createElement('details');
+    const description = document.createElement('p');
+    description.textContent = row.description;
+    details.append(summary, description);
+    if (!row.pending && !row.needsRefresh) {
+      const complete = document.createElement('button');
+      complete.type = 'button';
+      const choice = document.createElement('select');
+      choice.setAttribute('aria-label', 'Nouveau statut');
+      for (const code of copy.completionStatuses ?? ['DONE']) {
+        if (statuses[code] && code !== row.status) choice.add(new Option(statuses[code], code));
+      }
+      complete.textContent = 'Enregistrer le statut';
+      complete.addEventListener('click', () => void submit(complete, 'queueNursingTask', row.id, { version: row.version, status: choice.value }));
+      details.append(choice, complete);
+    }
+    item.append(details);
+    nursingTasksList.append(item);
+  }
+  for (const review of copy?.reviews ?? []) {
+    const item = document.createElement('li');
+    item.textContent = ['Mise à jour refusée', statuses[review.nextStatus], review.executedAt && new Date(review.executedAt).toLocaleString('fr'),
+      review.reviewReason].filter(Boolean).join(' · ');
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.textContent = 'Marquer comme lu';
+    dismiss.addEventListener('click', () => void submit(dismiss, 'dismissNursingTaskReview', review.id));
+    item.append(dismiss);
+    nursingTasksList.append(item);
+  }
+}
+
+const handoverForm = document.querySelector('#handover-form');
+const handoverStatus = document.querySelector('#handover-status');
+const handoverPending = document.querySelector('#handover-pending');
+const handoverRecipient = document.querySelector('#handover-recipient');
+const handoverFacility = document.querySelector('#handover-site');
+let lastHandovers;
+const shiftLabels = { DAY: 'Jour', EVENING: 'Soir', NIGHT: 'Nuit' };
+
+function renderNursingHandovers(copy) {
+  const signature = JSON.stringify(copy);
+  if (signature === lastHandovers) return;
+  lastHandovers = signature;
+  const options = copy?.options;
+  handoverForm.hidden = !options?.recipients.length;
+  handoverStatus.textContent = options?.recipients.length
+    ? 'Le brouillon sera synchronisé automatiquement au retour du réseau.'
+    : 'Aucun destinataire disponible dans la copie locale.';
+  for (const [select, rows, label] of [
+    [handoverRecipient, options?.recipients, 'Sélectionner le soignant'],
+    [handoverFacility, options?.facilities, 'Site non renseigné'],
+  ]) {
+    const selected = select.value;
+    select.replaceChildren(new Option(label, ''), ...(rows ?? []).map(({ id, name }) => new Option(name, id)));
+    if (rows?.some(({ id }) => id === selected)) select.value = selected;
+  }
+  handoverPending.replaceChildren(...(copy?.pending ?? []).map((row) => {
+    const details = document.createElement('details');
+    const title = document.createElement('summary');
+    title.textContent = [row.shiftDate, shiftLabels[row.shift], row.recipient,
+      row.status === 'failed' ? row.reviewReason : 'Brouillon à synchroniser'].filter(Boolean).join(' · ');
+    details.append(title);
+    if (row.summary) {
+      const summary = document.createElement('p');
+      summary.textContent = row.summary;
+      details.append(summary);
+    }
+    return details;
+  }));
+  async function submitSignature(button, method, id, version) {
+    button.disabled = true;
+    try {
+      render(await window.doclynOffline[method](id, version));
+    } catch {
+      handoverStatus.textContent = 'Impossible d’enregistrer cette action.';
+      button.disabled = false;
+    }
+  }
+
+  for (const draft of copy?.signable ?? []) {
+    const detail = document.createElement('details');
+    const header = document.createElement('summary');
+    const state = draft.status === 'SIGNED' ? 'Signée' : draft.signatureStatus === 'pending' ? 'Signature à synchroniser'
+      : draft.signatureStatus === 'failed' ? 'Signature refusée' : 'Brouillon synchronisé';
+    header.textContent = [draft.shiftDate.split('-').reverse().join('/'), shiftLabels[draft.shift], draft.recipient, state].filter(Boolean).join(' · ');
+    const summary = document.createElement('p');
+    const template = document.createElement('template');
+    template.innerHTML = draft.summary.replace(/<br\s*\/?>|<\/p>/gi, '\n');
+    summary.textContent = template.content.textContent;
+    summary.style.whiteSpace = 'pre-wrap';
+    detail.append(header, summary);
+    if (draft.status === 'DRAFT' && !draft.signatureStatus && !draft.needsRefresh) {
+      const sign = document.createElement('button');
+      sign.type = 'button';
+      sign.textContent = 'Préparer la signature';
+      sign.addEventListener('click', () => {
+        if (window.confirm('Confirmer la signature de cette transmission au retour du réseau ?')) {
+          void submitSignature(sign, 'queueNursingHandoverSignature', draft.id, draft.version);
+        }
+      });
+      detail.append(sign);
+    }
+    handoverPending.append(detail);
+  }
+  for (const review of copy?.signatureReviews ?? []) {
+    const row = document.createElement('p');
+    row.textContent = ['Signature refusée', review.shiftDate?.split('-').reverse().join('/'), shiftLabels[review.shift],
+      review.recipient, review.reviewReason].filter(Boolean).join(' · ');
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.textContent = 'Marquer comme lu';
+    dismiss.addEventListener('click', () => void submitSignature(dismiss, 'dismissNursingHandoverSignature', review.id));
+    row.append(dismiss);
+    handoverPending.append(row);
+  }
+
+}
+
+handoverForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = handoverForm.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const state = await window.doclynOffline.queueNursingHandover(Object.fromEntries(new FormData(handoverForm)));
+    handoverForm.reset();
+    pendingForms.delete(handoverForm);
+    render(state);
+  } catch {
+    handoverStatus.textContent = 'Impossible d’enregistrer le brouillon. Vérifiez le destinataire et la garde.';
+  } finally {
+    button.disabled = false;
+  }
+});
+
+const medicationSearch = document.querySelector('#nursing-medication-search');
+const medicationStatus = document.querySelector('#nursing-medication-status');
+const medicationList = document.querySelector('#nursing-medication-list');
+let medicationCopy;
+let medicationSignature;
+
+function renderNursingMedicationSchedule(copy) {
+  medicationCopy = copy;
+  if ([...medicationList.querySelectorAll('form')].some((form) => pendingForms.has(form))) return;
+  const query = medicationSearch.value.trim().toLocaleLowerCase('fr');
+  const signature = JSON.stringify([copy, query]);
+  if (signature === medicationSignature) return;
+  medicationSignature = signature;
+  const rows = (copy?.rows ?? []).filter(({ patientName, medicine }) =>
+    [patientName, medicine].join(' ').toLocaleLowerCase('fr').includes(query));
+  medicationStatus.textContent = copy
+    ? `Copie du ${calendarDate.format(copy.savedAt)} · La validation du scan nécessite une connexion.`
+      + (copy.truncated ? ' · Copie partielle.' : '') + (rows.length ? '' : ' · Aucune administration dans cette sélection.')
+    : 'Le planning des administrations est indisponible sur ce poste.';
+  medicationList.replaceChildren(...rows.map((row) => {
+    const item = document.createElement('li');
+    const patient = document.createElement('strong');
+    patient.textContent = row.patientName;
+    const medicine = document.createElement('p');
+    const scheduled = new Date(row.scheduledAt);
+    medicine.textContent = [row.medicine, row.dose, Number.isFinite(scheduled.getTime()) && calendarDate.format(scheduled)]
+      .filter(Boolean).join(' · ');
+    item.append(patient, medicine);
+    if (row.hasScan) {
+      const saved = document.createElement('span');
+      saved.textContent = 'Scan enregistré · Validation en ligne requise';
+      item.append(saved);
+    } else if (Number.isSafeInteger(row.version) && row.version > 0) {
+      const details = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = 'Préparer le scan';
+      const form = document.createElement('form');
+      const label = document.createElement('label');
+      label.textContent = 'Code-barres du médicament';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.name = 'scannedBarcode';
+      input.autocomplete = 'off';
+      input.maxLength = 512;
+      input.required = true;
+      label.append(input);
+      const save = document.createElement('button');
+      save.type = 'submit';
+      save.textContent = 'Enregistrer le scan';
+      form.append(label, save);
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+          const state = await window.doclynOffline.saveNursingMedicationScan(row.id, row.version, { scannedBarcode: input.value });
+          pendingForms.delete(form);
+          render(state);
+        } catch {
+          medicationStatus.textContent = 'Impossible d’enregistrer ce scan. Vérifiez le code-barres et l’administration.';
+          save.disabled = false;
+        }
+      });
+      details.append(title, form);
+      details.addEventListener('toggle', () => {
+        if (!details.open) {
+          form.reset();
+          renderNursingMedicationSchedule(medicationCopy);
+        }
+      });
+      item.append(details);
+    }
+    return item;
+  }));
+}
+
+medicationSearch.addEventListener('input', () => renderNursingMedicationSchedule(medicationCopy));
+
 function render(state) {
   renderWorkspaceNavigation(state);
+  renderNursingTasks(state.nursingTasks);
+  renderNursingHandovers(state.nursingHandovers);
+  renderNursingMedicationSchedule(state.nursingMedicationSchedule);
+  renderWaitingRoom(state.waitingRoom);
+  renderWaitingRoomReview(state.waitingRoomReview ?? []);
   renderTables(state);
   renderDrafts(state);
   renderRegistrations(state);
@@ -1533,6 +2038,7 @@ function render(state) {
   renderNursing(state);
   renderCalendar(state);
   renderMessages(state);
+  renderChannelCreation(state);
   renderMessageHistory(state);
   renderAlerts(state);
   patients.hidden = !state.patientsEnabled;
@@ -1549,18 +2055,39 @@ function render(state) {
       + calendarDate.format(new Date(patientStays.generatedAt)) + '.'
     : 'Reconnectez-vous pour mettre à jour les séjours.';
   renderPatients();
-  form.hidden = !state.available;
+  form.hidden = !state.tasksEnabled;
+  taskEntry.hidden = !state.tasksEnabled;
   retry.hidden = !state.hasSetup;
   status.textContent = message || (state.available
     ? state.issue || (state.online ? 'Connexion retrouvée. Les éléments en attente sont synchronisés automatiquement.' : 'Travail hors ligne. Les éléments en attente seront transmis dès la reconnexion.')
     : state.hasSetup ? 'Reconnectez votre compte Doclyn pour renouveler l’accès hors ligne.'
       : 'Connectez-vous à Doclyn une première fois pour préparer automatiquement les données du poste.');
-  taskList.replaceChildren();
-  const missing = (state.missingTaskCompletions ?? []).map(({ taskId, status }) => ({
-    id: taskId, title: 'Tâche indisponible', completion: status,
+  renderTaskList(state);
+}
+
+function renderTaskList(state) {
+  taskState = state;
+  const missing = (state.missingTaskCompletions ?? []).map(({ taskId, status, update }) => ({
+    id: taskId, title: 'Tâche indisponible', ...(update ? { update: status } : { completion: status }),
   }));
-  const items = [...state.pending, ...state.tasks, ...missing];
-  for (const row of items) {
+  const query = taskSearch.value.trim().toLocaleLowerCase('fr');
+  const statusFilter = taskStatusFilter.value;
+  const items = [...state.pending, ...state.tasks, ...missing].filter((row) =>
+    row.title.toLocaleLowerCase('fr').includes(query) && (!statusFilter || (row.update ?? row.completion ?? row.status) === statusFilter));
+  const pageCount = Math.max(1, Math.ceil(items.length / taskPageSize));
+  taskPage = Math.min(taskPage, pageCount);
+  const displayed = items.slice((taskPage - 1) * taskPageSize, taskPage * taskPageSize);
+  const description = (items.length ? `${items.length} ${items.length === 1 ? 'tâche' : 'tâches'} · Page ${taskPage} sur ${pageCount}.` : 'Aucune tâche dans cette sélection.')
+    + (state.tasksTruncated ? ' La copie des tâches est partielle.' : '');
+  const signature = JSON.stringify([displayed, description]);
+  if (signature === lastTaskRender) return;
+  lastTaskRender = signature;
+  taskCopyStatus.textContent = description;
+  taskPagination.hidden = pageCount === 1;
+  taskPrevious.disabled = taskPage <= 1;
+  taskNext.disabled = taskPage >= pageCount;
+  taskList.replaceChildren();
+  for (const row of displayed) {
     const item = document.createElement('li');
     const label = document.createElement('span');
     label.textContent = row.title;
@@ -1570,13 +2097,29 @@ function render(state) {
       label.append(document.createElement('br'), due);
     }
     const badge = document.createElement('small');
-    badge.textContent = row.completion === 'failed' ? 'Statut à vérifier'
+    badge.textContent = row.update === 'failed' ? 'Modification à vérifier'
+      : row.update === 'pending' ? 'Modification en attente'
+      : row.completion === 'failed' ? 'Statut à vérifier'
       : row.completion === 'pending' ? 'Terminée sur ce poste'
       : calendarTaskStates[row.status] ?? 'Sur le serveur';
     const actions = document.createElement('div');
     actions.className = 'offline-task-actions';
     actions.append(badge);
-    if (row.canComplete || row.completion === 'failed') {
+    if (row.canEdit) {
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = 'Modifier';
+      edit.setAttribute('aria-label', 'Modifier · ' + row.title);
+      edit.addEventListener('click', () => {
+        if (pendingForms.has(form)) {
+          taskFormStatus.textContent = 'Terminez la saisie en cours avant de changer de tâche.';
+          return;
+        }
+        editLocalTask(row);
+      });
+      actions.append(edit);
+    }
+    if (row.canComplete || row.completion === 'failed' || row.update === 'failed') {
       const action = document.createElement('button');
       action.type = 'button';
       action.textContent = row.canComplete ? 'Terminer' : 'Retirer la modification';
@@ -1590,6 +2133,8 @@ function render(state) {
         } catch {
           message = 'La modification de la tâche est indisponible.';
           await read();
+        } finally {
+          action.disabled = false;
         }
       });
       actions.append(action);
@@ -1598,6 +2143,16 @@ function render(state) {
     taskList.append(item);
   }
 }
+
+function filterTaskList() {
+  taskPage = 1;
+  if (taskState) renderTaskList(taskState);
+}
+
+taskSearch.addEventListener('input', filterTaskList);
+taskStatusFilter.addEventListener('change', filterTaskList);
+taskPrevious.addEventListener('click', () => { taskPage--; if (taskState) renderTaskList(taskState); });
+taskNext.addEventListener('click', () => { taskPage++; if (taskState) renderTaskList(taskState); });
 
 async function read() {
   try {
@@ -1610,25 +2165,30 @@ async function read() {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const submit = form.querySelector('button');
-  submit.disabled = true;
+  taskSave.disabled = true;
   try {
-    const state = await window.doclynOffline.addTask({
-      title: input.value,
+    const data = {
+      title: input.value, description: taskDescription.value, priority: taskPriority.value,
       scheduledAt: taskDue.value ? new Date(taskDue.value).toISOString() : null,
-    });
-    input.value = '';
-    taskDue.value = '';
-    pendingForms.delete(form);
-    message = '';
+    };
+    const state = editingTask
+      ? await window.doclynOffline.updateTask({
+        id: editingTask.id, revision: editingTask.revision, changes: {
+          ...data, status: taskEditStatus.value,
+          ...(taskAssignee.value !== (editingTask.assigneeId ?? '') && { assigneeId: taskAssignee.value }),
+        },
+      })
+      : await window.doclynOffline.addTask({ ...data, assigneeId: taskAssignee.value, initialStatus: taskEditStatus.value });
+    resetTaskForm();
+    taskFormStatus.textContent = 'Tâche enregistrée sur ce poste, en attente de synchronisation.';
     render(state);
   } catch {
-    message = 'Impossible d’enregistrer la tâche. Vérifiez le titre, l’échéance et l’accès hors ligne.';
-    await read();
+    taskFormStatus.textContent = 'Vérifiez la copie de la tâche et le responsable sélectionné. La saisie est conservée.';
   } finally {
-    submit.disabled = false;
+    taskSave.disabled = false;
   }
 });
+resetTaskForm();
 retry.addEventListener('click', async () => {
   retry.disabled = true;
   message = '';
