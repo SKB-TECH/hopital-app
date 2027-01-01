@@ -1186,7 +1186,14 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const payload = await response.json();
     if (!matches(owner, { id: payload.ownerId, organizationId: payload.organizationId })
       || !Array.isArray(payload.rows)) return null;
-    return { rows: payload.rows, truncated: payload.truncated === true, savedAt: now(), verifiedUntil: now() + lease };
+    return {
+      rows: payload.rows, canReserve: payload.canReserve !== false, truncated: payload.truncated === true,
+      confirmed: Array.isArray(payload.confirmed) ? payload.confirmed.slice(0, 100)
+        .filter((row) => ['ORDERED', 'ISSUED'].includes(row.status))
+        .map(({ id, version, status, patientName, medicalRecordNumber, bagNumber, expiresAt, issuedAt }) =>
+          ({ id, version, status, patientName, medicalRecordNumber, bagNumber, expiresAt, issuedAt })) : [],
+      confirmedTruncated: payload.confirmedTruncated === true, savedAt: now(), verifiedUntil: now() + lease,
+    };
   }
 
   function readLocalBloodReservations() {
@@ -1204,7 +1211,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
 
   function queueBloodReservation(bloodRequestId, bloodProductId) {
     const state = read();
-    const row = readLocalBloodReservations()?.copy?.rows.find(({ id }) => id === bloodRequestId);
+    const copy = readLocalBloodReservations()?.copy;
+    const row = copy?.canReserve !== false ? copy?.rows.find(({ id }) => id === bloodRequestId) : undefined;
     const bag = row?.bags.find(({ id }) => id === bloodProductId);
     if (!bag || state.pending.length >= 200) throw new Error('Cette poche est indisponible dans la copie locale.');
     write({ ...state, pending: [...state.pending, {
@@ -2954,6 +2962,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           continue;
         }
         if (isBloodReservation) {
+          nextDirectoryRefresh = 0;
           const copy = state.bloodReservations;
           write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id),
             ...(copy && { bloodReservations: { ...copy, rows: copy.rows.map((row) => ({

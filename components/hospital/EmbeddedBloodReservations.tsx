@@ -6,8 +6,12 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 
 type Bag = { id: string; bagNumber: string; expiresAt: string };
 type Request = { id: string; patientName: string; medicalRecordNumber: string; bags: Bag[] };
+type Confirmed = {
+  id: string; status: "ORDERED" | "ISSUED"; patientName: string; medicalRecordNumber: string;
+  bagNumber: string; expiresAt: string; issuedAt?: string;
+};
 type Queue = {
-  copy: { rows: Request[]; truncated: boolean; savedAt: number } | null;
+  copy: { rows: Request[]; canReserve?: boolean; confirmed?: Confirmed[]; confirmedTruncated?: boolean; truncated: boolean; savedAt: number } | null;
   pending: { id: string; patientName: string; bagNumber: string; status: string }[];
 };
 
@@ -57,7 +61,7 @@ export function EmbeddedBloodReservations() {
     {queue?.copy && <p className="text-sm text-muted-foreground">
       Copie du {new Date(queue.copy.savedAt).toLocaleString("fr")}{queue.copy.truncated && " · Copie partielle"}
     </p>}
-    {queue?.copy?.rows.length ? <ul className="divide-y divide-border">
+    {queue?.copy?.canReserve !== false && (queue?.copy?.rows.length ? <ul className="divide-y divide-border">
       {queue.copy.rows.map((request) => <li key={request.id} className="space-y-2 py-3 text-sm">
         <p className="font-medium">{request.patientName} · {request.medicalRecordNumber}</p>
         {request.bags.map((bag) => <div key={bag.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -65,10 +69,29 @@ export function EmbeddedBloodReservations() {
           <Button size="sm" variant="outline" onClick={() => { setError(""); setSelected({ request, bag }); }}>Préparer la réservation</Button>
         </div>)}
       </li>)}
-    </ul> : <p className="text-sm text-muted-foreground">Aucune poche à réserver dans cette copie.</p>}
+    </ul> : <p className="text-sm text-muted-foreground">Aucune poche à réserver dans cette copie.</p>)}
     {queue?.pending.map((row) => <p key={row.id} className={row.status === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
       {row.patientName} · Poche {row.bagNumber} · {row.status === "failed" ? "Réservation à vérifier" : "En attente de confirmation"}
     </p>)}
+    {queue?.copy?.confirmed && <div className="space-y-2 border-t border-border pt-4">
+      <h3 className="font-semibold">Réservations confirmées et poches délivrées</h3>
+      <p className="text-sm text-muted-foreground">
+        La délivrance et l’administration nécessitent une connexion.
+        {queue.copy.confirmedTruncated && " La copie est partielle."}
+      </p>
+      {queue.copy.confirmed.length ? <ul className="divide-y divide-border">
+        {queue.copy.confirmed.map((row) => <li key={row.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
+          <div>
+            <p className="font-medium">{[row.patientName, row.medicalRecordNumber].filter(Boolean).join(" · ")}</p>
+            <p className="text-muted-foreground">
+              Poche {row.bagNumber} · Expire le {new Date(row.expiresAt).toLocaleString("fr")}
+              {row.issuedAt && ` · Délivrée le ${new Date(row.issuedAt).toLocaleString("fr")}`}
+            </p>
+          </div>
+          <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium">{row.status === "ISSUED" ? "Délivrée" : "Réservée"}</span>
+        </li>)}
+      </ul> : <p className="text-sm text-muted-foreground">Aucune réservation confirmée dans cette copie.</p>}
+    </div>}
     <AlertDialog open={Boolean(selected)}>
       <AlertDialogContent data-doclyn-unsaved-input={selected ? "" : undefined}>
         <AlertDialogHeader>
