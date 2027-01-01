@@ -486,7 +486,8 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
       assert.equal(connected.queueLabValidation('first', validationId), true);
       assert.throws(() => connected.queuePatientDocument('second', 'PDF fictif', 'OTHER', pdf.toString('base64')));
       assert.throws(() => connected.queuePatientDocument('first', 'PDF fictif', 'OTHER', 'aW52YWxpZA=='));
-      const pendingPdf = connected.queuePatientDocument('first', 'PDF fictif ajouté', 'OTHER', pdf.toString('base64'));
+      assert.throws(() => connected.queuePatientDocument('first', 'PDF fictif', 'OTHER', pdf.toString('base64'), 'other'));
+      const pendingPdf = connected.queuePatientDocument('first', 'PDF fictif ajouté', 'OTHER', pdf.toString('base64'), 'staff');
       assert.equal(connected.readLocalPatient('first').history.documents.rows[0].localDocumentStatus, 'pending');
       assert.deepEqual(connected.readDocumentAttachment('first', pendingPdf, 'staff'), { type: 'application/pdf', data: pdf.toString('base64') });
       assert.throws(() => connected.queuePatientDocument('first', 'DICOM fictif', 'INVALID', dicom.toString('base64')));
@@ -2032,7 +2033,7 @@ test('un brouillon de transmission de garde reste dans SQLite et se synchronise 
       const { pathname } = new URL(url);
       if (pathname.endsWith('/auth/me')) return Response.json({ id: 'nurse', organizationId: 'hospital' });
       if (pathname.endsWith('/nursing/handovers/offline-options')) return Response.json({ ownerId: 'nurse', organizationId: 'hospital',
-        recipients: [{ id: 'incoming', name: 'Soignant fictif' }], facilities: [{ id: 'site', name: 'Site fictif' }] });
+        recipients: [{ id: 'incoming', name: 'Soignant fictif' }], facilities: [{ id: 'site', name: 'Site fictif' }], patients: [{ id: 'assigned', name: 'Patient affecté' }], supportsAlerts: true });
       if (pathname.endsWith('/nursing/handovers/offline-draft')) {
         sent = JSON.parse(request.body);
         return Response.json({ id: sent.offlineId, accepted: true });
@@ -2040,7 +2041,7 @@ test('un brouillon de transmission de garde reste dans SQLite et se synchronise 
       return new Response(null, { status: 403 });
     },
   };
-  const handover = { toNurseId: 'incoming', facilityId: 'site', shift: 'NIGHT', shiftDate: '2026-12-31', summary: 'Transmission fictive' };
+  const handover = { toNurseId: 'incoming', facilityId: 'site', shift: 'NIGHT', shiftDate: '2026-12-31', summary: 'Transmission fictive', patients: ['assigned'], alerts: ['Point à vérifier'] };
   const prepared = createOfflineTasks(settings);
   try {
     await prepared.synchronize(false);
@@ -2050,8 +2051,8 @@ test('un brouillon de transmission de garde reste dans SQLite et se synchronise 
     assert.throws(() => prepared.queueNursingHandover({ ...handover, fromNurseId: 'another-account' }, 'nurse'));
     assert.throws(() => prepared.queueNursingHandover({ ...handover, status: 'SIGNED' }, 'nurse'));
     assert.throws(() => prepared.queueNursingHandover({ ...handover, patients: ['patient'] }, 'nurse'));
-    assert.throws(() => prepared.queueNursingHandover({ ...handover, alerts: ['alerte'] }, 'nurse'));
-    assert.equal(prepared.queueNursingHandover({ ...handover, status: 'DRAFT', patients: [], alerts: [] }, 'nurse')
+    assert.throws(() => prepared.queueNursingHandover({ ...handover, alerts: ['a'.repeat(251)] }, 'nurse'));
+    assert.equal(prepared.queueNursingHandover({ ...handover, status: 'DRAFT' }, 'nurse')
       .nursingHandovers.pending[0].summary, handover.summary);
   } finally {
     prepared.close();
@@ -2059,6 +2060,8 @@ test('un brouillon de transmission de garde reste dans SQLite et se synchronise 
   const reopened = createOfflineTasks(settings);
   t.after(() => reopened.close());
   assert.equal(reopened.readNursingHandovers().pending[0].summary, handover.summary);
+  assert.deepEqual(reopened.readNursingHandovers().pending[0].patientNames, ['Patient affecté']);
+  assert.deepEqual(reopened.readNursingHandovers().pending[0].alerts, ['Point à vérifier']);
   await reopened.synchronize(false);
   assert.deepEqual(sent, { ...handover, offlineId: sent.offlineId, offlineOwnerId: 'nurse', offlineOrganizationId: 'hospital' });
   assert.deepEqual(reopened.readNursingHandovers().pending, []);
@@ -2118,7 +2121,7 @@ for (const stale of [false, true]) {
         if (pathname.endsWith('/auth/me')) return Response.json({ id: 'nurse', organizationId: 'hospital' });
         if (pathname.endsWith('/nursing/handovers/offline-options')) return Response.json({ ownerId: 'nurse',
           organizationId: 'hospital', recipients: [], facilities: [], signable: draftVisible ? [{ id: 'draft', version: 2,
-            shift: 'DAY', shiftDate: '2026-12-31', summary: 'Résumé fictif' }] : [] });
+            shift: 'DAY', shiftDate: '2026-12-31', summary: 'Résumé fictif', patientNames: ['Patient fictif'], alerts: ['Alerte de test'] }] : [] });
         if (pathname.endsWith('/nursing/handovers/draft/offline-sign')) {
           assert.equal(request.method, 'PATCH');
           input = JSON.parse(request.body);
@@ -2141,6 +2144,8 @@ for (const stale of [false, true]) {
     t.after(() => reopened.close());
     assert.equal(reopened.readNursingHandovers().signable[0].signatureStatus, 'pending');
     assert.equal(reopened.readNursingHandovers().signable[0].status, 'DRAFT');
+    assert.deepEqual(reopened.readNursingHandovers().signable[0].patientNames, ['Patient fictif']);
+    assert.deepEqual(reopened.readNursingHandovers().signable[0].alerts, ['Alerte de test']);
     await reopened.synchronize(false);
     assert.equal(input.version, 2);
     assert.equal(input.offlineOwnerId, 'nurse');
@@ -2374,4 +2379,140 @@ test('la comparaison PACS ouvre le refus sélectionné et utilise la version act
   const pending = offline.readLocalPacsSignatures().pending;
   assert.equal(pending.find(({ status }) => status === 'pending').finalReport, 'Correction pendant une coupure');
   assert.equal(pending.find(({ status }) => status === 'failed').id, 'second');
+});
+
+test('une image refusée peut être reprise uniquement sur la nouvelle version d’un examen admissible', (t) => {
+  const options = fixture(t);
+  const orderId = 'c7354e21-7fcc-4dc9-9964-b72486f617f9';
+  const attachedOrderId = '129d0f1e-c8fa-4f3e-95a0-6582ace6da0d';
+  const image = { type: 'image/png', data: 'iVBORw0KGgo=' };
+  const state = {
+    ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000, tasks: [],
+    patientIndexEnabled: true, patientIndex: { verifiedUntil: 2000, rows: [{ id: 'patient' }] },
+    pending: [
+      { id: 'failed', kind: 'imaging-image', patientId: 'patient', orderId, version: 1, status: 'failed', ...image },
+      { id: 'obsolete', kind: 'imaging-image', patientId: 'patient', orderId: attachedOrderId, version: 1, status: 'failed', ...image },
+    ],
+  };
+  const store = createOfflineStore(options);
+  store.write(state);
+  store.writePatientHistory(state, 'patient', { imaging: {
+    rows: [{ id: orderId, version: 2, status: 'IN_PROGRESS', canAttachOfflineImage: true },
+      { id: attachedOrderId, version: 2, status: 'IN_PROGRESS', hasExamImage: true }],
+    savedAt: 1500, partial: false,
+  } });
+  const confirmedImage = { type: 'image/jpeg', data: '/9j/' };
+  store.writePatientFile(state, 'patient', attachedOrderId, confirmedImage, 1500, 2000);
+  store.close();
+  const offline = createOfflineTasks({ ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500 });
+  t.after(() => offline.close());
+  assert.throws(() => offline.retryImagingAttachment('patient', orderId, 'staff', 1));
+  assert.throws(() => offline.retryImagingAttachment('patient', orderId, 'other', 2));
+  assert.equal(offline.readImagingAttachmentStatus('patient', orderId, 'staff', 2).canRetry, true);
+  assert.equal(offline.retryImagingAttachment('patient', orderId, 'staff', 2).status, 'pending');
+  assert.deepEqual(offline.readExamImage('patient', orderId, 'staff'), image);
+  assert.throws(() => offline.retryImagingAttachment('patient', orderId, 'staff', 2));
+  assert.equal(offline.discardRejectedImagingAttachment('patient', orderId, 'staff'), false);
+  assert.equal(offline.discardRejectedImagingAttachment('patient', attachedOrderId, 'other'), false);
+  assert.deepEqual(offline.readExamImage('patient', attachedOrderId, 'staff'), image);
+  assert.equal(offline.discardRejectedImagingAttachment('patient', attachedOrderId, 'staff'), true);
+  assert.deepEqual(offline.readExamImage('patient', attachedOrderId, 'staff'), confirmedImage);
+});
+
+for (const refuseDraft of [false, true]) {
+  test(refuseDraft ? 'le refus du brouillon bloque l’envoi de la signature de garde'
+    : 'le brouillon et la signature de garde sont transmis dans l’ordre après redémarrage', async (t) => {
+    const options = fixture(t);
+    const sent = [];
+    const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
+      fetch: async (url, request) => {
+        const { pathname } = new URL(url);
+        if (pathname.endsWith('/auth/me')) return Response.json({ id: 'nurse', organizationId: 'hospital' });
+        if (pathname.endsWith('/nursing/handovers/offline-options')) return Response.json({
+          ownerId: 'nurse', organizationId: 'hospital', canSignDraft: true, supportsAlerts: true,
+          recipients: [{ id: 'incoming', name: 'Soignant fictif' }], facilities: [],
+        });
+        if (pathname.endsWith('/nursing/handovers/offline-draft')) {
+          const body = JSON.parse(request.body);
+          sent.push({ action: 'draft', id: body.offlineId, alerts: body.alerts });
+          return refuseDraft ? new Response(null, { status: 409 })
+            : Response.json({ id: body.offlineId, accepted: true, draftVersion: 1 });
+        }
+        if (pathname.endsWith('/offline-sign')) {
+          const body = JSON.parse(request.body);
+          const handoverId = pathname.split('/').at(-2);
+          sent.push({ action: 'sign', id: handoverId, version: body.version });
+          return Response.json({ id: body.offlineId, handoverId, status: 'SIGNED', version: 2 });
+        }
+        return new Response(null, { status: 403 });
+      },
+    };
+    const prepared = createOfflineTasks(settings);
+    let draftId;
+    try {
+      await prepared.synchronize(false);
+      const [draft] = prepared.queueNursingHandover({
+        toNurseId: 'incoming', shift: 'DAY', shiftDate: '2026-12-31', summary: 'Transmission fictive', alerts: ['Alerte de test'],
+      }).nursingHandovers.pending;
+      draftId = draft.id;
+      assert.equal(draft.canSignDraft, true);
+      prepared.queueNursingHandoverSignature(draftId);
+      assert.throws(() => prepared.queueNursingHandoverSignature(draftId));
+    } finally {
+      prepared.close();
+    }
+    const reopened = createOfflineTasks(settings);
+    t.after(() => reopened.close());
+    assert.equal(reopened.readNursingHandovers().pending[0].signaturePrepared, true);
+    await reopened.synchronize(false);
+    const first = { action: 'draft', id: draftId, alerts: ['Alerte de test'] };
+    if (refuseDraft) {
+      assert.deepEqual(sent, [first]);
+      assert.match(reopened.readNursingHandovers().signatureReviews[0].reviewReason, /brouillon a été refusé/);
+      assert.equal(reopened.readNursingHandovers().pending[0].status, 'failed');
+    } else {
+      assert.deepEqual(sent, [first, { action: 'sign', id: draftId, version: 1 }]);
+      assert.deepEqual(reopened.readNursingHandovers().pendingSignatures, []);
+    }
+  });
+}
+
+test('un appel préparé est conservé sans changer le ticket ni le transmettre automatiquement', async (t) => {
+  const options = fixture(t);
+  let writes = 0;
+  const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
+    fetch: async (url, request) => {
+      if (request?.method) writes++;
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/auth/me')) return Response.json({ id: 'staff', organizationId: 'hospital' });
+      if (pathname.endsWith('/reception/waiting-room/offline')) return Response.json({
+        ownerId: 'staff', organizationId: 'hospital', scope: 'practitioner', callCandidateId: 'first',
+        rows: [{ id: 'first', version: 2, status: 'WAITING', queueNumber: 'Q-010' },
+          { id: 'second', version: 1, status: 'WAITING', queueNumber: 'Q-011' }],
+      });
+      return new Response(null, { status: 403 });
+    },
+  };
+  const prepared = createOfflineTasks(settings);
+  try {
+    await prepared.synchronize(false);
+    assert.throws(() => prepared.prepareWaitingRoomCall('second', 1));
+    assert.throws(() => prepared.prepareWaitingRoomCall('first', 1));
+    prepared.prepareWaitingRoomCall('first', 2);
+  } finally {
+    prepared.close();
+  }
+  const reopened = createOfflineTasks(settings);
+  t.after(() => reopened.close());
+  const call = reopened.readPreparedWaitingRoomCall('staff');
+  assert.equal(call.expectedEncounterId, 'first');
+  assert.equal(call.expectedVersion, 2);
+  assert.equal(reopened.readPreparedWaitingRoomCall('other'), null);
+  await reopened.synchronize(false);
+  assert.equal(writes, 0);
+  assert.equal(reopened.readLocalWaitingRoom().rows[0].status, 'WAITING');
+  reopened.clearPreparedWaitingRoomCall(call.id, 'other');
+  assert.ok(reopened.readPreparedWaitingRoomCall('staff'));
+  reopened.clearPreparedWaitingRoomCall(call.id, 'staff');
+  assert.equal(reopened.readPreparedWaitingRoomCall('staff'), null);
 });

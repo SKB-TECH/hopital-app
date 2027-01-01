@@ -259,6 +259,7 @@ function createWindow() {
 
   const handlers = {
     dismissWaitingRoomReview: (id) => offline.dismissWaitingRoomReview(id),
+    prepareWaitingRoomCall: (id, version) => offline.prepareWaitingRoomCall(id, version),
     startWaitingRoomTicket: (id, close) => offline.queueWaitingRoomStart(id, close),
     read: () => offline.snapshot(),
     openPatient: (patientId) => typeof patientId === 'string' && patientIdFormat.test(patientId)
@@ -463,6 +464,15 @@ function createWindow() {
     offline.dismissNursingTaskReview(input.id, input.userId);
     return offline.readNursingTaskReviews(input.userId);
   });
+  ipcMain.handle('doclyn-portal:prepared-waiting-room-call', (event, userId) => {
+    assertPortalSender(event);
+    return isWaitingRoom(event.senderFrame.url) && typeof userId === 'string' ? offline.readPreparedWaitingRoomCall(userId) : null;
+  });
+  ipcMain.handle('doclyn-portal:clear-prepared-waiting-room-call', (event, input) => {
+    assertPortalSender(event);
+    if (isWaitingRoom(event.senderFrame.url) && typeof input?.userId === 'string'
+      && typeof input.id === 'string' && patientIdFormat.test(input.id)) offline.clearPreparedWaitingRoomCall(input.id, input.userId);
+  });
   ipcMain.handle('doclyn-portal:waiting-room-review', (event, userId) => {
     assertPortalSender(event);
     return isWaitingRoom(event.senderFrame.url) && typeof userId === 'string' ? offline.readWaitingRoomReview(userId) : [];
@@ -615,7 +625,15 @@ function createWindow() {
     return offline.queueImagingImage(input.patientId, input.orderId, input.data, input.userId, input.version);
   });
   ipcMain.handle('doclyn-portal:imaging-attachment-status', (event, input) => imagingAttachmentTarget(event, input)
-    ? offline.readImagingAttachmentStatus(input.patientId, input.orderId, input.userId) : null);
+    ? offline.readImagingAttachmentStatus(input.patientId, input.orderId, input.userId, input.version) : null);
+  ipcMain.handle('doclyn-portal:retry-imaging-attachment', (event, input) => {
+    if (!imagingAttachmentTarget(event, input)) throw new Error('Sélectionnez une demande d’imagerie valide.');
+    const result = offline.retryImagingAttachment(input.patientId, input.orderId, input.userId, input.version);
+    if (portalAvailable && net.isOnline()) void offline.synchronize(false);
+    return result;
+  });
+  ipcMain.handle('doclyn-portal:discard-rejected-imaging-attachment', (event, input) => imagingAttachmentTarget(event, input)
+    ? offline.discardRejectedImagingAttachment(input.patientId, input.orderId, input.userId) : false);
   ipcMain.handle('doclyn-portal:read-imaging-attachment', (event, input) => imagingAttachmentTarget(event, input)
     ? offline.readExamImage(input.patientId, input.orderId, input.userId) : null);
   ipcMain.handle('doclyn-portal:read-exam-image', (event, input) => {
@@ -629,6 +647,14 @@ function createWindow() {
     const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
     if (!patientId || typeof input?.userId !== 'string' || typeof input.invoiceId !== 'string' || !patientIdFormat.test(input.invoiceId)) return null;
     return offline.readInvoicePdf(patientId, input.invoiceId, input.userId);
+  });
+  ipcMain.handle('doclyn-portal:queue-patient-document', (event, input) => {
+    assertPortalSender(event);
+    const patientId = new URL(event.senderFrame.url).pathname.match(patientRoute)?.[2];
+    if (!patientId || typeof input?.userId !== 'string') throw new Error('Ouvrez le dossier patient pour joindre une pièce.');
+    const result = offline.queuePatientDocument(patientId, input.title, input.type, input.data, input.userId);
+    if (portalAvailable && net.isOnline()) void offline.synchronize(false);
+    return result;
   });
   ipcMain.handle('doclyn-portal:read-document-attachment', (event, input) => {
     assertPortalSender(event);
@@ -1017,6 +1043,8 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:nursing-task-reviews');
     ipcMain.removeHandler('doclyn-portal:dismiss-nursing-task-review');
     ipcMain.removeHandler('doclyn-portal:waiting-room-review');
+    ipcMain.removeHandler('doclyn-portal:prepared-waiting-room-call');
+    ipcMain.removeHandler('doclyn-portal:clear-prepared-waiting-room-call');
     ipcMain.removeHandler('doclyn-portal:dismiss-waiting-room-review');
     ipcMain.removeHandler('doclyn-portal:pending-cash-payments');
     ipcMain.removeHandler('doclyn-portal:pending-consultations');
@@ -1036,9 +1064,12 @@ function createWindow() {
     ipcMain.removeHandler('doclyn-portal:read-exam-image');
     ipcMain.removeHandler('doclyn-portal:read-imaging-attachment');
     ipcMain.removeHandler('doclyn-portal:imaging-attachment-status');
+    ipcMain.removeHandler('doclyn-portal:retry-imaging-attachment');
+    ipcMain.removeHandler('doclyn-portal:discard-rejected-imaging-attachment');
     ipcMain.removeHandler('doclyn-portal:queue-imaging-attachment');
     ipcMain.removeHandler('doclyn-portal:read-invoice-pdf');
     ipcMain.removeHandler('doclyn-portal:read-document-attachment');
+    ipcMain.removeHandler('doclyn-portal:queue-patient-document');
     ipcMain.removeHandler('doclyn-portal:register-patient');
     ipcMain.removeHandler('doclyn-portal:queue-booking');
     for (const name of Object.keys(draftHandlers)) ipcMain.removeHandler(`doclyn-portal:${name}`);

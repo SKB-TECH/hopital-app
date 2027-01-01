@@ -331,6 +331,13 @@
           <option value="EVENING">Soir</option>
           <option value="NIGHT">Nuit</option>
         </select>
+        <label for="handover-patients">Patients affectés (facultatif)</label>
+        <select id="handover-patients" name="patients" multiple size="5"></select>
+        <fieldset id="handover-alert-fields" hidden disabled>
+          <label for="handover-alerts">Alertes de la garde (facultatif)</label>
+          <textarea id="handover-alerts" name="alerts" rows="3" maxlength="5020" aria-describedby="handover-alert-help"></textarea>
+          <small id="handover-alert-help">Une alerte par ligne, jusqu’à 20 alertes de 250 caractères chacune.</small>
+        </fieldset>
         <label for="handover-summary">Résumé de la transmission</label>
         <textarea id="handover-summary" name="summary" rows="5" maxlength="8000" required></textarea>
         <button type="submit">Enregistrer le brouillon</button>

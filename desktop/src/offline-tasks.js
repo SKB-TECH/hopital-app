@@ -468,12 +468,38 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     }
   }
 
-  function readImagingAttachmentStatus(patientId, orderId, userId) {
+  function canRetryImagingAttachment(order, item, version) {
+    return item?.status === 'failed' && order?.canAttachOfflineImage === true && !order.hasExamImage
+      && order.status === 'IN_PROGRESS' && Number.isSafeInteger(version)
+      && order.version === version && version > item.version;
+  }
+
+  function readImagingAttachmentStatus(patientId, orderId, userId, version) {
     const state = read();
-    if (!state || state.ownerId !== userId
-      || !readPreparedPatient(state, patientId)?.history.imaging?.rows.some(({ id }) => id === orderId)) return null;
+    if (!state || state.ownerId !== userId) return null;
+    const order = readPreparedPatient(state, patientId)?.history.imaging?.rows.find(({ id }) => id === orderId);
+    if (!order) return null;
     const pending = state.pending.find((item) => item.kind === 'imaging-image' && item.patientId === patientId && item.orderId === orderId);
-    return pending ? { status: pending.status, reviewReason: pending.reviewReason } : null;
+    return pending ? { status: pending.status, reviewReason: pending.reviewReason,
+      canRetry: canRetryImagingAttachment(order, pending, version) } : null;
+  }
+
+  function retryImagingAttachment(patientId, orderId, userId, version) {
+    const state = read();
+    const status = readImagingAttachmentStatus(patientId, orderId, userId, version);
+    if (!status?.canRetry) throw new Error('Cet examen ne permet plus de reprendre cette image.');
+    write({ ...state, pending: state.pending.map((item) =>
+      item.kind === 'imaging-image' && item.patientId === patientId && item.orderId === orderId && item.status === 'failed'
+        ? { ...item, id: randomUUID(), version, status: 'pending', reviewReason: undefined } : item) });
+    return readImagingAttachmentStatus(patientId, orderId, userId, version);
+  }
+
+  function discardRejectedImagingAttachment(patientId, orderId, userId) {
+    const state = read();
+    if (readImagingAttachmentStatus(patientId, orderId, userId)?.status !== 'failed') return false;
+    write({ ...state, pending: state.pending.filter((item) => item.kind !== 'imaging-image'
+      || item.patientId !== patientId || item.orderId !== orderId || item.status !== 'failed') });
+    return true;
   }
 
   function readExamImage(patientId, orderId, userId) {
@@ -619,10 +645,10 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return true;
   }
 
-  function queuePatientDocument(patientId, title, documentType, data) {
+  function queuePatientDocument(patientId, title, documentType, data, userId) {
     const state = read();
     const documents = readPreparedPatient(state, patientId)?.history.documents;
-    if (documents?.canAttachOffline !== true || typeof title !== 'string' || !title.trim() || title.trim().length > 180
+    if ((userId !== undefined && state?.ownerId !== userId) || documents?.canAttachOffline !== true || typeof title !== 'string' || !title.trim() || title.trim().length > 180
       || !patientAttachmentTypes.includes(documentType) || typeof data !== 'string' || data.length > 10_666_668 || state.pending.length >= 200) {
       throw new Error('Indiquez un titre et choisissez une pièce de 8 Mo maximum.');
     }
@@ -1479,7 +1505,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })
       || !['hospital', 'orientation', 'practitioner'].includes(data.scope) || !Array.isArray(data.rows)) return null;
     return {
-      scope: data.scope, canStart: data.canStart === true,
+      scope: data.scope, callCandidateId: typeof data.callCandidateId === 'string' ? data.callCandidateId : null, canStart: data.canStart === true,
       rows: data.rows.slice(0, 200).map(({ id, version, queueNumber, patientName, status, checkedInAt, facilityName, practitionerName }) =>
         ({ id, version, queueNumber, patientName, status, checkedInAt, facilityName, practitionerName })),
       truncated: data.truncated === true || data.rows.length > 200, savedAt: now(), verifiedUntil: now() + lease,
@@ -1538,6 +1564,31 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         && (item.status !== 'failed' || item.version === row.version));
       return operation ? { ...row, localStart: operation.status, closingLocally: operation.kind === 'waiting-room-close' } : row;
     }) };
+  }
+
+  function readPreparedWaitingRoomCall(userId) {
+    const state = read();
+    const draft = state?.preparedWaitingRoomCall;
+    if (!draft || (userId !== undefined && state.ownerId !== userId)
+      || !(now() < state.verifiedUntil) || !(now() - draft.savedAt < lease)) return null;
+    return { ...draft, offlineOwnerId: state.ownerId, offlineOrganizationId: state.organizationId };
+  }
+
+  function prepareWaitingRoomCall(id, version) {
+    const state = read();
+    const copy = readLocalWaitingRoom();
+    const candidate = copy?.rows.find((row) => row.id === id && row.status === 'WAITING');
+    if (copy?.callCandidateId !== id || !candidate || !Number.isSafeInteger(version) || candidate.version !== version || version < 1) {
+      throw new Error('Le prochain ticket ne peut plus être préparé sur ce poste.');
+    }
+    write({ ...state, preparedWaitingRoomCall: { id: randomUUID(), expectedEncounterId: id, expectedVersion: version,
+      queueNumber: candidate.queueNumber, savedAt: now() } });
+    return snapshot();
+  }
+
+  function clearPreparedWaitingRoomCall(id, userId) {
+    const state = read();
+    if (readPreparedWaitingRoomCall(userId)?.id === id) write({ ...state, preparedWaitingRoomCall: null });
   }
 
   function queueWaitingRoomStart(encounterId, close = false) {
@@ -1914,6 +1965,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       cashierAvailable: available && (now() < state.cashierSnapshot?.verifiedUntil
         || state.pending.some(({ kind }) => kind === 'cash-payment')),
       waitingRoom: readLocalWaitingRoom(),
+      preparedWaitingRoomCall: readPreparedWaitingRoomCall(),
       waitingRoomReview: waitingRoomReview(state),
       tasksEnabled: available && state.tasksEnabled !== false,
       tasksTruncated: available && state.tasksTruncated === true,
@@ -2154,7 +2206,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     historyNeedsRetry = false;
     store.clearPatientHistory();
     const state = read();
-    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, receptionOptions: null, waitingRoom: null, waitingRoomOrigin: null, walkInTickets: [], stockSnapshot: null, bloodRequests: null, bloodReservations: null, bloodDeliveryDrafts: [], pacsSignatures: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, nursingTasks: null, nursingHandovers: null, nursingMedicationSchedule: null, nursingMedicationScans: [], calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
+    if (state) write({ ...state, verifiedUntil: 0, registrationVerifiedUntil: 0, registrationReceipts: [], bookingReceipts: [], bookingOptions: null, admissionOptions: null, receptionOptions: null, waitingRoom: null, waitingRoomOrigin: null, preparedWaitingRoomCall: null, walkInTickets: [], stockSnapshot: null, bloodRequests: null, bloodReservations: null, bloodDeliveryDrafts: [], pacsSignatures: null, pharmacyHandovers: null, serviceCatalog: null, serviceRequestReceipts: [], tables: [], patientIndex: null, patientSummary: null, patientStays: null, cashierSnapshot: null, cashPaymentReceipts: [], consultationQueue: null, nursingIndex: null, nursingTasks: null, nursingHandovers: null, nursingMedicationSchedule: null, nursingMedicationScans: [], calendarIndex: null, contactsIndex: null, channelsIndex: null, messageHistory: null, channelHistory: null, alertsIndex: null });
   }
 
   function canAssignTask(state, assigneeId) {
@@ -2424,8 +2476,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return {
       recipients: data.recipients.slice(0, 200).map(({ id, name }) => ({ id, name })),
       facilities: data.facilities.slice(0, 100).map(({ id, name }) => ({ id, name })),
-      signable: Array.isArray(data.signable) ? data.signable.slice(0, 100).map(({ id, version, shift, shiftDate, summary, recipient }) =>
-        ({ id, version, shift, shiftDate, summary, recipient, status: 'DRAFT' })) : [],
+      supportsAlerts: data.supportsAlerts === true,
+      canSignDraft: data.canSignDraft === true,
+      patients: Array.isArray(data.patients) ? data.patients.slice(0, 200).map(({ id, name, medicalRecordNumber }) => ({ id, name, medicalRecordNumber })) : [],
+      signable: Array.isArray(data.signable) ? data.signable.slice(0, 100).map(({ id, version, shift, shiftDate, summary, recipient, patientNames, alerts }) =>
+        ({ id, version, shift, shiftDate, summary, recipient, patientNames, alerts, status: 'DRAFT' })) : [],
       verifiedUntil: now() + lease,
     };
   }
@@ -2434,12 +2489,19 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const state = read();
     if (!state || now() >= state.verifiedUntil) return null;
     const copy = now() < state.nursingHandovers?.verifiedUntil ? state.nursingHandovers : null;
+    const signatures = state.pending.filter(({ kind }) => kind === 'nursing-handover-signature');
     const pending = state.pending.filter(({ kind }) => kind === 'nursing-handover-draft').map((item) => {
       const recipient = copy?.recipients.find(({ id }) => id === item.toNurseId);
       return { id: item.id, shiftDate: item.shiftDate, shift: item.shift, recipient: recipient?.name,
-        summary: recipient ? item.summary : undefined, status: item.status, reviewReason: item.reviewReason };
+        summary: recipient ? item.summary : undefined, alerts: recipient ? item.alerts : undefined,
+        patientNames: (item.patients ?? []).map((id) => copy?.patients?.find((row) => row.id === id)?.name).filter(Boolean),
+        status: item.status, reviewReason: item.reviewReason,
+        canSignDraft: copy?.canSignDraft === true && item.status === 'pending' && Boolean(recipient)
+          && (item.patients ?? []).every((id) => copy.patients?.some((row) => row.id === id))
+          && !signatures.some((signature) => signature.handoverId === item.id),
+        signaturePrepared: signatures.some((signature) => signature.handoverDraftId === item.id && signature.status === 'pending'),
+      };
     });
-    const signatures = state.pending.filter(({ kind }) => kind === 'nursing-handover-signature');
     const signable = (copy?.signable ?? []).map((row) => {
       const item = signatures.find((signature) => signature.handoverId === row.id
         && (signature.status === 'pending' || row.version === signature.version));
@@ -2447,6 +2509,9 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     });
     return copy || pending.length || signatures.length ? {
       options: copy, pending, signable,
+      pendingSignatures: signatures.filter((item) => item.status === 'pending'
+        && !pending.some((draft) => draft.id === item.handoverId) && !signable.some((draft) => draft.id === item.handoverId))
+        .map(({ id, shiftDate, shift }) => ({ id, shiftDate, shift })),
       signatureReviews: signatures.filter(({ status }) => status === 'failed')
         .map(({ id, handoverId, shiftDate, shift, reviewReason }) => ({
           id, shiftDate, shift, reviewReason, recipient: copy?.signable?.find((row) => row.id === handoverId)?.recipient,
@@ -2456,14 +2521,18 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
 
   function queueNursingHandoverSignature(id, version) {
     const state = read();
-    const row = readNursingHandovers()?.signable.find((handover) => handover.id === id);
-    if (!row || row.status !== 'DRAFT' || row.signatureStatus || row.needsRefresh || row.version !== version
-      || !Number.isSafeInteger(version) || version < 1 || state.pending.length >= 200) {
+    const handovers = readNursingHandovers();
+    const localDraft = version === undefined && handovers?.pending.find((handover) => handover.id === id && handover.canSignDraft);
+    const row = handovers?.signable.find((handover) => handover.id === id);
+    const ready = row?.status === 'DRAFT' && !row.signatureStatus && !row.needsRefresh && row.version === version
+      && Number.isSafeInteger(version) && version > 0;
+    if ((!localDraft && !ready) || state.pending.length >= 200) {
       throw new Error('Ce brouillon ne peut pas être signé hors connexion.');
     }
+    const details = localDraft || row;
     write({ ...state, pending: [...state.pending, {
-      id: randomUUID(), kind: 'nursing-handover-signature', status: 'pending', handoverId: id, version,
-      shiftDate: row.shiftDate, shift: row.shift,
+      id: randomUUID(), kind: 'nursing-handover-signature', status: 'pending', handoverId: id,
+      ...(localDraft ? { handoverDraftId: id } : { version }), shiftDate: details.shiftDate, shift: details.shift,
     }] });
     return snapshot();
   }
@@ -2498,6 +2567,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       toNurseId: copy.recipients.some((recipient) => recipient.id === row.toNurseId) ? row.toNurseId : '',
       facilityId: copy.facilities.some((facility) => facility.id === row.facilityId) ? row.facilityId : '',
       shiftDate: row.shiftDate, shift: row.shift, summary: row.summary, status: 'DRAFT',
+      ...(row.patients?.length && { patients: JSON.stringify(row.patients) }),
+      ...(row.alerts?.length && { alerts: JSON.stringify(row.alerts) }),
     };
   }
 
@@ -2515,8 +2586,15 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (input?.status && input.status !== 'DRAFT') {
       throw new Error('Hors connexion, sélectionnez le statut Brouillon.');
     }
-    if ([input?.patients, input?.alerts].some((value) => value != null && (!Array.isArray(value) || value.length))) {
-      throw new Error('Les listes de patients et d’alertes nécessitent une connexion pour cette transmission.');
+    const alerts = input?.alerts ?? [];
+    if (!Array.isArray(alerts) || alerts.length > 20 || (alerts.length && !copy?.supportsAlerts)
+      || alerts.some((alert) => typeof alert !== 'string' || !alert.trim() || alert.trim().length > 250)) {
+      throw new Error('Renseignez jusqu’à 20 alertes de 250 caractères chacune.');
+    }
+    const patients = input?.patients ?? [];
+    if (!Array.isArray(patients) || patients.length > 50 || new Set(patients).size !== patients.length
+      || patients.some((id) => !copy?.patients?.some((row) => row.id === id))) {
+      throw new Error('Sélectionnez jusqu’à 50 patients affectés dans la copie locale.');
     }
     const facilityId = input?.facilityId || null;
     const summary = typeof input?.summary === 'string' ? input.summary.trim() : '';
@@ -2528,7 +2606,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       || date.toISOString().slice(0, 10) !== shiftDate || !summary || summary.length > 8000
       || (!recovering && state.pending.length >= 200)) throw new Error('Vérifiez les informations de la transmission.');
     write({ ...state, pending: [...state.pending.filter(({ id }) => !recovering || id !== retryId), {
-      id: randomUUID(), kind: 'nursing-handover-draft', status: 'pending', toNurseId, facilityId, shift, shiftDate, summary,
+      id: randomUUID(), kind: 'nursing-handover-draft', status: 'pending', toNurseId, facilityId, shift, shiftDate, summary, ...(patients.length && { patients }),
+      ...(alerts.length && { alerts: alerts.map((alert) => alert.trim()) }),
     }] });
     return snapshot();
   }
@@ -2920,7 +2999,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       if (revision !== sessionRevision) return;
       const current = read();
       const item = current.pending.find((row) => row.id === id);
-      if (!item || item.waitingRoomStartId) continue;
+      if (!item || item.waitingRoomStartId || item.handoverDraftId) continue;
       if (item.registrationLink && ['appointment-booking', 'service-request'].includes(item.kind)) {
         const linked = current.pending.some((row) => row.kind === 'patient-registration'
           && (row.registrationLink ?? row.id) === item.registrationLink);
@@ -2931,7 +3010,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         }
         continue;
       }
-      if (item.status === 'failed' && (!retry || appointmentChanges.includes(item.kind) || ['stock-movement', 'walk-in-arrival', 'waiting-room-start', 'waiting-room-close', 'nursing-task-completion', 'nursing-handover-draft', 'nursing-handover-signature', 'blood-reservation-cancellation', 'pacs-signature'].includes(item.kind) || specialtyOperations.includes(item.kind))) continue;
+      if (item.status === 'failed' && (!retry || appointmentChanges.includes(item.kind) || ['stock-movement', 'walk-in-arrival', 'waiting-room-start', 'waiting-room-close', 'nursing-task-completion', 'nursing-handover-draft', 'nursing-handover-signature', 'blood-reservation-cancellation', 'pacs-signature', 'imaging-image'].includes(item.kind) || specialtyOperations.includes(item.kind))) continue;
       const isNursingHandoverSignature = item.kind === 'nursing-handover-signature';
       const isNursingHandover = item.kind === 'nursing-handover-draft';
       const isNursingTask = item.kind === 'nursing-task-completion';
@@ -3053,7 +3132,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const result = await request(path, imageForm ?? {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
-        ...(isNursingHandoverSignature ? { version: item.version } : isNursingHandover ? { toNurseId: item.toNurseId, facilityId: item.facilityId, shift: item.shift, shiftDate: item.shiftDate, summary: item.summary } : isNursingTask ? { version: item.version, executedAt: item.executedAt, notes: item.notes, status: nursingTaskStatus } : isWaitingRoomTransition ? { version: item.version } : isWalkIn ? { patientId: item.patientId, facilityId: item.facilityId, recordedAt: item.recordedAt } : isAppointmentCheckIn || isAppointmentCancellation || isAppointmentReschedule ? { revision: item.revision, scheduledAt: item.scheduledAt } : isSpecialtyDocument ? {} : isTaskUpdate ? { ...item.changes, revision: item.revision } : isChannelCreate ? { name: item.name, memberIds: item.memberIds } : isPacsSignature ? { finalReport: item.finalReport, version: item.version }  : isBloodReservationCancellation ? { version: item.version, reason: item.reason }
+        ...(isNursingHandoverSignature ? { version: item.version } : isNursingHandover ? { toNurseId: item.toNurseId, facilityId: item.facilityId, shift: item.shift, shiftDate: item.shiftDate, summary: item.summary, ...(item.patients?.length && { patients: item.patients }), ...(item.alerts?.length && { alerts: item.alerts }) } : isNursingTask ? { version: item.version, executedAt: item.executedAt, notes: item.notes, status: nursingTaskStatus } : isWaitingRoomTransition ? { version: item.version } : isWalkIn ? { patientId: item.patientId, facilityId: item.facilityId, recordedAt: item.recordedAt } : isAppointmentCheckIn || isAppointmentCancellation || isAppointmentReschedule ? { revision: item.revision, scheduledAt: item.scheduledAt } : isSpecialtyDocument ? {} : isTaskUpdate ? { ...item.changes, revision: item.revision } : isChannelCreate ? { name: item.name, memberIds: item.memberIds } : isPacsSignature ? { finalReport: item.finalReport, version: item.version }  : isBloodReservationCancellation ? { version: item.version, reason: item.reason }
         : isBloodReservation ? { bloodRequestId: item.bloodRequestId, bloodProductId: item.bloodProductId } : isBloodRequest ? { paidChargeId: item.chargeId, bloodGroup: item.bloodGroup, componentType: item.componentType, indication: item.indication, emergency: item.emergency } : isSpecialtyCreate ? { patientId: item.patientId, title: item.title, scheduledAt: item.scheduledAt, previousEncounterId: item.previousEncounterId, dialysisMachineId: item.dialysisMachineId, plannedMinutes: item.plannedMinutes } : isSpecialtyStatus ? { ...item.schedule, status: item.nextStatus, statusNote: item.statusNote, expectedUpdatedAt: item.expectedUpdatedAt } : isSpecialtyStep ? { note: item.note, updateId: item.updateId } : isPharmacyHandover ? { version: item.version } : isStockMovement ? { stockItemId: item.stockItemId, type: item.type, quantity: item.quantity, reference: item.reference, version: item.version } : isPatientAdmission ? { patientId: item.patientId, bedId: item.bedId, attendingPractitionerId: item.practitionerId, admissionReason: item.reason } : isAdmissionDischarge ? { ...item.discharge, expectedUpdatedAt: item.expectedUpdatedAt } : isLabCollection ? { version: item.version, sampleType: item.sampleType, collectedAt: item.collectedAt, barcode: item.barcode } : isLabValidation ? { version: item.version } : isLabResult ? { version: item.version, testCode: item.testCode, result: item.result, referenceRange: item.referenceRange } : examSection ? { version: item.version, ...(isImagingReport && { report: item.report }) } : isConsultationStart ? { clinicalNotes: item.clinicalNotes, exams: item.exams } : isCashPayment ? item.payment : isServiceRequest ? item.serviceRequest : isBooking ? item.booking : isRegistration ? { patient: item.patient } : isAlertRead ? {} : isNote ? { patientId: item.patientId, admissionId: item.admissionId ?? null, note: item.note, recordedAt: item.recordedAt, ...(withVitals && { vitals: item.vitals }), ...(withCare && { administeredCare: item.administeredCare }) } : isMessage ? { ...(item.recipientId && { recipientId: item.recipientId }), body: item.body } : isCompletion ? { revision: item.revision } : { title: item.title, ...(item.scheduledAt && { scheduledAt: item.scheduledAt }), description: item.description, priority: item.priority, status: item.initialStatus, assigneeId: item.assigneeId }),
       }, isBloodReservationCancellation || isNursingHandoverSignature || isNursingTask || isWaitingRoomTransition || isAppointmentReschedule || isAppointmentCancellation || isSpecialtyDocument || isTaskUpdate || isPacsSignature || examSection || isLabValidation || isImagingImage || isAdmissionDischarge || isPharmacyHandover || isSpecialtyStep || isSpecialtyStatus ? 'PATCH' : 'POST');
       const acknowledgement = result.ok ? await result.json() : null;
@@ -3160,7 +3239,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           continue;
         }
         if (isNursingHandover) {
-          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id) });
+          write({ ...state, pending: state.pending.filter(({ id }) => id !== item.id).map((row) => {
+            if (row.handoverDraftId !== item.id) return row;
+            const version = acknowledgement.draftVersion;
+            return Number.isSafeInteger(version) && version > 0 ? { ...row, handoverDraftId: undefined, version }
+              : { ...row, handoverDraftId: undefined, status: 'failed', reviewReason: 'Ouvrez le brouillon synchronisé pour préparer sa signature.' };
+          }) });
           continue;
         }
         if (isNursingTask) {
@@ -3464,7 +3548,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
                 : 'Le serveur a refusé cette signature.'
           : isNursingHandover
           ? result.status === 403 ? 'Vos droits de transmission ont changé.'
-            : result.status === 409 ? 'Le site, le destinataire ou la référence de transmission a changé.'
+            : result.status === 409 ? 'Vérifiez le site, le destinataire et les affectations des patients.'
               : 'Le serveur a refusé ce brouillon.'
           : isNursingTask
           ? result.status === 403 ? 'La tâche ne fait plus partie de vos affectations ou vos droits ont changé.'
@@ -3530,6 +3614,10 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           }),
           pending: state.pending.map((row) => {
             if (row.id === item.id) return { ...row, status: 'failed', reviewReason };
+            if (isNursingHandover && row.handoverDraftId === item.id) {
+              return { ...row, handoverDraftId: undefined, status: 'failed',
+                reviewReason: 'La signature n’a pas été envoyée, car le brouillon a été refusé.' };
+            }
             if (isWaitingRoomTransition && row.waitingRoomStartId === item.id) {
               return { ...row, status: 'failed', waitingRoomStartId: undefined,
                 reviewReason: 'La prise en charge préalable a été refusée.' };
@@ -3599,5 +3687,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, openPacsSignatureReview, clearRejectedPacsReport, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readImagingAttachmentStatus, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, prepareWaitingRoomCall, readPreparedWaitingRoomCall, clearPreparedWaitingRoomCall, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, openPacsSignatureReview, clearRejectedPacsReport, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readImagingAttachmentStatus, retryImagingAttachment, discardRejectedImagingAttachment, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

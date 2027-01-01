@@ -23,6 +23,7 @@ import { SpecialtyWorkflowPanel } from "./resource-console/SpecialtyWorkflowPane
 import { ImagingImagePanel } from "./resource-console/ImagingImagePanel";
 import { OdontogramSummary } from "./resource-console/Odontogram";
 import { OfflineHandoverReview } from "./resource-console/OfflineHandoverReview";
+import { PreparedWaitingRoomCall } from "./resource-console/PreparedWaitingRoomCall";
 import { OfflineOperationReview } from "./resource-console/OfflineOperationReview";
 import { OfflineConsultationNotice } from "./resource-console/OfflineConsultationNotice";
 import { StaffWorkspace } from "./resource-console/StaffWorkspace";
@@ -1433,6 +1434,8 @@ export default function HospitalResourceConsole() {
             </section>
           ) : <>
           {error && <ProfessionalError message={error} />}
+          {module.key === "reception" && selected.key === "waiting-room" && canAccessSelected && user?.id &&
+            <PreparedWaitingRoomCall key={user.id} userId={user.id} onCalled={() => void load()} />}
           {module.key === "reception" && selected.key === "waiting-room" && canAccessSelected && user?.id && <OfflineOperationReview resource="waiting-room" key={user.id} userId={user.id} />}
           {module.key === "nursing" && selected.key === "tasks" && canAccessSelected && user?.id && <OfflineOperationReview resource="nursing-tasks" key={user.id} userId={user.id} />}
           {module.key === "nursing" && selected.key === "handovers" && canAccessSelected && user?.id &&

@@ -75,6 +75,9 @@ jobs:
 
           Invoke-DoclynRuntime -Arguments @('--test', 'tests/offline-store.test.mjs')
           Invoke-DoclynRuntime -Arguments @('tests/packaged-frontend-check.mjs', ('"{0}"' -f $frontend))
+          Remove-Item Env:ELECTRON_RUN_AS_NODE
+          node tests/windows-offline-startup-check.mjs "$app"
+
       - name: Mettre à disposition l’installateur
         uses: actions/upload-artifact@v4
         with:

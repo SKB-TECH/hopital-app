@@ -9,6 +9,7 @@ import { ArrowRight, BellRing, CheckCircle2, RefreshCw, Stethoscope } from "luci
 import { toast } from "sonner";
 import { api } from "@/shared/lib/http/api";
 import { useMe } from "@/shared/hooks/auth.hooks";
+import { PreparedWaitingRoomCall } from "@/components/hospital/resource-console/PreparedWaitingRoomCall";
 import { OfflineOperationReview } from "@/components/hospital/resource-console/OfflineOperationReview";
 
 type WaitingPatient = {
@@ -135,6 +136,7 @@ export default function DoctorWaitingRoomPage() {
 
       {user?.id && (
         <div className="mx-auto max-w-7xl px-8 [&:has(>section)]:pt-6">
+          <PreparedWaitingRoomCall key={`call-${user.id}`} userId={user.id} onCalled={() => void load()} />
           <OfflineOperationReview resource="waiting-room" key={user.id} userId={user.id} />
         </div>
       )}

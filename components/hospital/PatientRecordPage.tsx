@@ -161,10 +161,12 @@ export default function PatientRecordPage() {
         }
       };
       void readLocal();
+      window.addEventListener("doclyn:patient-copy-updated", readLocal);
       const timer = window.setInterval(readLocal, 30000);
       return () => {
         controller.abort();
         window.clearInterval(timer);
+        window.removeEventListener("doclyn:patient-copy-updated", readLocal);
       };
     }
     setActive((current) => current === "summary" || (current === "specialties" && specialties.length > 0)
@@ -275,7 +277,7 @@ function PreparedPatientContent({ record: localRecord, locale, sections: localSe
               )}
             </div>
           )}
-          {embedded && activeLocalSection === "documents" && historySection?.canAttachOffline && <OfflinePatientDocument />}
+          {(embedded || offlineUserId) && activeLocalSection === "documents" && historySection?.canAttachOffline && <OfflinePatientDocument userId={offlineUserId} />}
           {embedded && activeLocalSection === "appointments" && localRecord.offlineReception && <OfflineWalkInArrival reception={localRecord.offlineReception} />}
           {embedded && activeLocalSection === "admissions" && (
             <OfflineAdmission options={localRecord.admissionOptions} pending={localRecord.pendingAdmission} hasStay={Boolean(localRecord.stays?.length)} />

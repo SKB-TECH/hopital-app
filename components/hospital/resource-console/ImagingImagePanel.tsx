@@ -7,13 +7,15 @@ import { userErrorMessage } from "@/shared/lib/http/user-error";
 import { Button } from "@/components/ui/button";
 
 type ImagingAttachmentTarget = { userId: string; patientId: string; version: number };
-type AttachmentStatus = { status: string; reviewReason?: string };
+type AttachmentStatus = { status: string; reviewReason?: string; canRetry?: boolean };
 type ImageCopy = { type: string; data: string };
 
 function imagingDesktopBridge() {
   return (window as Window & { doclynDesktop?: {
     connectionStatus?: () => Promise<{ online: boolean }>;
     queueImagingAttachment?: (input: ImagingAttachmentTarget & { orderId: string; data: string }) => Promise<boolean>;
+    discardRejectedImagingAttachment?: (input: ImagingAttachmentTarget & { orderId: string }) => Promise<boolean>;
+    retryImagingAttachment?: (input: ImagingAttachmentTarget & { orderId: string }) => Promise<AttachmentStatus | null>;
     imagingAttachmentStatus?: (input: ImagingAttachmentTarget & { orderId: string }) => Promise<AttachmentStatus | null>;
     readImagingAttachment?: (input: ImagingAttachmentTarget & { orderId: string }) => Promise<ImageCopy | null>;
   } }).doclynDesktop;
@@ -146,6 +148,37 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
     }
   }
 
+  async function resubmitLocalImage() {
+    const retry = imagingDesktopBridge()?.retryImagingAttachment;
+    if (!retry || !portalTarget || uploading) return;
+    setUploading(true);
+    setError("");
+    try {
+      setPortalAttachment(await retry({ ...portalTarget, orderId }));
+    } catch (failure) {
+      setError(userErrorMessage(failure, { fallback: "Impossible de reprendre l’image locale." }));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function discardLocalImage() {
+    const discard = imagingDesktopBridge()?.discardRejectedImagingAttachment;
+    if (!discard || !portalTarget || uploading
+      || !window.confirm("Retirer l’image refusée de ce poste ? Cette action ne supprime pas l’image du dossier sur le serveur.")) return;
+    setUploading(true);
+    setError("");
+    try {
+      if (!await discard({ ...portalTarget, orderId })) throw new Error("L’image locale n’est plus disponible pour cette action.");
+      setPortalAttachment(null);
+      setRevision((value) => value + 1);
+    } catch (failure) {
+      setError(userErrorMessage(failure, { fallback: "Impossible de retirer l’image de ce poste." }));
+    } finally {
+      setUploading(false);
+    }
+  }
+
   return <section className="overflow-hidden rounded-xl border bg-card" data-doclyn-unsaved-input={uploading || retryFile ? "" : undefined}>
     <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5">
       <div className="flex items-center gap-3">
@@ -161,6 +194,16 @@ export function ImagingImagePanel({ orderId, canUpload, expectedImage, offlineUs
       {savedLocally && <p role="status" className="text-sm text-muted-foreground">
         {activeStatus === "failed" ? portalAttachment?.reviewReason ?? "Synchronisation de l’image à vérifier." : "Image enregistrée sur ce poste, en attente de transmission."}
       </p>}
+      {canUpload && portalAttachment?.canRetry && (
+        <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => void resubmitLocalImage()}>
+          Réutiliser l’image locale
+        </Button>
+      )}
+      {portalTarget && portalAttachment?.status === "failed" && (
+        <Button type="button" size="sm" variant="ghost" disabled={uploading} onClick={() => void discardLocalImage()}>
+          Retirer l’image refusée de ce poste
+        </Button>
+      )}
       {canUpload && !savedLocally && <input ref={input} type="file" accept="image/png,image/jpeg" disabled={uploading} className="hidden" onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";

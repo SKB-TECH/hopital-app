@@ -1725,10 +1725,13 @@ function renderWaitingRoomReview(entries) {
 }
 let lastWaitingRoom;
 
-function renderWaitingRoom(copy) {
+let preparedWaitingRoomCall;
+
+function renderWaitingRoom(copy, prepared = preparedWaitingRoomCall) {
+  preparedWaitingRoomCall = prepared;
   waitingRoomCopy = copy;
   const query = waitingRoomSearch.value.trim().toLocaleLowerCase('fr');
-  const signature = JSON.stringify([copy, query]);
+  const signature = JSON.stringify([copy, query, prepared]);
   if (signature === lastWaitingRoom) return;
   lastWaitingRoom = signature;
   waitingRoomTickets.replaceChildren();
@@ -1774,6 +1777,25 @@ function renderWaitingRoom(copy) {
       item.append(actions, badge);
     } else {
       item.append(name, badge);
+    }
+    if (row.id === prepared?.expectedEncounterId && row.version === prepared.expectedVersion) {
+      const notice = document.createElement('small');
+      notice.textContent = 'Appel préparé · Confirmation en ligne requise';
+      item.append(notice);
+    } else if (!prepared && row.id === copy.callCandidateId && row.status === 'WAITING') {
+      const prepare = document.createElement('button');
+      prepare.type = 'button';
+      prepare.textContent = 'Préparer l’appel';
+      prepare.addEventListener('click', async () => {
+        prepare.disabled = true;
+        try {
+          render(await window.doclynOffline.prepareWaitingRoomCall(row.id, row.version));
+        } catch {
+          waitingRoomStatus.textContent = 'Impossible de préparer l’appel de ce ticket.';
+          prepare.disabled = false;
+        }
+      });
+      item.append(prepare);
     }
     waitingRoomTickets.append(item);
   }
@@ -1847,6 +1869,8 @@ const handoverStatus = document.querySelector('#handover-status');
 const handoverPending = document.querySelector('#handover-pending');
 const handoverRecipient = document.querySelector('#handover-recipient');
 const handoverFacility = document.querySelector('#handover-site');
+const handoverPatients = document.querySelector('#handover-patients');
+const handoverAlertFields = document.querySelector('#handover-alert-fields');
 let lastHandovers;
 const shiftLabels = { DAY: 'Jour', EVENING: 'Soir', NIGHT: 'Nuit' };
 
@@ -1856,6 +1880,8 @@ function renderNursingHandovers(copy) {
   lastHandovers = signature;
   const options = copy?.options;
   handoverForm.hidden = !options?.recipients.length;
+  handoverAlertFields.hidden = !options?.supportsAlerts;
+  handoverAlertFields.disabled = !options?.supportsAlerts;
   handoverStatus.textContent = options?.recipients.length
     ? 'Le brouillon sera synchronisé automatiquement au retour du réseau.'
     : 'Aucun destinataire disponible dans la copie locale.';
@@ -1867,16 +1893,46 @@ function renderNursingHandovers(copy) {
     select.replaceChildren(new Option(label, ''), ...(rows ?? []).map(({ id, name }) => new Option(name, id)));
     if (rows?.some(({ id }) => id === selected)) select.value = selected;
   }
+  const selectedPatients = new Set([...handoverPatients.selectedOptions].map((option) => option.value));
+  handoverPatients.replaceChildren(...(options?.patients ?? []).map(({ id, name, medicalRecordNumber }) =>
+    new Option([name, medicalRecordNumber].filter(Boolean).join(' · '), id, false, selectedPatients.has(id))));
   handoverPending.replaceChildren(...(copy?.pending ?? []).map((row) => {
     const details = document.createElement('details');
     const title = document.createElement('summary');
     title.textContent = [row.shiftDate, shiftLabels[row.shift], row.recipient,
-      row.status === 'failed' ? row.reviewReason : 'Brouillon à synchroniser'].filter(Boolean).join(' · ');
+      row.status === 'failed' ? row.reviewReason : row.signaturePrepared ? 'Brouillon et signature à synchroniser' : 'Brouillon à synchroniser'].filter(Boolean).join(' · ');
     details.append(title);
+    if (row.patientNames?.length) {
+      const patients = document.createElement('p');
+      patients.textContent = row.patientNames.join(' · ');
+      details.append(patients);
+    }
+    if (row.alerts?.length) {
+      const label = document.createElement('strong');
+      label.textContent = 'Alertes de la garde';
+      const list = document.createElement('ul');
+      for (const alert of row.alerts) {
+        const entry = document.createElement('li');
+        entry.textContent = alert;
+        list.append(entry);
+      }
+      details.append(label, list);
+    }
     if (row.summary) {
       const summary = document.createElement('p');
       summary.textContent = row.summary;
       details.append(summary);
+    }
+    if (row.canSignDraft) {
+      const sign = document.createElement('button');
+      sign.type = 'button';
+      sign.textContent = 'Préparer la signature';
+      sign.addEventListener('click', () => {
+        if (window.confirm('Confirmer la signature après la transmission de ce brouillon ?')) {
+          void submitSignature(sign, 'queueNursingHandoverSignature', row.id);
+        }
+      });
+      details.append(sign);
     }
     return details;
   }));
@@ -1902,6 +1958,18 @@ function renderNursingHandovers(copy) {
     summary.textContent = template.content.textContent;
     summary.style.whiteSpace = 'pre-wrap';
     detail.append(header, summary);
+    for (const [heading, entries] of [['Patients concernés', draft.patientNames], ['Alertes de la garde', draft.alerts]]) {
+      if (!entries?.length) continue;
+      const label = document.createElement('strong');
+      label.textContent = heading;
+      const list = document.createElement('ul');
+      for (const value of entries) {
+        const item = document.createElement('li');
+        item.textContent = value;
+        list.append(item);
+      }
+      detail.append(label, list);
+    }
     if (draft.status === 'DRAFT' && !draft.signatureStatus && !draft.needsRefresh) {
       const sign = document.createElement('button');
       sign.type = 'button';
@@ -1914,6 +1982,11 @@ function renderNursingHandovers(copy) {
       detail.append(sign);
     }
     handoverPending.append(detail);
+  }
+  for (const pending of copy?.pendingSignatures ?? []) {
+    const row = document.createElement('p');
+    row.textContent = [pending.shiftDate, shiftLabels[pending.shift], 'Signature à synchroniser'].filter(Boolean).join(' · ');
+    handoverPending.append(row);
   }
   for (const review of copy?.signatureReviews ?? []) {
     const row = document.createElement('p');
@@ -1934,7 +2007,9 @@ handoverForm.addEventListener('submit', async (event) => {
   const button = handoverForm.querySelector('button[type="submit"]');
   button.disabled = true;
   try {
-    const state = await window.doclynOffline.queueNursingHandover(Object.fromEntries(new FormData(handoverForm)));
+    const form = new FormData(handoverForm);
+    const alerts = String(form.get("alerts") ?? "").split(/\r?\n/).map((alert) => alert.trim()).filter(Boolean);
+    const state = await window.doclynOffline.queueNursingHandover({ ...Object.fromEntries(form), patients: form.getAll("patients"), alerts });
     handoverForm.reset();
     pendingForms.delete(handoverForm);
     render(state);
@@ -2027,7 +2102,7 @@ function render(state) {
   renderNursingTasks(state.nursingTasks);
   renderNursingHandovers(state.nursingHandovers);
   renderNursingMedicationSchedule(state.nursingMedicationSchedule);
-  renderWaitingRoom(state.waitingRoom);
+  renderWaitingRoom(state.waitingRoom, state.preparedWaitingRoomCall ?? null);
   renderWaitingRoomReview(state.waitingRoomReview ?? []);
   renderTables(state);
   renderDrafts(state);

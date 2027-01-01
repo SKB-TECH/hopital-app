@@ -10,7 +10,7 @@ const types = {
   DISCHARGE_SUMMARY: "Résumé de sortie", REFERRAL: "Orientation", CONSENT: "Consentement",
 };
 
-export function OfflinePatientDocument() {
+export function OfflinePatientDocument({ userId }: { userId?: string }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [type, setType] = useState("OTHER");
@@ -20,7 +20,10 @@ export function OfflinePatientDocument() {
 
   async function queue() {
     const desktop = (window as Window & { doclynEmbedded?: { attachPatientDocument(title: string, type: string, data: string): Promise<string> } }).doclynEmbedded;
-    if (!desktop || !file || !title.trim() || saving) return;
+    const portal = (window as Window & { doclynDesktop?: {
+      queuePatientDocument?(input: { userId: string; title: string; type: string; data: string }): Promise<string>;
+    } }).doclynDesktop;
+    if ((!desktop && !(userId && portal?.queuePatientDocument)) || !file || !title.trim() || saving) return;
     setSaving(true);
     setMessage("");
     try {
@@ -31,7 +34,8 @@ export function OfflinePatientDocument() {
         reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
         reader.readAsDataURL(file);
       });
-      await desktop.attachPatientDocument(title, type, data);
+      if (desktop) await desktop.attachPatientDocument(title, type, data);
+      else if (userId) await portal?.queuePatientDocument?.({ userId, title, type, data });
       setOpen(false);
       setMessage("Pièce enregistrée sur ce poste, en attente de transmission.");
       window.dispatchEvent(new Event("doclyn:patient-copy-updated"));
