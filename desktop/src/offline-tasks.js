@@ -3,6 +3,7 @@ import { createOfflineStore } from './offline-store.js';
 
 const draftRetention = 7 * 24 * 60 * 60 * 1000;
 const lease = 8 * 60 * 60 * 1000;
+const historyRefreshInterval = 4 * 60 * 60 * 1000;
 const api = '/api/proxy/api/v1';
 const taskCopyLimit = 500;
 const messageHistoryLimit = 500;
@@ -13,6 +14,11 @@ const activeNursingTaskStatuses = ['IN_PROGRESS', 'POSTPONED'];
 
 const appointmentChanges = ['appointment-cancellation', 'appointment-reschedule', 'appointment-check-in'];
 const specialtyOperations = ['specialty-create', 'specialty-status', 'specialty-step', 'specialty-document'];
+const patientHistoryOperations = new Set([
+  ...appointmentChanges, ...specialtyOperations, 'patient-admission', 'admission-discharge',
+  'patient-document', 'patient-pdf', 'imaging-start', 'imaging-report', 'imaging-image', 'imaging-validation',
+  'lab-collection', 'lab-start', 'lab-result', 'lab-validation',
+]);
 
 const patientHistoryEndpoints = {
   appointments: ['/appointments', ['scheduledAt', 'practitionerName', 'reason', 'status', 'revision', 'canCancelOffline', 'canCheckInOffline', 'queueNumber', 'checkedInAt', 'facilityName']],
@@ -101,6 +107,9 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       if (renewed.ok) response = await request('/auth/me');
     }
+    if (response.status === 429 || response.status >= 500) {
+      throw new Error('Vérification de la session temporairement indisponible.');
+    }
     if (!response.ok) return { status: response.status };
     return { status: response.status, user: await response.json() };
   }
@@ -187,14 +196,16 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     let after;
     let truncated = false;
     const seenCursors = new Set();
-    for (let page = 0; page < 25; page++) {
+    const revision = sessionRevision;
+    do {
       const response = await request('/patients/offline-index' + (after ? `?after=${encodeURIComponent(after)}` : ''));
+      if (revision !== sessionRevision) throw new Error('La session Doclyn a changé.');
       if (response.status === 403) return null;
       if (!response.ok) throw new Error('Répertoire des patients indisponible.');
       const data = await response.json();
       if (!matches(owner, { id: data.ownerId, organizationId: data.organizationId })) return null;
       if (!Array.isArray(data.patients)) throw new Error('Répertoire des patients invalide.');
-      for (const { id, name, medicalRecordNumber } of data.patients.slice(0, 200)) {
+      for (const { id, name, medicalRecordNumber } of data.patients) {
         rows.set(id, { id, name, medicalRecordNumber });
       }
       truncated = data.truncated === true;
@@ -202,8 +213,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       if (!after) break;
       if (typeof after !== 'string' || seenCursors.has(after)) throw new Error('Pagination du répertoire invalide.');
       seenCursors.add(after);
-      truncated = true;
-    }
+    } while (after);
     return { rows: [...rows.values()], truncated, verifiedUntil: now() + lease };
   }
 
@@ -347,7 +357,9 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     let canAttachOffline = false;
     let creatable = [];
     let dialysisMachines = [];
-    for (let page = 1; page <= 30; page++) {
+    const revision = sessionRevision;
+    for (let page = 1; ; page++) {
+      if (revision !== sessionRevision) throw new Error('La session Doclyn a changé.');
       const query = new URLSearchParams({ patientId, page: String(page), limit: '100' });
       const response = await request(`${endpoint.replace(':patientId', encodeURIComponent(patientId))}?${query}`);
       if ([403, 404].includes(response.status)) return null;
@@ -386,8 +398,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         rows.push({ id: item.id, ...row, ...(doclynAttachment && { fileId: item.id, storage: 'doclyn', contentType: item.content.contentType }), ...(fileId && { fileId, contentType: item.content.contentType }) });
       }
       const pages = Number(payload?.meta?.pages);
-      if (!items.length || (Number.isFinite(pages) ? page >= pages : items.length < 100)) break;
-      if (!added || page === 30) { partial = true; break; }
+      if (Number.isFinite(pages) ? page >= pages : items.length < 100) break;
+      if (!added) { partial = true; break; }
     }
     return { rows, partial, savedAt: now(), ...(canAttachOffline && { canAttachOffline }), ...(creatable.length && { creatable }), ...(dialysisMachines.length && { dialysisMachines }) };
   }
@@ -414,7 +426,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const metadata = await request(`/files/${document.fileId}/download-url`);
     if (revision !== sessionRevision) return;
     if ([403, 404].includes(metadata.status)) {
-      store.removePatientFile(owner, key);
+      store.removePatientFile(owner, patientId, key);
       return;
     }
     if (metadata.status === 429 || metadata.status >= 500) throw new Error('Métadonnées du fichier temporairement indisponibles.');
@@ -422,12 +434,14 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const { file, url } = await metadata.json();
     if (file?.id !== document.fileId || file.patientId !== patientId || file.organizationId !== owner.organizationId
       || file.contentType !== document.contentType || !documentAttachmentTypes.has(file.contentType) || Number(file.size) > 8000000 || typeof url !== 'string') {
-      store.removePatientFile(owner, key);
+      store.removePatientFile(owner, patientId, key);
       return;
     }
     const delivery = new URL(url);
     if (delivery.origin !== 'https://res.cloudinary.com' || delivery.username || delivery.password
       || !/^\/[^/]+\/raw\/upload\//.test(delivery.pathname) || revision !== sessionRevision) return;
+    const cached = store.readPatientFile(owner, patientId, key, now() + historyRefreshInterval + 120000);
+    if (cached?.type === file.contentType && Buffer.byteLength(cached.data, 'base64') === Number(file.size)) return;
     const response = await fetch(delivery.href, {
       credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
     });
@@ -442,7 +456,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
   async function savePatientFileResponse(owner, patientId, fileKey, response, types, maxBytes, revision, binaryType) {
     if (revision !== sessionRevision) return;
     if ([403, 404].includes(response.status)) {
-      store.removePatientFile(owner, fileKey);
+      store.removePatientFile(owner, patientId, fileKey);
       return;
     }
     if (response.status === 429 || response.status >= 500) throw new Error('Fichier patient temporairement indisponible.');
@@ -465,7 +479,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     }
     const bytes = Buffer.concat(chunks);
     const valid = type === 'text/plain' ? bytes.length > 0 && !bytes.includes(0) : attachmentType(bytes) === type;
-    if (valid && revision === sessionRevision) {
+    if (valid && revision === sessionRevision
+      && read()?.patientIndex?.rows.some(({ id }) => id === patientId)) {
       const time = now();
       store.writePatientFile(owner, patientId, fileKey, { type, data: bytes.toString('base64') }, time, time + lease);
     }
@@ -550,10 +565,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       }
       const index = limit !== undefined && now() < state.patientIndex?.verifiedUntil
         ? state.patientIndex : await patientIndex(state);
-      if (!index || revision !== sessionRevision) throw new Error('Le répertoire patients n’est pas accessible.');
+      if (revision !== sessionRevision) throw new Error('Le répertoire patients n’est pas accessible.');
       const current = read();
       if (!current || !matches(current, user)) throw new Error('La session Doclyn a changé.');
-      write({ ...current, verifiedUntil: now() + lease, patientIndex: index });
+      write({ ...current, patientIndex: index, patientDirectoryDenied: index === null,
+        ...(index && { verifiedUntil: now() + lease }) }, { prunePatientHistory: true });
+      if (!index) throw new Error('Le répertoire patients n’est pas accessible.');
       let patients = 0;
       let sections = 0;
       let incomplete = 0;
@@ -561,11 +578,13 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
         for (let item = queue.shift(); item && revision === sessionRevision; item = queue.shift()) {
           const history = {};
+          const definitiveSections = new Set();
           const previousHistory = store.readPatientHistory(state, item.id);
           for (const [section, [endpoint, fields]] of Object.entries(patientHistoryEndpoints)) {
             if (revision !== sessionRevision) return;
             try {
               const copy = await downloadPatientSection(item.id, endpoint, fields);
+              if (!copy?.partial) definitiveSections.add(section);
               if (copy) {
                 history[section] = copy;
                 sections++;
@@ -580,22 +599,38 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             }
           }
           if (revision !== sessionRevision) return;
+          if (!read()?.patientIndex?.rows.some(({ id }) => id === item.id)) continue;
           store.writePatientHistory(state, item.id, history);
           const imaging = history.imaging?.rows ?? [];
           for (const order of imaging) {
-            if (order.hasExamImage === false) store.removePatientFile(state, order.id);
+            if (order.hasExamImage === false) store.removePatientFile(state, item.id, order.id);
           }
           const imagingWithFiles = imaging.filter(({ hasExamImage }) => hasExamImage === true);
+          const issuedInvoices = history.billing?.rows.filter(({ status }) => !unavailableInvoiceStatuses.includes(status)) ?? [];
+          const documentsWithFiles = history.documents?.rows.filter(({ fileId }) => fileId) ?? [];
+          const attachmentKeys = {
+            imaging: ({ id }) => id,
+            billing: ({ id }) => `invoice:${id}`,
+            documents: ({ id, fileId, contentType }) => contentType ? `document:${id}:${fileId}` : `document:${id}`,
+          };
+          for (const [section, rows] of Object.entries({ imaging: imagingWithFiles, billing: issuedInvoices, documents: documentsWithFiles })) {
+            if (!definitiveSections.has(section)) continue;
+            const key = attachmentKeys[section];
+            const retainedKeys = new Set(rows.map(key));
+            for (const previous of previousHistory?.[section]?.rows ?? []) {
+              if (section === 'documents' && !previous.fileId) continue;
+              if (!retainedKeys.has(key(previous))) store.removePatientFile(state, item.id, key(previous));
+            }
+          }
           for (const order of imagingWithFiles) {
             if (revision !== sessionRevision) return;
             try { await prepareExamImage(state, item.id, order, revision); } catch { incomplete++; }
           }
-          const issuedInvoices = history.billing?.rows.filter(({ status }) => !unavailableInvoiceStatuses.includes(status)) ?? [];
           for (const invoice of issuedInvoices) {
             if (revision !== sessionRevision) return;
             try { await prepareInvoicePdf(state, item.id, invoice, revision); } catch { incomplete++; }
           }
-          for (const document of history.documents?.rows.filter(({ fileId }) => fileId) ?? []) {
+          for (const document of documentsWithFiles) {
             if (revision !== sessionRevision) return;
             try { await prepareDocumentAttachment(state, item.id, document, revision); } catch { incomplete++; }
           }
@@ -1200,8 +1235,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     if (!state || now() >= state.verifiedUntil) return null;
     const snapshot = state.pacsSignatures;
     const pending = state.pending.filter(({ kind }) => kind === 'pacs-signature')
-      .map(({ id, studyId, version, patientName, requestNumber, status, finalReport, reviewReason }) =>
-        ({ id, studyId, version, patientName, requestNumber, status, finalReport, reviewReason }));
+      .map(({ id, studyId, version, patientName, requestNumber, status, finalReport, reviewReason, attempted }) =>
+        ({ id, studyId, version, patientName, requestNumber, status, finalReport, reviewReason, canWithdraw: attempted === false && status === 'pending' }));
     const copy = now() < snapshot?.verifiedUntil ? {
       ...snapshot, rows: snapshot.rows.filter((row) => !pending.some((item) => item.studyId === row.id && (item.status === 'pending' || item.version === row.version))),
     } : null;
@@ -1288,9 +1323,20 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       throw new Error('Le compte rendu a changé ou n’est plus disponible dans la copie locale.');
     }
     write({ ...state, pending: [...state.pending.filter(({ id }) => id !== previousId), {
-      id: randomUUID(), kind: 'pacs-signature', status: 'pending', studyId, version: study.version,
+      id: randomUUID(), kind: 'pacs-signature', status: 'pending', attempted: false, studyId, version: study.version,
       patientName: study.patientName, requestNumber: study.requestNumber, finalReport: finalReport.trim(),
     }] });
+    return readLocalPacsSignatures();
+  }
+
+  function withdrawPacsSignature(id) {
+    const state = read();
+    if (!state || !(now() < state.verifiedUntil)
+      || !state.pending.some((row) => row.id === id && row.kind === 'pacs-signature'
+        && row.status === 'pending' && row.attempted === false)) {
+      throw new Error('Cette signature ne peut plus être retirée.');
+    }
+    write({ ...state, pending: state.pending.filter((row) => row.id !== id) });
     return readLocalPacsSignatures();
   }
 
@@ -1317,6 +1363,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const pending = state.pending.filter(({ kind }) => kind === 'blood-reservation')
       .map(({ id, bloodProductId, patientName, bagNumber, status }) => ({ id, bloodProductId, patientName, bagNumber, status }));
     const cancellations = state.pending.filter(({ kind }) => kind === 'blood-reservation-cancellation');
+    const confirmations = state.pending.filter(({ kind }) => kind === 'blood-transfusion-confirmation')
+      .map(({ id, transfusionId, bagNumber, nextStatus, status }) => ({ id, transfusionId, bagNumber, nextStatus, status }));
     const snapshot = state.bloodReservations;
     const copy = now() < snapshot?.verifiedUntil ? { ...snapshot, rows: snapshot.rows.map((row) => ({
       ...row, bags: row.bags.filter((bag) => Date.parse(bag.expiresAt) > now()
@@ -1329,43 +1377,63 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     } : null;
     const cancellationReviews = cancellations.filter(({ status }) => status === 'failed')
       .map(({ id, bagNumber, reviewReason }) => ({ id, bagNumber, reviewReason }));
-    return copy || pending.length || cancellations.length ? { copy, pending, cancellationReviews } : null;
+    return copy || pending.length || cancellations.length || confirmations.length ? { copy, pending, cancellationReviews, confirmations } : null;
   }
 
   function readBloodTransfusionDraft(id, version, userId, state = read()) {
     const copy = state?.bloodReservations;
     if (!state || state.ownerId !== userId || now() >= state.verifiedUntil || !copy?.canCancel || !(now() < copy.verifiedUntil)
       || !Number.isSafeInteger(version) || version < 1
-      || state.pending.some((row) => row.kind === 'blood-reservation-cancellation' && row.transfusionId === id && row.status === 'pending')) return null;
+      || state.pending.some((row) => row.transfusionId === id && (row.kind === 'blood-transfusion-confirmation'
+        || (row.kind === 'blood-reservation-cancellation' && row.status === 'pending')))) return null;
     const row = copy.confirmed?.find((item) => item.id === id && item.version === version && ['ORDERED', 'ISSUED'].includes(item.status));
-    if (!row || !(Date.parse(row.expiresAt) > now())) return null;
+    if (!row || row.needsRefresh || !(Date.parse(row.expiresAt) > now())) return null;
     const nextStatus = row.status === 'ORDERED' ? 'ISSUED' : 'ADMINISTERED';
     const draft = (state.bloodDeliveryDrafts ?? []).find((item) => item.id === id && item.version === version
       && (item.nextStatus ?? 'ISSUED') === nextStatus && item.bagNumber === row.bagNumber && now() - item.savedAt < lease);
-    return draft ? { bagNumber: draft.bagNumber, savedAt: draft.savedAt, nextStatus } : null;
+    return draft ? { bagNumber: draft.bagNumber, savedAt: draft.savedAt, nextStatus, ...(draft.administeredAt && { administeredAt: draft.administeredAt }) } : null;
   }
 
-  function saveBloodTransfusionDraft(id, version, value, userId) {
+  function saveBloodTransfusionDraft(id, version, value, userId, administeredAt) {
     const state = read();
     const copy = readLocalBloodReservations()?.copy;
     const row = copy?.confirmed.find((item) => item.id === id);
     const bagNumber = typeof value === 'string' ? value.trim() : '';
-    if (!copy?.canCancel || (userId !== undefined && state.ownerId !== userId)
+    if (!copy?.canCancel || state.pending.some((item) => item.kind === 'blood-transfusion-confirmation' && item.transfusionId === id)
+      || (userId !== undefined && state.ownerId !== userId)
       || !['ORDERED', 'ISSUED'].includes(row?.status) || row.version !== version || !Number.isSafeInteger(version) || version < 1
       || row.cancellationStatus || row.needsRefresh || !(Date.parse(row.expiresAt) > now())
       || !bagNumber || bagNumber.length > 200 || row.bagNumber !== bagNumber) {
       throw new Error('Vérifiez le numéro de la poche réservée et sa disponibilité dans la copie locale.');
     }
     const nextStatus = row.status === 'ORDERED' ? 'ISSUED' : 'ADMINISTERED';
+    if (administeredAt !== undefined && (nextStatus !== 'ADMINISTERED'
+      || typeof administeredAt !== 'string' || !Number.isFinite(Date.parse(administeredAt))
+      || new Date(administeredAt).toISOString() !== administeredAt || Date.parse(administeredAt) > now())) {
+      throw new Error('Vérifiez la date et l’heure de l’administration.');
+    }
     const savedAt = now();
     const drafts = (state.bloodDeliveryDrafts ?? []).filter((draft) => draft.id !== id && savedAt - draft.savedAt < lease);
-    write({ ...state, bloodDeliveryDrafts: [{ id, version, nextStatus, bagNumber, savedAt }, ...drafts].slice(0, 100) });
+    write({ ...state, bloodDeliveryDrafts: [{ id, version, nextStatus, bagNumber, savedAt, administeredAt }, ...drafts].slice(0, 100) });
+    return readLocalBloodReservations();
+  }
+
+  function queueBloodTransfusionConfirmation(id, version) {
+    const state = read();
+    const draft = readBloodTransfusionDraft(id, version, state?.ownerId, state);
+    if (!draft || state.pending.length >= 200 || (draft.nextStatus === 'ADMINISTERED' && !draft.administeredAt)) {
+      throw new Error('Vérifiez la préparation de la poche et la date de l’administration.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'blood-transfusion-confirmation', status: 'pending', transfusionId: id,
+      version, bagNumber: draft.bagNumber, nextStatus: draft.nextStatus, administeredAt: draft.administeredAt,
+    }] });
     return readLocalBloodReservations();
   }
 
   function clearBloodTransfusionDraft(id, version, userId) {
     const state = read();
-    if (state?.ownerId !== userId || !(now() < state.verifiedUntil)) return;
+    if (!state || (userId !== undefined && state.ownerId !== userId) || !(now() < state.verifiedUntil)) return;
     const drafts = state.bloodDeliveryDrafts ?? [];
     const remaining = drafts.filter((draft) => draft.id !== id || draft.version !== version);
     if (remaining.length !== drafts.length) write({ ...state, bloodDeliveryDrafts: remaining });
@@ -1391,7 +1459,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const copy = readLocalBloodReservations()?.copy;
     const row = copy?.confirmed.find((item) => item.id === id);
     const reason = typeof value === 'string' ? value.trim() : '';
-    if (!copy?.canCancel || (userId !== undefined && state.ownerId !== userId)
+    if (!copy?.canCancel || state.pending.some((item) => item.kind === 'blood-transfusion-confirmation' && item.transfusionId === id)
+      || (userId !== undefined && state.ownerId !== userId)
       || row?.status !== 'ORDERED' || row.cancellationStatus || row.needsRefresh || row.version !== version
       || !Number.isSafeInteger(version) || version < 1 || !reason || reason.length > 2000 || state.pending.length >= 200) {
       throw new Error('Vérifiez la réservation et le motif d’annulation.');
@@ -1586,11 +1655,26 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const state = read();
     const copy = readLocalWaitingRoom();
     const candidate = copy?.rows.find((row) => row.id === id && row.status === 'WAITING');
-    if (copy?.callCandidateId !== id || !candidate || !Number.isSafeInteger(version) || candidate.version !== version || version < 1) {
+    if (state?.pending.some((row) => row.kind === 'waiting-room-call' && row.status === 'pending')
+      || copy?.callCandidateId !== id || !candidate || !Number.isSafeInteger(version) || candidate.version !== version || version < 1) {
       throw new Error('Le prochain ticket ne peut plus être préparé sur ce poste.');
     }
     write({ ...state, preparedWaitingRoomCall: { id: randomUUID(), expectedEncounterId: id, expectedVersion: version,
       queueNumber: candidate.queueNumber, savedAt: now() } });
+    return snapshot();
+  }
+
+  function queuePreparedWaitingRoomCall(id) {
+    const state = read();
+    const draft = readPreparedWaitingRoomCall();
+    if (!draft || draft.id !== id || state.pending.length >= 200
+      || state.pending.some((row) => row.kind === 'waiting-room-call' && row.status === 'pending')) {
+      throw new Error('Cet appel ne peut pas être mis en attente.');
+    }
+    write({ ...state, preparedWaitingRoomCall: null, pending: [...state.pending, {
+      id, kind: 'waiting-room-call', status: 'pending', encounterId: draft.expectedEncounterId,
+      version: draft.expectedVersion, queueNumber: draft.queueNumber,
+    }] });
     return snapshot();
   }
 
@@ -1974,6 +2058,8 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         || state.pending.some(({ kind }) => kind === 'cash-payment')),
       waitingRoom: readLocalWaitingRoom(),
       preparedWaitingRoomCall: readPreparedWaitingRoomCall(),
+      waitingRoomCalls: available ? state.pending.filter(({ kind }) => kind === 'waiting-room-call')
+        .map(({ id, queueNumber, status }) => ({ id, queueNumber, status })) : [],
       waitingRoomReview: waitingRoomReview(state),
       tasksEnabled: available && state.tasksEnabled !== false,
       tasksTruncated: available && state.tasksTruncated === true,
@@ -2079,6 +2165,9 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       nursingTasks: readNursingTasks(),
       nursingHandovers: readNursingHandovers(),
       nursingMedicationSchedule: readNursingMedicationSchedule(),
+      nursingMedicationReviews: available ? state.pending
+        .filter(({ kind, status }) => kind === 'nursing-medication-confirmation' && status === 'failed')
+        .map(({ id, administrationId, medicine, administeredAt }) => ({ id, administrationId, medicine, administeredAt })) : [],
       nursingPatients: nursing && patients ? patientRows.flatMap((patient) => {
         const context = nursingPatients(nursing).find(({ id }) => id === patient.id);
         return context ? [{ ...patient, admissionId: context.admissionId }] : [];
@@ -2431,13 +2520,16 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     const state = read();
     const copy = state?.nursingMedicationSchedule;
     if (!state || !(now() < state.verifiedUntil) || !(now() < copy?.verifiedUntil)) return null;
-    return { ...copy, rows: copy.rows.map((row) => ({ ...row, hasScan: Boolean(
-      readNursingMedicationScan(row.id, row.version, state.ownerId, state),
-    ) })) };
+    return { ...copy, rows: copy.rows.map((row) => ({
+      ...row,
+      hasScan: Boolean(readNursingMedicationScan(row.id, row.version, state.ownerId, state)),
+      confirmationStatus: state.pending.find((item) => item.kind === 'nursing-medication-confirmation'
+        && item.administrationId === row.id)?.status,
+    })) };
   }
 
   function readNursingMedicationScan(id, version, userId, state = read()) {
-    if (!state || state.ownerId !== userId || !(now() < state.verifiedUntil)
+    if (!state || (userId !== undefined && state.ownerId !== userId) || !(now() < state.verifiedUntil)
       || !(now() < state.nursingMedicationSchedule?.verifiedUntil)
       || !state.nursingMedicationSchedule.rows.some((row) => row.id === id && row.version === version)) return null;
     const scan = (state.nursingMedicationScans ?? []).find((row) =>
@@ -2466,9 +2558,36 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return snapshot();
   }
 
+  function queueNursingMedicationConfirmation(id, version) {
+    const state = read();
+    const scan = readNursingMedicationScan(id, version, undefined, state);
+    const administeredAt = scan?.administeredAt && new Date(scan.administeredAt);
+    if (!state || !scan || !administeredAt || !Number.isFinite(administeredAt.getTime())
+      || administeredAt.getTime() > now() || state.pending.length >= 200
+      || state.pending.some((item) => item.kind === 'nursing-medication-confirmation' && item.administrationId === id)) {
+      throw new Error('Enregistrez un scan et une date valide avant de préparer la confirmation.');
+    }
+    write({ ...state, pending: [...state.pending, {
+      id: randomUUID(), kind: 'nursing-medication-confirmation', status: 'pending',
+      administrationId: id, version, scannedBarcode: scan.scannedBarcode,
+      medicine: state.nursingMedicationSchedule.rows.find((row) => row.id === id && row.version === version)?.medicine,
+      administeredAt: administeredAt.toISOString(), notes: scan.notes,
+    }] });
+    return snapshot();
+  }
+
+  function dismissNursingMedicationReview(id) {
+    const state = read();
+    if (state && now() < state.verifiedUntil) {
+      write({ ...state, pending: state.pending.filter((row) =>
+        row.id !== id || row.kind !== 'nursing-medication-confirmation' || row.status !== 'failed') });
+    }
+    return snapshot();
+  }
+
   function clearNursingMedicationScan(id, version, userId) {
     const state = read();
-    if (state?.ownerId !== userId || !(now() < state.verifiedUntil)) return;
+    if (!state || (userId !== undefined && state.ownerId !== userId) || !(now() < state.verifiedUntil)) return;
     const scans = state.nursingMedicationScans ?? [];
     const remaining = scans.filter((row) => row.id !== id || row.version !== version);
     if (remaining.length !== scans.length) write({ ...state, nursingMedicationScans: remaining });
@@ -2814,7 +2933,14 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       try {
         const bloodReservations = await downloadBloodReservations(initial);
         if (revision !== sessionRevision) return;
-        write({ ...read(), bloodReservations });
+        const state = read();
+        const confirmed = new Map(bloodReservations?.confirmed?.map((row) => [row.id, row]));
+        const bloodDeliveryDrafts = state.bloodDeliveryDrafts?.filter((draft) => {
+          const row = confirmed.get(draft.id);
+          return !row || (row.version === draft.version && row.bagNumber === draft.bagNumber
+            && row.status === ((draft.nextStatus ?? 'ISSUED') === 'ISSUED' ? 'ORDERED' : 'ISSUED'));
+        });
+        write({ ...state, bloodReservations, bloodDeliveryDrafts });
       } catch {
         // Keep the last verified copy until its lease expires.
       }
@@ -2828,7 +2954,12 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       try {
         const waitingRoom = await downloadWaitingRoom(initial);
         if (revision !== sessionRevision) return;
-        write({ ...read(), waitingRoom });
+        const state = read();
+        const draft = state.preparedWaitingRoomCall;
+        const stillNext = draft && waitingRoom?.callCandidateId === draft.expectedEncounterId
+          && waitingRoom.rows.some(({ id, version, status }) => id === draft.expectedEncounterId
+            && version === draft.expectedVersion && status === 'WAITING');
+        write({ ...state, waitingRoom, preparedWaitingRoomCall: stillNext ? draft : null });
       } catch {
         // Keep the authorized queue until the local copy expires.
       }
@@ -2876,7 +3007,13 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           if (state.patientSummary) {
             state.patientSummary.rows = state.patientSummary.rows.filter(({ id }) => ids.has(id));
           }
-          write({ ...state, patientIndex: index });
+          write({ ...state, patientIndex: index, patientDirectoryDenied: index === null }, { prunePatientHistory: true });
+          const previousRows = state.patientIndex?.rows ?? [];
+          if (index && (index.rows.length !== previousRows.length
+            || index.rows.some(({ id }, position) => id !== previousRows[position].id))) {
+            historyOffset = 0;
+            nextHistoryRefresh = 0;
+          }
         } catch {
           // A temporary failure leaves the last verified index available until its own lease expires.
         }
@@ -2981,7 +3118,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       try {
         const nursingMedicationSchedule = await downloadNursingMedicationSchedule(initial);
         if (revision !== sessionRevision) return;
-        write({ ...read(), nursingMedicationSchedule });
+        const state = read();
+        const versions = new Map(nursingMedicationSchedule?.rows.map(({ id, version }) => [id, version]));
+        const nursingMedicationScans = state.nursingMedicationScans?.filter(({ id, version }) =>
+          !versions.has(id) || versions.get(id) === version);
+        write({ ...state, nursingMedicationSchedule, nursingMedicationScans });
       } catch {
         // Keep the last authorized schedule until its lease expires.
       }
@@ -3021,6 +3162,13 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       const item = current.pending.find((row) => row.id === id);
       if (!item || item.waitingRoomStartId || item.handoverDraftId
         || (deferOtherOperations && item.kind !== 'message')) continue;
+      const directory = current.patientIndex;
+      if (item.patientId && patientHistoryOperations.has(item.kind)
+        && (current.patientDirectoryDenied || (directory && !directory.truncated && now() < directory.verifiedUntil
+          && !directory.rows.some(({ id: patientId }) => patientId === item.patientId)))) {
+        issue = 'Une opération reste en attente car le dossier patient ne figure plus dans votre répertoire autorisé.';
+        continue;
+      }
       if (item.registrationLink && ['appointment-booking', 'service-request'].includes(item.kind)) {
         const linked = current.pending.some((row) => row.kind === 'patient-registration'
           && (row.registrationLink ?? row.id) === item.registrationLink);
@@ -3032,6 +3180,88 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
         continue;
       }
       if (item.status === 'failed' && (!retry || appointmentChanges.includes(item.kind) || ['stock-movement', 'walk-in-arrival', 'waiting-room-start', 'waiting-room-close', 'nursing-task-completion', 'nursing-handover-draft', 'nursing-handover-signature', 'blood-reservation-cancellation', 'pacs-signature', 'imaging-image'].includes(item.kind) || specialtyOperations.includes(item.kind))) continue;
+      if (item.kind === 'waiting-room-call') {
+        if (item.status !== 'pending') continue;
+        const response = await request('/reception/call-next', {
+          offlineId: item.id, offlineOwnerId: current.ownerId, offlineOrganizationId: current.organizationId,
+          expectedEncounterId: item.encounterId, expectedVersion: item.version,
+        });
+        const receipt = response.ok ? await response.json().catch(() => null) : null;
+        if (revision !== sessionRevision) return;
+        const latest = read();
+        if (receipt?.id === item.id && receipt.encounterId === item.encounterId && receipt.status === 'CALLED') {
+          const room = latest.waitingRoom;
+          write({ ...latest, pending: latest.pending.filter(({ id }) => id !== item.id),
+            ...(room && { waitingRoom: { ...room, callCandidateId: undefined,
+              rows: room.rows.map((row) => row.id === item.encounterId && row.version === item.version
+                ? { ...row, status: 'CALLED', version: item.version + 1 } : row) } }),
+          });
+          nextDirectoryRefresh = 0;
+        } else if ([400, 403, 404, 409, 422].includes(response.status)) {
+          write({ ...latest, pending: latest.pending.map((row) => row.id === item.id ? { ...row, status: 'failed' } : row) });
+          nextDirectoryRefresh = 0;
+          issue = 'L’appel préparé a été refusé. Vérifiez le prochain ticket.';
+        } else {
+          issue = 'Appel en attente. Doclyn réessaiera automatiquement.';
+          if (response.status === 401) return;
+        }
+        continue;
+      }
+      if (item.kind === 'blood-transfusion-confirmation') {
+        if (item.status !== 'pending') continue;
+        const response = await request(`/blood-bank/transfusions/${encodeURIComponent(item.transfusionId)}/offline-confirmation`, {
+          offlineId: item.id, offlineOwnerId: current.ownerId, offlineOrganizationId: current.organizationId,
+          version: item.version, status: item.nextStatus, bagNumber: item.bagNumber, administeredAt: item.administeredAt,
+        }, 'PATCH');
+        const receipt = response.ok ? await response.json().catch(() => null) : null;
+        if (revision !== sessionRevision) return;
+        const latest = read();
+        if (receipt?.id === item.id && receipt.transfusionId === item.transfusionId
+          && receipt.status === item.nextStatus && receipt.version === item.version + 1) {
+          const reservations = latest.bloodReservations;
+          write({ ...latest, pending: latest.pending.filter(({ id }) => id !== item.id),
+            bloodDeliveryDrafts: latest.bloodDeliveryDrafts?.filter(({ id }) => id !== item.transfusionId),
+            ...(reservations && { bloodReservations: { ...reservations,
+              confirmed: reservations.confirmed.filter(({ id }) => id !== item.transfusionId) } }),
+          });
+          nextDirectoryRefresh = 0;
+        } else if ([400, 403, 404, 409, 422].includes(response.status)) {
+          write({ ...latest, pending: latest.pending.map((row) => row.id === item.id ? { ...row, status: 'failed' } : row) });
+          issue = 'Une confirmation de transfusion doit être vérifiée.';
+        } else {
+          issue = 'Confirmation de transfusion en attente. Doclyn réessaiera automatiquement.';
+          if (response.status === 401) return;
+        }
+        continue;
+      }
+      if (item.kind === 'nursing-medication-confirmation') {
+        if (item.status !== 'pending') continue;
+        const response = await request(`/nursing/medications/${encodeURIComponent(item.administrationId)}/administer`, {
+          offlineId: item.id, offlineOwnerId: current.ownerId, offlineOrganizationId: current.organizationId,
+          expectedVersion: item.version, scannedBarcode: item.scannedBarcode,
+          administeredAt: item.administeredAt, notes: item.notes,
+        }, 'PATCH');
+        const receipt = response.ok ? await response.json().catch(() => null) : null;
+        if (revision !== sessionRevision) return;
+        const latest = read();
+        if (receipt?.id === item.id && receipt.administrationId === item.administrationId && receipt.status === 'ADMINISTERED') {
+          const schedule = latest.nursingMedicationSchedule;
+          write({ ...latest, pending: latest.pending.filter(({ id }) => id !== item.id),
+            nursingMedicationScans: latest.nursingMedicationScans?.filter(({ id, version }) =>
+              id !== item.administrationId || version !== item.version),
+            ...(schedule && { nursingMedicationSchedule: {
+              ...schedule, rows: schedule.rows.filter(({ id }) => id !== item.administrationId),
+            } }),
+          });
+        } else if ([400, 403, 404, 409, 422].includes(response.status)) {
+          write({ ...latest, pending: latest.pending.map((row) => row.id === item.id ? { ...row, status: 'failed' } : row) });
+          issue = 'Une confirmation de médicament doit être vérifiée dans le planning infirmier.';
+        } else {
+          issue = 'Confirmation de médicament en attente. Doclyn réessaiera automatiquement.';
+          if (response.status === 401) return;
+        }
+        continue;
+      }
       const isNursingHandoverSignature = item.kind === 'nursing-handover-signature';
       const isNursingHandover = item.kind === 'nursing-handover-draft';
       const isNursingTask = item.kind === 'nursing-task-completion';
@@ -3152,6 +3382,11 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           imageForm.set('version', String(item.version));
           imageForm.set('image', new Blob([Buffer.from(item.data, 'base64')], { type: item.type }), 'examen');
         }
+      }
+      if (isPacsSignature && item.attempted === false) {
+        const state = read();
+        if (!state?.pending.some(({ id }) => id === item.id)) continue;
+        write({ ...state, pending: state.pending.map((row) => row.id === item.id ? { ...row, attempted: true } : row) });
       }
       const result = await request(path, imageForm ?? {
         offlineId: item.id, offlineOwnerId: initial.ownerId, offlineOrganizationId: initial.organizationId,
@@ -3678,7 +3913,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
             deferredMessageThreads.add(messageThread);
             continue;
           }
-          if (item.kind === 'tasks' || isTaskUpdate || isCompletion) {
+          if (isPatientDocument || item.kind === 'tasks' || isTaskUpdate || isCompletion) {
             deferOtherOperations = true;
             continue;
           }
@@ -3695,10 +3930,10 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
       if (!accountVerified || !online || preparingPatientHistory || now() < nextHistoryRefresh) return;
       const state = read();
       if (!state?.automaticSetup || !(now() < state.verifiedUntil) || !state.patientIndex?.rows.length) return;
-      nextHistoryRefresh = now() + 4 * 60 * 60 * 1000;
+      nextHistoryRefresh = now() + historyRefreshInterval;
       const revision = sessionRevision;
       void preparePatientHistories({ offset: historyOffset, limit: 40 }).then(({ incomplete, nextOffset }) => {
-        if (revision !== sessionRevision) return;
+        if (revision !== sessionRevision || nextHistoryRefresh === 0) return;
         historyOffset = nextOffset;
         historyNeedsRetry ||= incomplete > 0;
         if (nextOffset) {
@@ -3708,7 +3943,7 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
           historyNeedsRetry = false;
         }
       }).catch(() => {
-        if (revision === sessionRevision) nextHistoryRefresh = now() + 15 * 60 * 1000;
+        if (revision === sessionRevision && nextHistoryRefresh !== 0) nextHistoryRefresh = now() + 15 * 60 * 1000;
       });
     }).catch((failure) => {
       if (failure.status === 403) {
@@ -3722,5 +3957,5 @@ export function createOfflineTasks({ file, databaseFile, safeStorage, fetch, ori
     return busy;
   }
 
-  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, prepareWaitingRoomCall, readPreparedWaitingRoomCall, clearPreparedWaitingRoomCall, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, openPacsSignatureReview, clearRejectedPacsReport, queuePacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readImagingAttachmentStatus, retryImagingAttachment, discardRejectedImagingAttachment, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
+  return { saveTable, readTable, readEmbeddedTables, readEmbeddedTable, readLocalStock, readLocalWaitingRoom, hasLocalWaitingRoom, rememberWaitingRoom, readWaitingRoomOrigin, clearWaitingRoomOrigin, queueWaitingRoomStart, prepareWaitingRoomCall, queuePreparedWaitingRoomCall, readPreparedWaitingRoomCall, clearPreparedWaitingRoomCall, readWaitingRoomReview, dismissWaitingRoomReview, queueStockMovement, discardStockMovement, readLocalBloodRequests, queueBloodRequest, readLocalBloodReservations, saveBloodTransfusionDraft, queueBloodTransfusionConfirmation, readBloodTransfusionDraft, clearBloodTransfusionDraft, queueBloodReservation, queueBloodReservationCancellation, readBloodCancellationOperations, dismissBloodCancellationReview, readLocalPacsSignatures, readPacsSignatureOperations, readRejectedPacsReport, openPacsSignatureReview, clearRejectedPacsReport, queuePacsSignature, withdrawPacsSignature, readPortalTable, readPortalPatient, readLocalPatientDirectory, readLocalPatient, readLocalCashier, queueCashPayment, readLocalConsultationQueue, queueConsultationStart, readLocalPatientConsultations, readLocalPatientHistory, queueExamOperation, queueAppointmentChange, queueAppointmentCheckIn, queueWalkInArrival, discardWalkInArrival, readReceptionTicket, discardAppointmentChange, discardSpecialtyOperation, queueSpecialtyDocument, queueSpecialtySchedule, queueSpecialtyStep, queueSpecialtyStatus, queueSpecialtyCreate, queuePatientAdmission, queueAdmissionDischarge, queueLabCollection, queueLabResult, queueLabValidation, queueImagingValidation, queueImagingImage, queuePatientDocument, preparePatientHistories, readImagingAttachmentStatus, retryImagingAttachment, discardRejectedImagingAttachment, readExamImage, readInvoicePdf, readDocumentAttachment, saveDraft, readDraft, removeDraft, enqueueRegistration, enqueueBooking, bookFromOfflineWorkspace, requestServiceFromOfflineWorkspace, recoverBooking, registerFromOfflineWorkspace, readRegistrationDraft, recoverRegistration, enqueue, queueTaskUpdate, queueChannel, readPendingChannels, enqueueNursing, hasLocalNursingNotes, readNursingMedicationSchedule, readNursingMedicationScan, saveNursingMedicationScan, queueNursingMedicationConfirmation, dismissNursingMedicationReview, clearNursingMedicationScan, readNursingHandovers, queueNursingHandoverSignature, dismissNursingHandoverSignature, readNursingHandoverReviews, recoverNursingHandover, queueNursingHandover, readNursingTasks, queueNursingTask, readNursingTaskReviews, dismissNursingTaskReview, enqueueMessage, readPendingMessages, discardFailedMessage, markAlertRead, completeTask, readTaskCompletions, discardTaskCompletion, lock, snapshot, synchronize, close: store.close };
 }

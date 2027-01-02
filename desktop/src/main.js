@@ -193,8 +193,14 @@ function createWindow() {
     'attach-patient-document': ['patient', (view, title, type, data) => offline.queuePatientDocument(view.patientId, title, type, data)],
     'document-attachment': ['patient', (view, id) => typeof id === 'string' && patientIdFormat.test(id) ? offline.readDocumentAttachment(view.patientId, id) : null],
     'read-pacs-signatures': ['lists', () => offline.readLocalPacsSignatures()],
+    'withdraw-pacs-signature': ['lists', (_view, id) => offline.withdrawPacsSignature(id)],
     'queue-pacs-signature': ['lists', (_view, id, report, version) => offline.queuePacsSignature(id, report, version)],
-    'save-blood-transfusion-draft': ['lists', (_view, id, version, bagNumber) => offline.saveBloodTransfusionDraft(id, version, bagNumber)],
+    'queue-blood-transfusion-confirmation': ['lists', (_view, id, version) => offline.queueBloodTransfusionConfirmation(id, version)],
+    'clear-blood-transfusion-draft': ['lists', (_view, id, version) => {
+      offline.clearBloodTransfusionDraft(id, version);
+      return offline.readLocalBloodReservations();
+    }],
+    'save-blood-transfusion-draft': ['lists', (_view, id, version, bagNumber, administeredAt) => offline.saveBloodTransfusionDraft(id, version, bagNumber, undefined, administeredAt)],
     'dismiss-blood-cancellation-review': ['lists', (_view, id) => offline.dismissBloodCancellationReview(id)],
     'queue-blood-reservation-cancellation': ['lists', (_view, id, version, reason) => offline.queueBloodReservationCancellation(id, version, reason)],
     'read-blood-reservations': ['lists', () => offline.readLocalBloodReservations()],
@@ -259,6 +265,11 @@ function createWindow() {
 
   const handlers = {
     dismissWaitingRoomReview: (id) => offline.dismissWaitingRoomReview(id),
+    clearPreparedWaitingRoomCall: (id) => {
+      offline.clearPreparedWaitingRoomCall(id);
+      return offline.snapshot();
+    },
+    queuePreparedWaitingRoomCall: (id) => offline.queuePreparedWaitingRoomCall(id),
     prepareWaitingRoomCall: (id, version) => offline.prepareWaitingRoomCall(id, version),
     startWaitingRoomTicket: (id, close) => offline.queueWaitingRoomStart(id, close),
     read: () => offline.snapshot(),
@@ -293,6 +304,13 @@ function createWindow() {
     discardMessage: (id) => offline.discardFailedMessage(id),
     markAlertRead: (id) => offline.markAlertRead(id),
     note: (input) => offline.enqueueNursing(input),
+    clearNursingMedicationScan: (id, version) => {
+      offline.clearNursingMedicationScan(id, version);
+      return offline.snapshot();
+    },
+    dismissNursingMedicationReview: (id) => offline.dismissNursingMedicationReview(id),
+    queueNursingMedicationConfirmation: (id, version) => offline.queueNursingMedicationConfirmation(id, version),
+    readNursingMedicationScan: (id, version) => offline.readNursingMedicationScan(id, version),
     saveNursingMedicationScan: (id, version, form) => offline.saveNursingMedicationScan(id, version, form),
     queueNursingHandoverSignature: (id, version) => offline.queueNursingHandoverSignature(id, version),
     dismissNursingHandoverSignature: (id) => offline.dismissNursingHandoverSignature(id),

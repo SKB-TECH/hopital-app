@@ -1,13 +1,18 @@
-name: Installateur Doclyn Windows
+name: Installateurs Doclyn
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, doclyn-installers]
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  installer:
+  windows:
+    name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 25
     defaults:
@@ -76,11 +81,74 @@ jobs:
           Invoke-DoclynRuntime -Arguments @('--test', 'tests/offline-store.test.mjs')
           Invoke-DoclynRuntime -Arguments @('tests/packaged-frontend-check.mjs', ('"{0}"' -f $frontend))
           Remove-Item Env:ELECTRON_RUN_AS_NODE
-          node tests/windows-offline-startup-check.mjs "$app"
+          node tests/installed-offline-startup-check.mjs "$app"
 
       - name: Mettre à disposition l’installateur
         uses: actions/upload-artifact@v4
         with:
           name: Doclyn-Setup-Windows-x64
           path: desktop/out/make/**/Doclyn-Setup.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Installer les dépendances du frontend
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+      - name: Installer les dépendances Desktop
+        run: npm ci
+      - name: Vérifier SQLite et la synchronisation hors connexion
+        run: node --test tests/offline-store.test.mjs
+      - name: Générer l’icône macOS
+        run: |
+          iconset="$(mktemp -d)/Doclyn.iconset"
+          mkdir "$iconset"
+          source_image="../public/images/doclyn-icon-512.png"
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" "$source_image" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+            doubled=$((size * 2))
+            sips -z "$doubled" "$doubled" "$source_image" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$iconset" -o assets/doclyn.icns
+      - name: Générer l’installateur macOS
+        run: |
+          npm run package:macos
+          stage="$(mktemp -d)"
+          ditto out/Doclyn-darwin-arm64/Doclyn.app "$stage/Doclyn.app"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p out/make
+          hdiutil create -volname Doclyn -srcfolder "$stage" -format UDZO -ov out/make/Doclyn-Setup-macOS-arm64.dmg
+      - name: Installer et vérifier Doclyn sur macOS
+        run: |
+          mount_dir="$(mktemp -d)"
+          install_dir="$(mktemp -d)"
+          hdiutil attach out/make/Doclyn-Setup-macOS-arm64.dmg -readonly -nobrowse -mountpoint "$mount_dir"
+          trap 'hdiutil detach "$mount_dir" >/dev/null' EXIT
+          ditto "$mount_dir/Doclyn.app" "$install_dir/Doclyn.app"
+          app="$install_dir/Doclyn.app/Contents/MacOS/Doclyn"
+          resources="$install_dir/Doclyn.app/Contents/Resources"
+          test -x "$app"
+          test -f "$resources/app.asar"
+          test -f "$resources/.desktop-frontend/server.js"
+          ELECTRON_RUN_AS_NODE=1 "$app" --test tests/offline-store.test.mjs
+          ELECTRON_RUN_AS_NODE=1 "$app" tests/packaged-frontend-check.mjs "$resources/.desktop-frontend"
+          node tests/installed-offline-startup-check.mjs "$app"
+      - name: Mettre à disposition l’installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Doclyn-Setup-macOS-arm64
+          path: desktop/out/make/Doclyn-Setup-macOS-arm64.dmg
           if-no-files-found: error

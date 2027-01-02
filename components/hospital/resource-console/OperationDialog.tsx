@@ -263,7 +263,9 @@ export function OperationDialog({ operation, form, setForm, posting, locale = "f
               <p className="mt-1 text-lg font-black text-slate-950">{operation.row?.status ?? "-"}</p>
             </div>
             <SelectField label="Nouveau statut" value={form.status} onChange={(value) => setForm({ ...form, status: value })} options={nextStatuses(operation.endpoint ?? "", operation.row?.status ?? operation.row?.result)} />
-            {operation.endpoint === "/nursing/medications" && form.status === "ADMINISTERED" ? <TextField type="datetime-local" label="Administré le" value={form.administeredAt} onChange={(value) => setForm({ ...form, administeredAt: value })} /> : null}
+            {(operation.endpoint === "/nursing/medications"
+              || (operation.endpoint === "/blood-bank/transfusions" && form.preparedTransfusionStatus === "ADMINISTERED"))
+              && form.status === "ADMINISTERED" ? <TextField type="datetime-local" label="Administré le" value={form.administeredAt} onChange={(value) => setForm({ ...form, administeredAt: value })} /> : null}
             {operation.endpoint !== "/blood-bank/transfusions" || form.status === "REACTION" ? (
               <TextAreaField label={operation.endpoint === "/blood-bank/transfusions" ? "Réaction observée" : "Notes / justification"} value={form.notes} onChange={(value) => setForm({ ...form, notes: value })} />
             ) : null}

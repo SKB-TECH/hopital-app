@@ -15,12 +15,13 @@ type Study = {
 
 type Queue = {
   copy: { rows: Study[]; savedAt: number; truncated: boolean } | null;
-  pending: { id: string; studyId: string; patientName: string; requestNumber: string; finalReport: string; status: string; reviewReason?: string }[];
+  pending: { id: string; studyId: string; patientName: string; requestNumber: string; finalReport: string; status: string; canWithdraw?: boolean; reviewReason?: string }[];
 };
 
 function bridge() {
   return (window as Window & { doclynEmbedded?: {
     readPacsSignatures(): Promise<Queue | null>;
+    withdrawPacsSignature?(id: string): Promise<Queue>;
     queuePacsSignature(id: string, report: string, version: number): Promise<Queue>;
   } }).doclynEmbedded;
 }
@@ -59,6 +60,20 @@ export function EmbeddedPacsSignatures() {
     }
   }
 
+  async function withdraw(id: string) {
+    const remove = bridge()?.withdrawPacsSignature;
+    if (!remove || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      setQueue(await remove(id));
+    } catch {
+      setError("La signature ne peut plus être retirée. Vérifiez son état après synchronisation.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (!queue && !study) return null;
   return <section className="space-y-3 rounded-lg border border-border bg-card p-4">
     <h2 className="font-semibold">PACS · Comptes rendus à signer</h2>
@@ -82,7 +97,11 @@ export function EmbeddedPacsSignatures() {
       </summary>
       {item.reviewReason && <p className="mt-1 text-destructive">{item.reviewReason}</p>}
       <p className="whitespace-pre-wrap break-words">{item.finalReport}</p>
+      {item.canWithdraw && <Button size="sm" variant="outline" disabled={saving} onClick={() => void withdraw(item.id)}>
+        Retirer la signature préparée
+      </Button>}
     </details>)}
+    {error && !study && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <AlertDialog open={Boolean(study)}>
       <AlertDialogContent data-doclyn-unsaved-input={study ? "" : undefined}>
         <AlertDialogHeader>

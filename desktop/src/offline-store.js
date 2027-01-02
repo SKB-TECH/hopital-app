@@ -2,7 +2,7 @@ import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const schemaVersion = 5;
+const schemaVersion = 6;
 const collections = {
   pending: { table: 'local_outbox', key: 'id' },
   drafts: { table: 'local_drafts', key: 'id' },
@@ -126,13 +126,24 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
         payload BLOB NOT NULL, PRIMARY KEY (owner_id, organization_id, patient_id)
       ) STRICT`);
       if (version === 4) {
-        db.exec('ALTER TABLE local_exam_images RENAME TO local_patient_files');
+        db.exec('ALTER TABLE local_exam_images RENAME TO old_patient_files');
+      }
+      if (version === 5) {
+        db.exec('ALTER TABLE local_patient_files RENAME TO old_patient_files');
       }
       db.exec(`CREATE TABLE IF NOT EXISTS local_patient_files (
         owner_id TEXT NOT NULL, organization_id TEXT NOT NULL, patient_id TEXT NOT NULL, order_id TEXT NOT NULL,
         expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, payload BLOB NOT NULL,
-        PRIMARY KEY (owner_id, organization_id, order_id)
+        PRIMARY KEY (owner_id, organization_id, patient_id, order_id)
       ) STRICT`);
+      if (version === 4 || version === 5) {
+        db.exec(`INSERT INTO local_patient_files
+          (owner_id, organization_id, patient_id, order_id, expires_at, updated_at, payload)
+          SELECT owner_id, organization_id, patient_id, order_id, expires_at, updated_at, payload
+          FROM old_patient_files;
+          DROP TABLE old_patient_files;`);
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS local_patient_files_expiry ON local_patient_files (expires_at)');
       if (version >= 2) {
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
         return;
@@ -243,32 +254,35 @@ export function createOfflineStore({ legacyFile, databaseFile = join(dirname(leg
     transaction(db, () => {
       db.prepare('DELETE FROM local_patient_files WHERE expires_at<=?').run(time);
       db.prepare(`INSERT INTO local_patient_files VALUES (?,?,?,?,?,?,?)
-        ON CONFLICT(owner_id, organization_id, order_id) DO UPDATE SET
-        patient_id=excluded.patient_id, expires_at=excluded.expires_at,
+        ON CONFLICT(owner_id, organization_id, patient_id, order_id) DO UPDATE SET
+        expires_at=excluded.expires_at,
         updated_at=excluded.updated_at, payload=excluded.payload`)
         .run(owner.ownerId, owner.organizationId, patientId, fileKey, expiresAt, time, encrypt(image));
-      db.exec(`DELETE FROM local_patient_files WHERE rowid IN (
-        SELECT rowid FROM (
-          SELECT rowid, SUM(length(payload)) OVER (ORDER BY updated_at DESC, rowid DESC) AS bytes
-          FROM local_patient_files
-        ) WHERE bytes > 64000000
-      )`);
     });
   }
 
-  function removePatientFile(owner, fileKey) {
-    open().prepare('DELETE FROM local_patient_files WHERE owner_id=? AND organization_id=? AND order_id=?')
-      .run(owner.ownerId, owner.organizationId, fileKey);
+  function removePatientFile(owner, patientId, fileKey) {
+    open().prepare('DELETE FROM local_patient_files WHERE owner_id=? AND organization_id=? AND patient_id=? AND order_id=?')
+      .run(owner.ownerId, owner.organizationId, patientId, fileKey);
   }
 
   function clearPatientHistory() {
     if (available()) open().exec('DELETE FROM local_patient_history; DELETE FROM local_patient_files');
   }
 
-  function write(state) {
+  function write(state, { prunePatientHistory = false } = {}) {
     if (!available()) throw new Error('Le stockage protégé du système est inaccessible.');
     const db = open();
-    transaction(db, () => put(db, state));
+    transaction(db, () => {
+      put(db, state);
+      if (!prunePatientHistory || state.patientIndex?.truncated) return;
+      const ids = JSON.stringify(state.patientIndex?.rows.map(({ id }) => id) ?? []);
+      for (const table of ['local_patient_history', 'local_patient_files']) {
+        db.prepare(`DELETE FROM ${table} WHERE owner_id=? AND organization_id=?
+          AND patient_id NOT IN (SELECT value FROM json_each(?) WHERE type='text')`)
+          .run(state.ownerId, state.organizationId, ids);
+      }
+    });
   }
 
   function close() {

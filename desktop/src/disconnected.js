@@ -1781,7 +1781,31 @@ function renderWaitingRoom(copy, prepared = preparedWaitingRoomCall) {
     if (row.id === prepared?.expectedEncounterId && row.version === prepared.expectedVersion) {
       const notice = document.createElement('small');
       notice.textContent = 'Appel préparé · Confirmation en ligne requise';
-      item.append(notice);
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.textContent = 'Retirer la préparation';
+      discard.addEventListener('click', async () => {
+        discard.disabled = true;
+        try {
+          render(await window.doclynOffline.clearPreparedWaitingRoomCall(prepared.id));
+        } catch {
+          waitingRoomStatus.textContent = 'Impossible de retirer l’appel préparé.';
+          discard.disabled = false;
+        }
+      });
+      const queue = document.createElement('button');
+      queue.type = 'button';
+      queue.textContent = 'Appeler à la reconnexion';
+      queue.addEventListener('click', async () => {
+        queue.disabled = true;
+        try {
+          render(await window.doclynOffline.queuePreparedWaitingRoomCall(prepared.id));
+        } catch {
+          waitingRoomStatus.textContent = 'Impossible de mettre cet appel en attente.';
+          queue.disabled = false;
+        }
+      });
+      item.append(notice, queue, discard);
     } else if (!prepared && row.id === copy.callCandidateId && row.status === 'WAITING') {
       const prepare = document.createElement('button');
       prepare.type = 'button';
@@ -2048,14 +2072,46 @@ function renderNursingMedicationSchedule(copy) {
     medicine.textContent = [row.medicine, row.dose, Number.isFinite(scheduled.getTime()) && calendarDate.format(scheduled)]
       .filter(Boolean).join(' · ');
     item.append(patient, medicine);
+    if (row.confirmationStatus) {
+      const status = document.createElement('span');
+      status.textContent = row.confirmationStatus === 'failed'
+        ? 'Confirmation refusée · À vérifier' : 'Confirmation en attente du serveur';
+      item.append(status);
+      return item;
+    }
     if (row.hasScan) {
       const saved = document.createElement('span');
       saved.textContent = 'Scan enregistré · Validation en ligne requise';
-      item.append(saved);
-    } else if (Number.isSafeInteger(row.version) && row.version > 0) {
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.textContent = 'Retirer le scan';
+      discard.addEventListener('click', async () => {
+        discard.disabled = true;
+        try {
+          render(await window.doclynOffline.clearNursingMedicationScan(row.id, row.version));
+        } catch {
+          medicationStatus.textContent = 'Impossible de retirer le scan.';
+          discard.disabled = false;
+        }
+      });
+      const queue = document.createElement('button');
+      queue.type = 'button';
+      queue.textContent = 'Transmettre à la reconnexion';
+      queue.addEventListener('click', async () => {
+        queue.disabled = true;
+        try {
+          render(await window.doclynOffline.queueNursingMedicationConfirmation(row.id, row.version));
+        } catch {
+          medicationStatus.textContent = 'Renseignez la date et l’heure de l’administration avant de préparer l’envoi.';
+          queue.disabled = false;
+        }
+      });
+      item.append(saved, discard, queue);
+    }
+    if (Number.isSafeInteger(row.version) && row.version > 0) {
       const details = document.createElement('details');
       const title = document.createElement('summary');
-      title.textContent = 'Préparer le scan';
+      title.textContent = row.hasScan ? 'Modifier le scan' : 'Préparer le scan';
       const form = document.createElement('form');
       const label = document.createElement('label');
       label.textContent = 'Code-barres du médicament';
@@ -2066,15 +2122,29 @@ function renderNursingMedicationSchedule(copy) {
       input.maxLength = 512;
       input.required = true;
       label.append(input);
+      const timeLabel = document.createElement('label');
+      timeLabel.textContent = 'Date et heure de l’administration (facultatif)';
+      const administeredAt = document.createElement('input');
+      administeredAt.type = 'datetime-local';
+      administeredAt.name = 'administeredAt';
+      timeLabel.append(administeredAt);
+      const notesLabel = document.createElement('label');
+      notesLabel.textContent = 'Notes (facultatif)';
+      const notes = document.createElement('textarea');
+      notes.name = 'notes';
+      notes.maxLength = 8000;
+      notesLabel.append(notes);
       const save = document.createElement('button');
       save.type = 'submit';
       save.textContent = 'Enregistrer le scan';
-      form.append(label, save);
+      form.append(label, timeLabel, notesLabel, save);
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         save.disabled = true;
         try {
-          const state = await window.doclynOffline.saveNursingMedicationScan(row.id, row.version, { scannedBarcode: input.value });
+          const state = await window.doclynOffline.saveNursingMedicationScan(row.id, row.version, {
+            scannedBarcode: input.value, administeredAt: administeredAt.value, notes: notes.value,
+          });
           pendingForms.delete(form);
           render(state);
         } catch {
@@ -2083,10 +2153,25 @@ function renderNursingMedicationSchedule(copy) {
         }
       });
       details.append(title, form);
-      details.addEventListener('toggle', () => {
+      details.addEventListener('toggle', async () => {
         if (!details.open) {
           form.reset();
           renderNursingMedicationSchedule(medicationCopy);
+          return;
+        }
+        if (!row.hasScan) return;
+        const fields = [input, administeredAt, notes, save];
+        fields.forEach((field) => { field.disabled = true; });
+        try {
+          const draft = await window.doclynOffline.readNursingMedicationScan(row.id, row.version);
+          if (!details.open || !details.isConnected) return;
+          if (!draft) throw new Error('Scan indisponible');
+          input.value = draft.scannedBarcode;
+          administeredAt.value = draft.administeredAt;
+          notes.value = draft.notes;
+          fields.forEach((field) => { field.disabled = false; });
+        } catch {
+          if (details.isConnected) medicationStatus.textContent = 'Le scan enregistré est indisponible pour cette version.';
         }
       });
       item.append(details);
@@ -2102,7 +2187,32 @@ function render(state) {
   renderNursingTasks(state.nursingTasks);
   renderNursingHandovers(state.nursingHandovers);
   renderNursingMedicationSchedule(state.nursingMedicationSchedule);
+  document.querySelector('#nursing-medication-reviews').replaceChildren(...(state.nursingMedicationReviews ?? []).map((review) => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = [review.medicine, calendarDate.format(new Date(review.administeredAt)),
+      'Confirmation refusée · Vérifiez le planning'].filter(Boolean).join(' · ');
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.textContent = 'Retirer de la liste';
+    dismiss.addEventListener('click', async () => {
+      dismiss.disabled = true;
+      try {
+        render(await window.doclynOffline.dismissNursingMedicationReview(review.id));
+      } catch {
+        medicationStatus.textContent = 'Impossible de retirer cette confirmation refusée.';
+        dismiss.disabled = false;
+      }
+    });
+    item.append(label, dismiss);
+    return item;
+  }));
   renderWaitingRoom(state.waitingRoom, state.preparedWaitingRoomCall ?? null);
+  document.querySelector('#waiting-room-calls').replaceChildren(...(state.waitingRoomCalls ?? []).map((call) => {
+    const item = document.createElement('li');
+    item.textContent = `Ticket ${call.queueNumber} · ${call.status === 'failed' ? 'Appel refusé, vérifiez la file' : 'Appel en attente du serveur'}`;
+    return item;
+  }));
   renderWaitingRoomReview(state.waitingRoomReview ?? []);
   renderTables(state);
   renderDrafts(state);

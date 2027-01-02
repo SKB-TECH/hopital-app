@@ -829,7 +829,13 @@ export default function HospitalResourceConsole() {
       && ["ORDERED", "ISSUED"].includes(row?.status) && user?.id && Number.isSafeInteger(row.version)) {
       void getDesktopDraftBridge()?.readBloodTransfusionDraft?.({ userId: user.id, id: row.id, version: row.version })
         .then((draft) => {
-          if (draft) setOperationForm((current) => current === initial ? { ...current, preparedBagNumber: draft.bagNumber, preparedTransfusionStatus: draft.nextStatus } : current);
+          if (!draft) return;
+          const date = draft.administeredAt ? new Date(draft.administeredAt) : null;
+          const administeredAt = date && Number.isFinite(date.getTime())
+            ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : "";
+          setOperationForm((current) => current === initial ? {
+            ...current, administeredAt, preparedBagNumber: draft.bagNumber, preparedTransfusionStatus: draft.nextStatus,
+          } : current);
         }).catch(() => {});
     }
   };
@@ -1121,6 +1127,11 @@ export default function HospitalResourceConsole() {
         if (transfusionDraft) {
           payload.expectedVersion = transfusionDraft.version;
           payload.preparedBagNumber = operationForm.preparedBagNumber;
+          if (operationForm.status === "ADMINISTERED" && operationForm.administeredAt) {
+            const administeredAt = new Date(operationForm.administeredAt);
+            if (!Number.isFinite(administeredAt.getTime())) throw new Error("Vérifiez la date et l’heure d’administration.");
+            payload.administeredAt = administeredAt.toISOString();
+          }
         }
         await api.patch(`${operation.endpoint}/${operation.row.id}`, payload);
         if (transfusionDraft) void getDesktopDraftBridge()?.clearBloodTransfusionDraft?.(transfusionDraft).catch(() => {});
@@ -2893,7 +2904,7 @@ function getDesktopDraftBridge() {
     readRejectedPacsReport?(input: { userId: string; studyId: string; version: number }): Promise<{ id: string; finalReport: string } | null>;
     clearRejectedPacsReport?(input: { userId: string; studyId: string; id: string }): Promise<void>;
     queuePacsSignature?(input: { userId: string; id: string; version: number; report: string; previousId?: string }): Promise<boolean>;
-    readBloodTransfusionDraft?(input: { userId: string; id: string; version: number }): Promise<{ bagNumber: string; savedAt: number; nextStatus: "ISSUED" | "ADMINISTERED" } | null>;
+    readBloodTransfusionDraft?(input: { userId: string; id: string; version: number }): Promise<{ bagNumber: string; savedAt: number; administeredAt?: string; nextStatus: "ISSUED" | "ADMINISTERED" } | null>;
     clearBloodTransfusionDraft?(input: { userId: string; id: string; version: number }): Promise<void>;
     queueBloodCancellation?(input: { userId: string; id: string; version: number; reason: string }): Promise<boolean>;
     saveMedicationScan?(input: MedicationScanTarget & { form: Record<string, unknown> }): Promise<boolean>;

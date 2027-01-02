@@ -3,7 +3,7 @@
   "productName": "Doclyn",
   "version": "0.1.1",
   "private": true,
-  "description": "Application Windows pour le portail hospitalier Doclyn.",
+  "description": "Application Desktop pour le portail hospitalier Doclyn.",
   "author": "Doclyn",
   "type": "module",
   "main": "src/main.js",
@@ -13,6 +13,7 @@
   "scripts": {
     "start": "electron-forge start",
     "prepare:frontend": "node scripts/prepare-frontend.mjs",
+    "package:macos": "npm run prepare:frontend && electron-forge package --platform darwin --arch arm64",
     "make:windows": "npm run prepare:frontend && electron-forge make --platform win32 --arch x64"
   },
   "dependencies": {
