@@ -3,15 +3,22 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { createOfflineStore } from '../src/offline-store.js';
 import { createOfflineTasks } from '../src/offline-tasks.js';
 import { receptionTicketHtml } from '../src/reception-ticket.js';
 import { createHash } from 'node:crypto';
 
-function fixture(t) {
+const fixtureDirectories = [];
+after(() => {
+  for (const directory of fixtureDirectories) {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+function fixture() {
   const directory = mkdtempSync(join(tmpdir(), 'doclyn-sqlite-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  fixtureDirectories.push(directory);
   const options = {
     legacyFile: join(directory, 'offline-tasks.enc'),
     databaseFile: join(directory, 'doclyn-offline.sqlite'),
@@ -32,7 +39,7 @@ const oldState = {
 };
 
 test('migre les données existantes une seule fois et conserve les saisies', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   writeFileSync(options.legacyFile, options.safeStorage.encryptString(JSON.stringify(oldState)));
   const legacy = readFileSync(options.legacyFile);
 
@@ -55,7 +62,7 @@ test('migre les données existantes une seule fois et conserve les saisies', (t)
 });
 
 test('migre les pièces existantes et isole une même référence entre dossiers', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const file = { type: 'application/pdf', data: 'JVBERi0=' };
   const legacy = new DatabaseSync(options.databaseFile);
   legacy.exec(`CREATE TABLE local_patient_files (
@@ -82,7 +89,7 @@ test('migre les pièces existantes et isole une même référence entre dossiers
 });
 
 test('conserve plus de 64 Mo de pièces encore autorisées dans SQLite', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const file = { type: 'application/pdf', data: 'A'.repeat(7_000_000) };
   const store = createOfflineStore(options);
   try {
@@ -103,7 +110,7 @@ test('conserve plus de 64 Mo de pièces encore autorisées dans SQLite', (t) => 
 });
 
 test('annule un import incomplet et permet une reprise ultérieure', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   writeFileSync(options.legacyFile, options.safeStorage.encryptString(JSON.stringify(oldState)));
   const encrypt = options.safeStorage.encryptString;
   options.safeStorage.encryptString = (value) => {
@@ -121,7 +128,7 @@ test('annule un import incomplet et permet une reprise ultérieure', (t) => {
 });
 
 test('protège l’état précédent lorsqu’une écriture locale échoue', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const store = createOfflineStore(options);
   assert.equal(store.read(), null);
   store.write(oldState);
@@ -136,7 +143,7 @@ test('protège l’état précédent lorsqu’une écriture locale échoue', (t)
 });
 
 test('ne crée aucune copie locale lorsque le stockage système n’est pas disponible', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   options.safeStorage.isEncryptionAvailable = () => false;
   const store = createOfflineStore(options);
   assert.equal(store.read(), null);
@@ -146,7 +153,7 @@ test('ne crée aucune copie locale lorsque le stockage système n’est pas disp
 });
 
 test('met à niveau SQLite v1 sans perdre les opérations et sépare les lignes des répertoires', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const state = { ...oldState, patientIndex: {
     rows: [{ id: 'p1', name: 'Patient fictif', medicalRecordNumber: 'DOSSIER-TEST' }],
     verifiedUntil: 1000,
@@ -177,7 +184,7 @@ test('met à niveau SQLite v1 sans perdre les opérations et sépare les lignes 
 });
 
 test('ne rechiffre que les lignes modifiées et charge une liste par sa clé', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const state = {
     ...oldState, tablesEnabled: true, verifiedUntil: 2000,
     tables: [{ ...oldState.tables[0], savedAt: 1000 }],
@@ -203,7 +210,7 @@ test('ne rechiffre que les lignes modifiées et charge une liste par sa clé', (
 
 
 test('limite la lecture depuis un module au compte, aux filtres et à la durée autorisés', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const key = 'patients:patients';
   const filters = ['', '', '', ''];
   const fingerprint = createHash('sha256').update(JSON.stringify([50, []])).digest('hex');
@@ -228,7 +235,7 @@ test('limite la lecture depuis un module au compte, aux filtres et à la durée 
 });
 
 test('charge uniquement le dossier local du patient affecté pendant la période autorisée', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const identity = { id: 'p1', name: 'Patient fictif' };
   const clinical = { id: 'p1', bloodGroup: 'A+' };
   const summary = { ...clinical, latestVitals: { recordedAt: '2026-12-29T08:00:00Z', measurements: { heartRate: '78' } } };
@@ -265,7 +272,7 @@ test('charge uniquement le dossier local du patient affecté pendant la période
 });
 
 test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQLite après redémarrage hors connexion', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const seenPatients = new Set();
   const examId = 'e004e142-e4bc-4512-b174-fe89be636c46';
   const priorExamIds = Array.from({ length: 12 }, (_, index) =>
@@ -834,7 +841,7 @@ test('prépare automatiquement les dossiers jamais ouverts et les relit dans SQL
 });
 
 test('prépare automatiquement un nouveau poste même si le compte ne peut pas consulter les tâches', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const offline = createOfflineTasks({
     ...options, file: options.legacyFile, origin: 'https://example.test', now: () => 1500,
     fetch: async (url) => {
@@ -861,7 +868,7 @@ test('prépare automatiquement un nouveau poste même si le compte ne peut pas c
 });
 
 test('prépare la synthèse et les séjours au-delà du premier lot de patients', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const patients = Array.from({ length: 101 }, (_, index) => ({
     id: `c446577e-96fb-4bbc-9f5b-${String(index).padStart(12, '0')}`, name: `Patient ${index}`,
   }));
@@ -896,7 +903,7 @@ test('prépare la synthèse et les séjours au-delà du premier lot de patients'
 });
 
 test('un encaissement local attend un accusé serveur et garde les conflits à vérifier', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const invoiceId = 'd26c3f51-fa07-4b0f-b7b1-4af12569f7e6';
   const secondId = 'c446577e-96fb-4bbc-9f5b-195101c58dea';
   const sessionId = 'dd1fbfd1-f040-4770-a65d-bd0e00404dd6';
@@ -943,7 +950,7 @@ test('un encaissement local attend un accusé serveur et garde les conflits à v
 });
 
 test('une consultation locale part uniquement d’une demande vérifiée et reste en attente avant confirmation', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const paid = 'd26c3f51-fa07-4b0f-b7b1-4af12569f7e6';
   const unpaid = 'c446577e-96fb-4bbc-9f5b-195101c58dea';
   let requestBody;
@@ -1000,7 +1007,7 @@ test('une consultation locale part uniquement d’une demande vérifiée et rest
 });
 
 test('une demande d’examens refusée conserve la saisie et affiche le motif du refus', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const chargeId = 'd26c3f51-fa07-4b0f-b7b1-4af12569f7e6';
   let submissions = 0;
   const offline = createOfflineTasks({
@@ -1035,7 +1042,7 @@ test('une demande d’examens refusée conserve la saisie et affiche le motif du
 });
 
 test('stock local : enfile un mouvement, bloque un doublon et applique la quantité confirmée', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const item = '02abce55-6152-458a-b351-722886bffb4c';
   let payload;
   let attempts = 0;
@@ -1091,7 +1098,7 @@ test('stock local : enfile un mouvement, bloque un doublon et applique la quanti
 });
 
 test('masque les listes locales de pharmacie et transmet une remise déjà enregistrée', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const store = createOfflineStore(options);
   const saleId = 'e5caae9d-93d2-43a5-ac53-891e67f3c5de';
   const pharmacyKey = 'pharmacy:sales:fixture:1';
@@ -1126,7 +1133,7 @@ test('masque les listes locales de pharmacie et transmet une remise déjà enreg
 });
 
 test('prépare un suivi spécialisé et transmet une étape sans perdre la note locale', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const patientId = '2b327195-2a5e-47d2-8479-ee41c0268935';
   const encounterId = '85bc925a-e631-4e26-afc1-bb4463955c77';
   let payload;
@@ -1296,7 +1303,7 @@ test('prépare un suivi spécialisé et transmet une étape sans perdre la note 
 });
 
 test('prépare une demande de banque de sang seulement pour une charge payée et disponible', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const paid = 'f6f60b87-87fb-487f-b7c5-020fea7ecc4d';
   const unpaid = '287ee278-d7d3-4044-8caf-cb8af52f0c43';
   let submitted;
@@ -1337,7 +1344,7 @@ test('prépare une demande de banque de sang seulement pour une charge payée et
 });
 
 test('conserve une réservation dans SQLite et attend la confirmation du serveur', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const bag = { id: 'bag', bagNumber: 'QA-01', expiresAt: new Date(2000).toISOString() };
   let submitted;
   let connected = true;
@@ -1394,7 +1401,7 @@ test('conserve une réservation dans SQLite et attend la confirmation du serveur
 });
 
 test('garde un compte rendu PACS à vérifier si sa version a changé', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let version = 1;
   let submitted;
   let submissions = 0;
@@ -1484,7 +1491,7 @@ test('garde un compte rendu PACS à vérifier si sa version a changé', async (t
 });
 
 test('une saisie depuis la messagerie ouverte utilise uniquement la copie du compte connecté', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const store = createOfflineStore(options);
   store.write({
     ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000,
@@ -1537,7 +1544,7 @@ test('une saisie depuis la messagerie ouverte utilise uniquement la copie du com
 });
 
 test('transmet une tâche personnelle et un événement saisis depuis les formulaires ouverts', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const date = '2026-12-31T13:30:00.000Z';
   const store = createOfflineStore(options);
   store.write({
@@ -1580,7 +1587,7 @@ test('transmet une tâche personnelle et un événement saisis depuis les formul
 });
 
 test('la clôture depuis le tableau exige la même révision et conserve le conflit serveur', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const tasks = [
     { id: 'changed', title: 'Tâche modifiée', revision: '4', status: 'IN_PROGRESS' },
     { id: 'confirmed', title: 'Tâche confirmée', revision: '5', status: 'PENDING' },
@@ -1628,7 +1635,7 @@ test('la clôture depuis le tableau exige la même révision et conserve le conf
 });
 
 test('le calendrier conserve ses dates téléchargées et indique une copie partielle après redémarrage', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const from = '2026-12-01T12:00:00.000Z';
   const to = '2027-03-31T12:00:00.000Z';
   const rows = Array.from({ length: 501 }, (_, index) => ({
@@ -1664,7 +1671,7 @@ test('le calendrier conserve ses dates téléchargées et indique une copie part
 });
 
 test('prépare les tâches actives au-delà des cent premières et signale une copie partielle', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const history = Array.from({ length: 501 }, (_, index) => ({
     id: 'finished-' + index, title: 'Tâche terminée', status: 'DONE', revision: '1',
   }));
@@ -1696,7 +1703,7 @@ test('prépare les tâches actives au-delà des cent premières et signale une c
 });
 
 test('conserve les conversations au-delà des cent premiers messages et les relit sans réseau', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const latest = '2026-12-31T11:00:00.000Z';
   const rows = Array.from({ length: 501 }, (_, index) => ({
     id: 'message-' + index, body: 'Message fictif', createdAt: latest,
@@ -1728,7 +1735,7 @@ test('conserve les conversations au-delà des cent premiers messages et les reli
 });
 
 test('un message dont la réponse a été perdue est renvoyé avec la même référence après redémarrage', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const createdAt = '2026-12-31T11:58:00.000Z';
   const settings = { ...options, file: options.legacyFile, origin: 'https://example.test', now: () => Date.parse('2026-12-31T12:00:00Z') };
   const submissions = [];
@@ -1819,7 +1826,7 @@ test('un message dont la réponse a été perdue est renvoyé avec la même réf
 });
 
 test('une conversation temporairement indisponible ne bloque pas les autres conversations', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const time = Date.parse('2026-12-31T12:00:00Z');
   const attempts = [];
   let directAvailable = false;
@@ -1871,7 +1878,7 @@ test('une conversation temporairement indisponible ne bloque pas les autres conv
 });
 
 test('les tâches attribuées, les modifications et les canaux restent en file après redémarrage', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const task = { id: 'task', title: 'Tâche fictive', status: 'PENDING', revision: '8', priority: 'NORMAL' };
   const otherTask = { ...task, id: 'changed' };
   const store = createOfflineStore(options);
@@ -1934,7 +1941,7 @@ test('les tâches attribuées, les modifications et les canaux restent en file a
 });
 
 test('annule uniquement un rendez-vous disponible dans le dossier patient et attend le serveur', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const patientId = '2b327195-2a5e-47d2-8479-ee41c0268935';
   const appointment = { id: 'appointment', patientId, scheduledAt: '2027-01-12T10:00:00Z', status: 'CONFIRMED', canCancelOffline: true, revision: '7' };
   const toMove = { ...appointment, id: 'second-appointment' };
@@ -2029,7 +2036,7 @@ test('annule uniquement un rendez-vous disponible dans le dossier patient et att
 });
 
 test('prépare une arrivée sans rendez-vous et conserve uniquement le ticket confirmé', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const patientId = '2b327195-2a5e-47d2-8479-ee41c0268935';
   const site = 'd0f32e7a-0dd1-4665-9a69-9c78e57a671e';
   let transmitted;
@@ -2079,7 +2086,7 @@ test('le ticket imprimable rend les données locales sous forme de texte', () =>
 });
 
 test('la dernière file de salle d’attente est disponible hors connexion pour son compte et sa durée', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let time = 1500;
   let responseOwner = 'other-staff';
   const settings = { ...options, file: options.legacyFile, origin: 'https://example.test', now: () => time };
@@ -2116,7 +2123,7 @@ test('la dernière file de salle d’attente est disponible hors connexion pour 
 });
 
 test('la prise en charge locale d’un ticket appelé survit au redémarrage et se synchronise', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const settings = { ...options, file: options.legacyFile, origin: 'https://example.test' };
   let transmitted;
   let serverStatus = 'CALLED';
@@ -2169,7 +2176,7 @@ test('la prise en charge locale d’un ticket appelé survit au redémarrage et 
 });
 
 test('un refus de clôture reste consultable après la disparition du ticket et le redémarrage', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let ticketVisible = true;
   let attempts = 0;
   const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
@@ -2214,7 +2221,7 @@ test('un refus de clôture reste consultable après la disparition du ticket et 
 
 for (const refuseStart of [false, true]) {
   test(refuseStart ? 'une prise en charge refusée bloque sa clôture dépendante' : 'une prise en charge et sa clôture se synchronisent dans l’ordre après redémarrage', async (t) => {
-    const options = fixture(t);
+    const options = fixture();
     const sent = [];
     const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
       fetch: async (url, request) => {
@@ -2261,7 +2268,7 @@ for (const refuseStart of [false, true]) {
 }
 
 test('les soins réalisés restent dans la note SQLite jusqu’à une synchronisation compatible', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let supportsCare = true;
   const sent = [];
   const identity = { ownerId: 'nurse', organizationId: 'hospital' };
@@ -2308,7 +2315,7 @@ test('les soins réalisés restent dans la note SQLite jusqu’à une synchronis
 for (const [refused, status] of [[false, 'DONE'], [true, 'DONE'], [false, 'MISSED'], [false, 'CANCELLED'], [false, 'IN_PROGRESS'], [false, 'POSTPONED']]) {
   test(refused ? 'le refus d’une clôture infirmière reste visible et limité à son compte'
     : `la mise à jour infirmière ${status} survit au redémarrage et conserve l’heure de saisie`, async (t) => {
-    const options = fixture(t);
+    const options = fixture();
     const recordedAt = Date.parse('2026-12-31T10:00:00Z');
     let sent;
     let complete = false;
@@ -2373,7 +2380,7 @@ for (const [refused, status] of [[false, 'DONE'], [true, 'DONE'], [false, 'MISSE
 }
 
 test('un brouillon de transmission de garde reste dans SQLite et se synchronise après redémarrage', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let sent;
   const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
     fetch: async (url, request) => {
@@ -2415,7 +2422,7 @@ test('un brouillon de transmission de garde reste dans SQLite et se synchronise 
 });
 
 test('un brouillon de garde refusé peut être corrigé sans créer un deuxième brouillon local', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const transmitted = [];
   let available = 'initial';
   const offline = createOfflineTasks({ ...options, file: options.legacyFile, origin: 'https://example.test',
@@ -2459,7 +2466,7 @@ test('un brouillon de garde refusé peut être corrigé sans créer un deuxième
 for (const stale of [false, true]) {
   test(stale ? 'une signature de garde sur une version périmée reste à vérifier'
     : 'la signature de garde attend la confirmation du serveur après redémarrage', async (t) => {
-    const options = fixture(t);
+    const options = fixture();
     let input;
     let draftVisible = true;
     const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
@@ -2518,7 +2525,7 @@ for (const stale of [false, true]) {
 }
 
 test('le planning des administrations est relu dans SQLite uniquement pour le compte et la durée autorisés', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let time = 2000;
   let owner = 'unrelated';
   let postCount = 0;
@@ -2595,7 +2602,7 @@ test('le planning des administrations est relu dans SQLite uniquement pour le co
 for (const refused of [false, true]) {
   test(refused ? 'une annulation de réservation refusée reste visible au compte concerné'
     : 'la demande d’annulation réserve la poche jusqu’à confirmation du serveur', async (t) => {
-    const options = fixture(t);
+    const options = fixture();
     let sent;
     let reservedVisible = true;
     const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
@@ -2659,7 +2666,7 @@ for (const refused of [false, true]) {
 }
 
 test('une délivrance préparée reste un brouillon lié à la version et au numéro de la poche', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let writeRequests = 0;
   const confirmations = [];
   let issuedBagNumber = 'QA-02';
@@ -2736,7 +2743,7 @@ test('une délivrance préparée reste un brouillon lié à la version et au num
 });
 
 test('la comparaison PACS ouvre le refus sélectionné et utilise la version actuelle du serveur', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const store = createOfflineStore(options);
   store.write({
     ownerId: 'staff', organizationId: 'hospital', verifiedUntil: 2000, tasks: [],
@@ -2789,7 +2796,7 @@ test('la comparaison PACS ouvre le refus sélectionné et utilise la version act
 });
 
 test('une image refusée peut être reprise uniquement sur la nouvelle version d’un examen admissible', (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const orderId = 'c7354e21-7fcc-4dc9-9964-b72486f617f9';
   const attachedOrderId = '129d0f1e-c8fa-4f3e-95a0-6582ace6da0d';
   const image = { type: 'image/png', data: 'iVBORw0KGgo=' };
@@ -2829,7 +2836,7 @@ test('une image refusée peut être reprise uniquement sur la nouvelle version d
 for (const refuseDraft of [false, true]) {
   test(refuseDraft ? 'le refus du brouillon bloque l’envoi de la signature de garde'
     : 'le brouillon et la signature de garde sont transmis dans l’ordre après redémarrage', async (t) => {
-    const options = fixture(t);
+    const options = fixture();
     const sent = [];
     const settings = { ...options, file: options.legacyFile, origin: 'https://example.test',
       fetch: async (url, request) => {
@@ -2885,7 +2892,7 @@ for (const refuseDraft of [false, true]) {
 }
 
 test('un appel préparé est conservé sans changer le ticket ni le transmettre automatiquement', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   let writes = 0;
   let candidateId = 'first';
   const calls = [];
@@ -2956,7 +2963,7 @@ test('un appel préparé est conservé sans changer le ticket ni le transmettre 
 });
 
 test('transmet une confirmation infirmière conservée dans SQLite après redémarrage', async (t) => {
-  const options = fixture(t);
+  const options = fixture();
   const now = () => new Date(2026, 11, 31, 11).getTime();
   const time = '2026-12-31T10:05';
   const submissions = [];
